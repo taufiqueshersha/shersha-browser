@@ -1,5 +1,6 @@
 package com.shersha.browser
 
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -22,6 +23,67 @@ object VideoDetector {
             lower.contains(".m3u8?") ||
             lower.contains("mime=video") ||
             lower.contains("mime%3dvideo")
+    }
+
+    fun isYouTubeWatchUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val lower = url.lowercase()
+        return (lower.contains("youtube.com/watch") || lower.contains("youtube.com/shorts/") || lower.contains("youtu.be/"))
+    }
+
+    fun extractYouTubeId(url: String): String? {
+        val uri = try { android.net.Uri.parse(url) } catch (_: Exception) { null } ?: return null
+        uri.getQueryParameter("v")?.let { if (it.isNotBlank()) return it }
+        val segs = uri.pathSegments
+        val shortsIdx = segs.indexOf("shorts")
+        if (shortsIdx >= 0 && shortsIdx + 1 < segs.size) return segs[shortsIdx + 1]
+        if (uri.host?.contains("youtu.be") == true && segs.isNotEmpty()) return segs[0]
+        return null
+    }
+
+    fun fetchYouTubeStreams(videoId: String): List<DetectedVideo> {
+        val out = mutableListOf<DetectedVideo>()
+        val pipedInstances = listOf(
+            "https://pipedapi.kavin.rocks/streams/$videoId",
+            "https://pipedapi.tokhmi.xyz/streams/$videoId",
+            "https://api.piped.yt/streams/$videoId"
+        )
+        for (endpoint in pipedInstances) {
+            try {
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                }
+                if (conn.responseCode in 200..299) {
+                    val body = conn.inputStream.bufferedReader().readText()
+                    val json = JSONObject(body)
+                    val videoStreams = json.optJSONArray("videoStreams")
+                    if (videoStreams != null) {
+                        for (i in 0 until videoStreams.length()) {
+                            val item = videoStreams.getJSONObject(i)
+                            val videoOnly = item.optBoolean("videoOnly", true)
+                            val u = item.optString("url", "")
+                            val q = item.optString("quality", "MP4")
+                            if (!videoOnly && u.startsWith("http")) {
+                                out.add(DetectedVideo(u, "$q (Video+Audio)", "mp4"))
+                            }
+                        }
+                    }
+                    val audioStreams = json.optJSONArray("audioStreams")
+                    if (audioStreams != null && audioStreams.length() > 0) {
+                        val a0 = audioStreams.getJSONObject(0)
+                        val au = a0.optString("url", "")
+                        if (au.startsWith("http")) {
+                            out.add(DetectedVideo(au, "Audio Only (M4A)", "m4a"))
+                        }
+                    }
+                    if (out.isNotEmpty()) return out
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return out
     }
 
     fun cleanStreamUrl(url: String): String {
@@ -134,7 +196,7 @@ object VideoDetector {
         "window.addEventListener('blur',markHide,true);" +
         "var origPause=HTMLMediaElement.prototype.pause;" +
         "HTMLMediaElement.prototype.pause=function(){" +
-        "  if(Date.now()-lastHide<2000){return;}" +
+        "  if(Date.now()-lastHide<2500){return;}" +
         "  return origPause.apply(this,arguments);" +
         "};" +
         "}catch(e){}})();"

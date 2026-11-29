@@ -13,6 +13,11 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
+object MediaKeepAlive {
+    val activeTabs = mutableListOf<BrowserTab>()
+    var activeIndex: Int = -1
+}
+
 class BackgroundPlayService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -41,15 +46,22 @@ class BackgroundPlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            MediaKeepAlive.activeTabs.forEach { it.webView.destroy() }
+            MediaKeepAlive.activeTabs.clear()
+            MediaKeepAlive.activeIndex = -1
             releaseLocks()
             stopSelf()
             return START_NOT_STICKY
         }
         acquireLocks()
         createChannel()
-        val title = intent?.getStringExtra("title") ?: "Shersha Background Play"
+        val title = intent?.getStringExtra("title") ?: "Shersha Background Audio"
         startForeground(NOTIF_ID, buildNotification(title))
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep background audio running even when app is swiped from Recents
     }
 
     private fun acquireLocks() {
@@ -97,7 +109,7 @@ class BackgroundPlayService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield)
-            .setContentTitle("Shersha Browser • Background Audio")
+            .setContentTitle("Shersha Browser • Playing in Background")
             .setContentText(title)
             .setContentIntent(openPending)
             .addAction(0, "Stop", stopPending)

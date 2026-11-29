@@ -1,3 +1,3 @@
-# Shersha Browser v1.4
+# Shersha Browser v1.5
 
-Brave-style private Android WebView browser with Lion-Globe branding, **Shersha Shields + YouTube Ad-Skip**, **Long-Press Picture Download**, **Background Audio/Screen-Off Play**, **YouTube/Web Video Downloader**, **True Desktop Mode**, **MediaStore Downloads List**, and **Professional Tab Switcher**.
+Brave-style private Android WebView browser with **Professional Material 3 BottomSheet Menus & Shields**, **Hardware-Accelerated Smooth UI**, **YouTube Stream Downloader**, **True Background Audio (even when swiped from Recents)**, **Long-Press Picture Download**, **True Desktop Mode**, and **MediaStore Downloads List**.
