@@ -26,8 +26,8 @@ object AdBlocker {
     )
 
     private val blockedKeywords = listOf(
-        "/ads/", "/adserver", "/pagead/", "/popunder", doubleclick,
-        googlesyndication, "adsystem", "analytics.js", "gtag/js", "fbevents.js"
+        "/ads/", "/adserver", "/pagead/", "/popunder", "doubleclick",
+        "googlesyndication", "adsystem", "analytics.js", "gtag/js", "fbevents.js"
     )
 
     fun isBlocked(url: String?): Boolean {
