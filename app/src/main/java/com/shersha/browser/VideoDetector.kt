@@ -56,7 +56,7 @@ object VideoDetector {
             var pendingQuality: String? = null
             for (line in lines) {
                 if (line.startsWith("#EXT-X-STREAM-INF")) {
-                    val resMatch = Regex("RESOLUTION=\\d+x(\\d+)").find(line)
+                    val resMatch = Regex("RESOLUTION=\d+x(\d+)").find(line)
                     val h = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                     pendingQuality = if (h > 0) "${h}p" else "HLS Variant"
                 } else if (!line.startsWith("#") && line.isNotBlank() && pendingQuality != null) {
