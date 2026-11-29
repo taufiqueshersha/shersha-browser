@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Shersha Browser</string>
+    <string name="search_hint">Search privately or enter URL…</string>
+    <string name="shields_on">Shersha Shields: ON</string>
+    <string name="shields_off">Shersha Shields: OFF</string>
+</resources>

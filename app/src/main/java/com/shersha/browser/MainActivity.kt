@@ -1,0 +1,646 @@
+package com.shersha.browser
+
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.URLUtil
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+import com.shersha.browser.databinding.ActivityMainBinding
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var prefs: PrivacyPrefs
+    private val tabs = mutableListOf<BrowserTab>()
+    private var currentTabIndex = -1
+
+    private lateinit var mobileUa: String
+    private val desktopUa =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        mobileUa = WebSettings.getDefaultUserAgent(this)
+        prefs = PrivacyPrefs(this)
+        setupListeners()
+        refreshStatsUi()
+
+        val incomingUrl = intent?.dataString
+        createNewTab(isPrivate = true, initialUrl = incomingUrl)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val url = intent.dataString
+        if (!url.isNullOrBlank()) {
+            createNewTab(isPrivate = true, initialUrl = url)
+        }
+    }
+
+    private fun setupListeners() {
+        binding.etUrl.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_GO ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            ) {
+                loadInput(binding.etUrl.text.toString().trim())
+                true
+            } else {
+                false
+            }
+        }
+
+        binding.btnShields.setOnClickListener { showShieldsDialog() }
+        binding.btnBurnData.setOnClickListener { shredAllData() }
+        binding.btnDownloadVideo.setOnClickListener { showVideoDownloadDialog() }
+
+        binding.btnBack.setOnClickListener {
+            val tab = currentTab() ?: return@setOnClickListener
+            if (!tab.isHome && tab.webView.canGoBack()) {
+                tab.webView.goBack()
+            } else if (!tab.isHome) {
+                showHomeForCurrentTab()
+            }
+        }
+
+        binding.btnForward.setOnClickListener {
+            val tab = currentTab() ?: return@setOnClickListener
+            if (tab.webView.canGoForward()) {
+                tab.isHome = false
+                binding.homeDashboard.visibility = View.GONE
+                tab.webView.goForward()
+            }
+        }
+
+        binding.btnHome.setOnClickListener { showHomeForCurrentTab() }
+        binding.btnTabs.setOnClickListener { showTabsDialog() }
+        binding.btnMenu.setOnClickListener { showMainMenu() }
+
+        binding.swipeRefresh.setOnRefreshListener {
+            val tab = currentTab()
+            if (tab != null && !tab.isHome) {
+                tab.webView.reload()
+            } else {
+                binding.swipeRefresh.isRefreshing = false
+            }
+        }
+
+        binding.btnQuickBrave.setOnClickListener { loadInput("https://search.brave.com") }
+        binding.btnQuickDdg.setOnClickListener { loadInput("https://duckduckgo.com") }
+        binding.btnQuickWiki.setOnClickListener { loadInput("https://en.wikipedia.org") }
+        binding.btnQuickYt.setOnClickListener { loadInput("https://m.youtube.com") }
+        binding.btnQuickGoogle.setOnClickListener { loadInput("https://www.google.com") }
+        binding.btnQuickGithub.setOnClickListener { loadInput("https://github.com") }
+    }
+
+    inner class ShershaVideoBridge(private val tabRef: BrowserTab) {
+        @JavascriptInterface
+        fun onVideoFound(url: String, width: Int, height: Int) {
+            if (url.isBlank() || url.startsWith("blob:")) return
+            val quality = VideoDetector.inferQuality(url, width, height)
+            val ext = VideoDetector.inferExt(url)
+            runOnUiThread {
+                if (tabRef.detectedVideos.none { it.url == url }) {
+                    tabRef.detectedVideos.add(DetectedVideo(url, quality, ext))
+                    updateVideoButtonUi()
+                }
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(isPrivate: Boolean): Pair<WebView, BrowserTab> {
+        val wv = WebView(this)
+        val tab = BrowserTab(
+            webView = wv,
+            title = if (isPrivate) "Private Tab" else "Standard Tab",
+            isPrivate = isPrivate,
+            isHome = true
+        )
+
+        wv.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = !isPrivate
+            mediaPlaybackRequiresUserGesture = false
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = if (prefs.desktopMode) desktopUa else mobileUa
+            @Suppress("DEPRECATION")
+            saveFormData = false
+        }
+
+        wv.addJavascriptInterface(ShershaVideoBridge(tab), "ShershaVideoBridge")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)
+        ) {
+            WebSettingsCompat.setSafeBrowsingEnabled(wv.settings, true)
+        }
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, prefs.forceDarkPages)
+        }
+
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(!isPrivate || !prefs.blockThirdPartyCookies)
+        cm.setAcceptThirdPartyCookies(wv, !prefs.blockThirdPartyCookies)
+
+        wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
+            enqueueDownload(url, filename, mimetype, userAgent)
+        }
+
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (tabs.getOrNull(currentTabIndex)?.webView == view) {
+                    binding.progressBar.progress = newProgress
+                    binding.progressBar.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+                }
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                if (!title.isNullOrBlank()) tab.title = title
+            }
+        }
+
+        wv.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                var targetUrl = request?.url?.toString() ?: return false
+                if (prefs.httpsOnly && targetUrl.startsWith("http://")) {
+                    targetUrl = targetUrl.replaceFirst("http://", "https://")
+                    prefs.totalHttpsUpgrades++
+                    view?.loadUrl(targetUrl, mapOf("DNT" to "1"))
+                    return true
+                }
+                if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
+                    return true
+                }
+                return false
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val reqUrl = request?.url?.toString()
+                if (prefs.shieldsEnabled && AdBlocker.isBlocked(reqUrl)) {
+                    prefs.totalAdsBlocked++
+                    tab.blockedCount++
+                    runOnUiThread {
+                        if (currentTab() == tab) {
+                            binding.tvBlockedBadge.text = tab.blockedCount.toString()
+                            refreshStatsUi()
+                        }
+                    }
+                    return AdBlocker.emptyResponse()
+                }
+
+                if (VideoDetector.isVideoUrl(reqUrl) && reqUrl != null) {
+                    val quality = VideoDetector.inferQuality(reqUrl)
+                    val ext = VideoDetector.inferExt(reqUrl)
+                    runOnUiThread {
+                        if (tab.detectedVideos.none { it.url == reqUrl }) {
+                            tab.detectedVideos.add(DetectedVideo(reqUrl, quality, ext))
+                            updateVideoButtonUi()
+                        }
+                    }
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                tab.url = url ?: ""
+                tab.detectedVideos.clear()
+                if (currentTab() == tab) {
+                    binding.etUrl.setText(tab.url)
+                    updateHttpsIcon(tab.url)
+                    updateVideoButtonUi()
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                binding.swipeRefresh.isRefreshing = false
+                if (prefs.shieldsEnabled) {
+                    view?.evaluateJavascript(AdBlocker.COSMETIC_HIDE_JS, null)
+                }
+                if (prefs.backgroundPlayEnabled) {
+                    view?.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
+                }
+                view?.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
+            }
+        }
+
+        return wv to tab
+    }
+
+    private fun enqueueDownload(
+        url: String,
+        filename: String,
+        mimeType: String = "video/mp4",
+        userAgent: String? = null
+    ) {
+        try {
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setMimeType(mimeType)
+                if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
+                setTitle(filename)
+                setDescription("Downloading via Shersha Browser")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
+            }
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(this, "Downloading: $filename", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Download failed: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun updateVideoButtonUi() {
+        val tab = currentTab()
+        val count = tab?.detectedVideos?.size ?: 0
+        if (tab != null && !tab.isHome && count > 0) {
+            binding.btnDownloadVideo.visibility = View.VISIBLE
+            binding.btnDownloadVideo.text = "Download ($count)"
+        } else {
+            binding.btnDownloadVideo.visibility = View.GONE
+        }
+    }
+
+    private fun showVideoDownloadDialog() {
+        val tab = currentTab() ?: return
+        tab.webView.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
+        val videos = tab.detectedVideos.toList()
+        if (videos.isEmpty()) {
+            Toast.makeText(this, "Play a video first to detect downloadable streams", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val hlsItem = videos.firstOrNull { it.ext == "m3u8" }
+        if (hlsItem != null) {
+            Toast.makeText(this, "Checking available video qualities…", Toast.LENGTH_SHORT).show()
+            Thread {
+                val variants = VideoDetector.parseHlsVariants(hlsItem.url)
+                val allOptions = (videos.filter { it.ext != "m3u8" } + variants)
+                    .ifEmpty { videos }
+                runOnUiThread { presentQualityPicker(tab.title, allOptions) }
+            }.start()
+        } else {
+            presentQualityPicker(tab.title, videos)
+        }
+    }
+
+    private fun presentQualityPicker(pageTitle: String, options: List<DetectedVideo>) {
+        val labels = options.mapIndexed { idx, v ->
+            "${idx + 1}. ${v.quality} (.${v.ext})"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Select Video Quality to Download")
+            .setItems(labels) { _, which ->
+                val chosen = options[which]
+                val safeTitle = pageTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32)
+                val fileName = "Shersha_${safeTitle}_${chosen.quality.replace(" ", "_")}.${chosen.ext}"
+                enqueueDownload(chosen.url, fileName, "video/${chosen.ext}")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun createNewTab(isPrivate: Boolean = true, initialUrl: String? = null) {
+        val (_, tab) = createConfiguredWebView(isPrivate)
+        tab.isHome = initialUrl.isNullOrBlank()
+        tabs.add(tab)
+        switchToTab(tabs.size - 1)
+        if (!initialUrl.isNullOrBlank()) {
+            loadInput(initialUrl)
+        }
+    }
+
+    private fun switchToTab(index: Int) {
+        if (index !in tabs.indices) return
+        currentTabIndex = index
+        val tab = tabs[index]
+
+        binding.webViewContainer.removeAllViews()
+        binding.webViewContainer.addView(tab.webView)
+        binding.homeDashboard.visibility = if (tab.isHome) View.VISIBLE else View.GONE
+        binding.etUrl.setText(if (tab.isHome) "" else tab.url)
+        binding.tvBlockedBadge.text = tab.blockedCount.toString()
+        binding.tvTabCount.text = tabs.size.toString()
+
+        val topBg = if (tab.isPrivate) R.color.private_bg else R.color.bg_surface
+        binding.topBar.setBackgroundColor(ContextCompat.getColor(this, topBg))
+        binding.tvModeBadge.text = if (tab.isPrivate) {
+            "Private Tab • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"} • BG Play"
+        } else {
+            "Standard Tab • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"} • BG Play"
+        }
+        updateHttpsIcon(tab.url)
+        updateVideoButtonUi()
+        refreshStatsUi()
+    }
+
+    private fun showHomeForCurrentTab() {
+        val tab = currentTab() ?: return
+        tab.isHome = true
+        binding.homeDashboard.visibility = View.VISIBLE
+        binding.etUrl.setText("")
+        updateVideoButtonUi()
+        refreshStatsUi()
+    }
+
+    private fun loadInput(raw: String) {
+        val tab = currentTab() ?: return
+        if (raw.isBlank()) return
+        hideKeyboard()
+
+        var url = if (raw.contains(".") && !raw.contains(" ")) {
+            if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+        } else {
+            prefs.getSearchUrl(raw)
+        }
+
+        if (prefs.httpsOnly && url.startsWith("http://")) {
+            url = url.replaceFirst("http://", "https://")
+            prefs.totalHttpsUpgrades++
+        }
+
+        tab.isHome = false
+        tab.url = url
+        binding.homeDashboard.visibility = View.GONE
+        tab.webView.loadUrl(url, mapOf("DNT" to "1"))
+    }
+
+    private fun updateHttpsIcon(url: String) {
+        val isSecure = url.startsWith("https://") || url.isBlank()
+        val color = if (isSecure) R.color.shield_green else R.color.danger_red
+        binding.ivHttpsStatus.setColorFilter(ContextCompat.getColor(this, color))
+    }
+
+    private fun refreshStatsUi() {
+        val ads = prefs.totalAdsBlocked
+        val https = prefs.totalHttpsUpgrades
+        val savedMb = String.format("%.1f MB", ads * 0.08)
+        binding.tvStatAds.text = ads.toString()
+        binding.tvStatHttps.text = https.toString()
+        binding.tvStatData.text = savedMb
+        val shieldTint = if (prefs.shieldsEnabled) R.color.accent_orange else R.color.text_secondary
+        binding.btnShields.setColorFilter(ContextCompat.getColor(this, shieldTint))
+    }
+
+    private fun showShieldsDialog() {
+        val tab = currentTab()
+        val items = arrayOf(
+            "Ad & Tracker Blocker: ${if (prefs.shieldsEnabled) "ON" else "OFF"}",
+            "HTTPS-Only Mode: ${if (prefs.httpsOnly) "ON" else "OFF"}",
+            "Block 3rd-Party Cookies: ${if (prefs.blockThirdPartyCookies) "ON" else "OFF"}",
+            "Background Video/Audio Play: ${if (prefs.backgroundPlayEnabled) "ON" else "OFF"}",
+            "Force Dark Web Pages: ${if (prefs.forceDarkPages) "ON" else "OFF"}",
+            "Auto-Clear Data on Exit: ${if (prefs.clearOnExit) "ON" else "OFF"}"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("Shersha Shields (Blocked: ${tab?.blockedCount ?: 0})")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> prefs.shieldsEnabled = !prefs.shieldsEnabled
+                    1 -> prefs.httpsOnly = !prefs.httpsOnly
+                    2 -> prefs.blockThirdPartyCookies = !prefs.blockThirdPartyCookies
+                    3 -> {
+                        prefs.backgroundPlayEnabled = !prefs.backgroundPlayEnabled
+                        if (!prefs.backgroundPlayEnabled) BackgroundPlayService.stop(this)
+                    }
+                    4 -> prefs.forceDarkPages = !prefs.forceDarkPages
+                    5 -> prefs.clearOnExit = !prefs.clearOnExit
+                }
+                refreshStatsUi()
+                tab?.let { if (!it.isHome) it.webView.reload() }
+            }
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun showTabsDialog() {
+        val labels = tabs.mapIndexed { idx, t ->
+            val prefix = if (t.isPrivate) "[Private] " else ""
+            val active = if (idx == currentTabIndex) "● " else ""
+            "$active$prefix${t.title}"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Tabs (${tabs.size})")
+            .setItems(labels) { _, which -> switchToTab(which) }
+            .setPositiveButton("+ Private Tab") { _, _ -> createNewTab(isPrivate = true) }
+            .setNeutralButton("+ Normal Tab") { _, _ -> createNewTab(isPrivate = false) }
+            .setNegativeButton("Close Current") { _, _ ->
+                if (tabs.size > 1) {
+                    val removed = tabs.removeAt(currentTabIndex)
+                    removed.webView.destroy()
+                    switchToTab((currentTabIndex - 1).coerceAtLeast(0))
+                } else {
+                    showHomeForCurrentTab()
+                }
+            }
+            .show()
+    }
+
+    private fun showMainMenu() {
+        val tab = currentTab()
+        val menuItems = arrayOf(
+            "Download Playing Video",
+            "Background Play: ${if (prefs.backgroundPlayEnabled) "ON" else "OFF"}",
+            "Bookmark This Page",
+            "View Bookmarks",
+            "Search Engine (${prefs.searchEngine.uppercase()})",
+            "Desktop Site: ${if (prefs.desktopMode) "ON" else "OFF"}",
+            "Find in Page",
+            "Share URL",
+            "Shred All Browsing Data"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("Shersha Menu")
+            .setItems(menuItems) { _, which ->
+                when (which) {
+                    0 -> showVideoDownloadDialog()
+                    1 -> {
+                        prefs.backgroundPlayEnabled = !prefs.backgroundPlayEnabled
+                        if (!prefs.backgroundPlayEnabled) BackgroundPlayService.stop(this)
+                        Toast.makeText(
+                            this,
+                            "Background Play: ${if (prefs.backgroundPlayEnabled) "ON" else "OFF"}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    2 -> {
+                        if (tab != null && !tab.isHome && tab.url.isNotBlank()) {
+                            prefs.addBookmark(tab.title, tab.url)
+                            Toast.makeText(this, "Bookmarked!", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "Open a webpage first", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    3 -> showBookmarksDialog()
+                    4 -> showSearchEngineDialog()
+                    5 -> {
+                        prefs.desktopMode = !prefs.desktopMode
+                        tab?.webView?.settings?.userAgentString =
+                            if (prefs.desktopMode) desktopUa else mobileUa
+                        tab?.let { if (!it.isHome) it.webView.reload() }
+                    }
+                    6 -> showFindInPageDialog()
+                    7 -> {
+                        if (tab != null && !tab.isHome && tab.url.isNotBlank()) {
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, tab.url)
+                            }
+                            startActivity(Intent.createChooser(share, "Share URL"))
+                        }
+                    }
+                    8 -> shredAllData()
+                }
+            }
+            .show()
+    }
+
+    private fun showBookmarksDialog() {
+        val list = prefs.getBookmarks()
+        if (list.isEmpty()) {
+            Toast.makeText(this, "No bookmarks saved yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val names = list.map { it.first }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Bookmarks")
+            .setItems(names) { _, idx -> loadInput(list[idx].second) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSearchEngineDialog() {
+        val engines = arrayOf("Brave Search", "DuckDuckGo", "Startpage", "Google")
+        val keys = arrayOf("brave", "duckduckgo", "startpage", "google")
+        AlertDialog.Builder(this)
+            .setTitle("Private Search Engine")
+            .setItems(engines) { _, idx ->
+                prefs.searchEngine = keys[idx]
+                Toast.makeText(this, "Default: ${engines[idx]}", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun showFindInPageDialog() {
+        val input = EditText(this)
+        input.hint = "Text to find…"
+        val container = LinearLayout(this).apply {
+            setPadding(48, 24, 48, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Find in Page")
+            .setView(container)
+            .setPositiveButton("Find") { _, _ ->
+                currentTab()?.webView?.findAllAsync(input.text.toString())
+            }
+            .setNegativeButton("Clear") { _, _ ->
+                currentTab()?.webView?.clearMatches()
+            }
+            .show()
+    }
+
+    private fun shredAllData() {
+        CookieManager.getInstance().removeAllCookies(null)
+        CookieManager.getInstance().flush()
+        WebStorage.getInstance().deleteAllData()
+        tabs.forEach {
+            it.webView.clearCache(true)
+            it.webView.clearHistory()
+            it.webView.clearFormData()
+            it.blockedCount = 0
+            it.detectedVideos.clear()
+            it.isHome = true
+            it.url = ""
+        }
+        showHomeForCurrentTab()
+        Toast.makeText(this, "All cookies, cache & history shredded!", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun currentTab(): BrowserTab? = tabs.getOrNull(currentTabIndex)
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(binding.etUrl.windowToken, 0)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        val tab = currentTab()
+        if (prefs.backgroundPlayEnabled && tab != null && !tab.isHome) {
+            BackgroundPlayService.start(this, tab.title.ifBlank { "Playing in background" })
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        BackgroundPlayService.stop(this)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        val tab = currentTab()
+        if (tab != null && !tab.isHome && tab.webView.canGoBack()) {
+            tab.webView.goBack()
+        } else if (tab != null && !tab.isHome) {
+            showHomeForCurrentTab()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        BackgroundPlayService.stop(this)
+        if (prefs.clearOnExit) {
+            CookieManager.getInstance().removeAllCookies(null)
+            WebStorage.getInstance().deleteAllData()
+        }
+        tabs.forEach { it.webView.destroy() }
+        super.onDestroy()
+    }
+}

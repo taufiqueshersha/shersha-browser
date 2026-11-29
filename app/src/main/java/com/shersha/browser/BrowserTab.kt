@@ -1,0 +1,14 @@
+package com.shersha.browser
+
+import android.webkit.WebView
+
+data class BrowserTab(
+    val id: Long = System.currentTimeMillis(),
+    val webView: WebView,
+    var title: String = "New Tab",
+    var url: String = "",
+    var isPrivate: Boolean = true,
+    var isHome: Boolean = true,
+    var blockedCount: Int = 0,
+    val detectedVideos: MutableList<DetectedVideo> = mutableListOf()
+)

@@ -1,0 +1,13 @@
+<resources>
+    <color name="bg_primary">#0F111A</color>
+    <color name="bg_surface">#181B28</color>
+    <color name="bg_card">#222638</color>
+    <color name="accent_orange">#FF5500</color>
+    <color name="accent_purple">#7C4DFF</color>
+    <color name="private_bg">#1B102E</color>
+    <color name="text_primary">#F4F6FA</color>
+    <color name="text_secondary">#9AA3B2</color>
+    <color name="shield_green">#00C853</color>
+    <color name="danger_red">#FF5252</color>
+    <color name="divider">#2C3147</color>
+</resources>
