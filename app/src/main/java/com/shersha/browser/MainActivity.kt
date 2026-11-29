@@ -160,11 +160,12 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun onVideoFound(url: String, width: Int, height: Int) {
             if (url.isBlank() || url.startsWith("blob:")) return
-            val quality = VideoDetector.inferQuality(url, width, height)
-            val ext = VideoDetector.inferExt(url)
+            val cleaned = VideoDetector.cleanStreamUrl(url)
+            val quality = VideoDetector.inferQuality(cleaned, width, height)
+            val ext = VideoDetector.inferExt(cleaned)
             runOnUiThread {
-                if (tabRef.detectedVideos.none { it.url == url }) {
-                    tabRef.detectedVideos.add(DetectedVideo(url, quality, ext))
+                if (tabRef.detectedVideos.none { it.url == cleaned }) {
+                    tabRef.detectedVideos.add(DetectedVideo(cleaned, quality, ext))
                     updateVideoButtonUi()
                 }
             }
@@ -184,6 +185,21 @@ class MainActivity : AppCompatActivity() {
         applyWebViewModeSettings(wv, isPrivate)
         wv.addJavascriptInterface(ShershaVideoBridge(tab), "ShershaVideoBridge")
 
+        // Long-press on any image to save/download
+        wv.setOnLongClickListener {
+            val result = wv.hitTestResult
+            if (result.type == WebView.HitTestResult.IMAGE_TYPE ||
+                result.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+            ) {
+                val imgUrl = result.extra
+                if (!imgUrl.isNullOrBlank() && imgUrl.startsWith("http")) {
+                    showImageOptionsDialog(imgUrl)
+                    return@setOnLongClickListener true
+                }
+            }
+            false
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)
         ) {
@@ -200,7 +216,7 @@ class MainActivity : AppCompatActivity() {
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
-            startRealDownload(url, filename, mimetype, userAgent)
+            startRealDownload(url, filename, mimetype, userAgent, tab.url)
         }
 
         wv.webChromeClient = object : WebChromeClient() {
@@ -249,11 +265,12 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 if (VideoDetector.isVideoUrl(reqUrl) && reqUrl != null) {
-                    val quality = VideoDetector.inferQuality(reqUrl)
-                    val ext = VideoDetector.inferExt(reqUrl)
+                    val cleaned = VideoDetector.cleanStreamUrl(reqUrl)
+                    val quality = VideoDetector.inferQuality(cleaned)
+                    val ext = VideoDetector.inferExt(cleaned)
                     runOnUiThread {
-                        if (tab.detectedVideos.none { it.url == reqUrl }) {
-                            tab.detectedVideos.add(DetectedVideo(reqUrl, quality, ext))
+                        if (tab.detectedVideos.none { it.url == cleaned }) {
+                            tab.detectedVideos.add(DetectedVideo(cleaned, quality, ext))
                             updateVideoButtonUi()
                         }
                     }
@@ -289,6 +306,24 @@ class MainActivity : AppCompatActivity() {
         return wv to tab
     }
 
+    private fun showImageOptionsDialog(imgUrl: String) {
+        val options = arrayOf("Download / Save Picture", "Open Picture in New Tab")
+        AlertDialog.Builder(this)
+            .setTitle("Picture Options")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        val fileName = URLUtil.guessFileName(imgUrl, null, "image/jpeg")
+                            .let { if (it.contains(".")) it else "Shersha_Image_${System.currentTimeMillis()}.jpg" }
+                        startRealDownload(imgUrl, fileName, "image/*", null, currentTab()?.url ?: "")
+                    }
+                    1 -> createNewTab(isPrivate = currentTab()?.isPrivate ?: true, initialUrl = imgUrl)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun applyWebViewModeSettings(wv: WebView, isPrivate: Boolean) {
         wv.settings.apply {
@@ -315,7 +350,8 @@ class MainActivity : AppCompatActivity() {
         url: String,
         filename: String,
         mimeType: String = "video/mp4",
-        userAgent: String? = null
+        userAgent: String? = null,
+        referer: String = ""
     ) {
         Toast.makeText(this, "Downloading to Phone Storage/Download…", Toast.LENGTH_SHORT).show()
         FileDownloader.startDownload(
@@ -324,7 +360,8 @@ class MainActivity : AppCompatActivity() {
             url = url,
             filename = filename,
             mimeType = mimeType,
-            userAgent = userAgent ?: mobileUa,
+            userAgent = userAgent ?: if (prefs.desktopMode) desktopUa else mobileUa,
+            referer = referer,
             onUpdate = {}
         )
     }
@@ -436,14 +473,14 @@ class MainActivity : AppCompatActivity() {
                 val variants = VideoDetector.parseHlsVariants(hlsItem.url)
                 val allOptions = (videos.filter { it.ext != "m3u8" } + variants)
                     .ifEmpty { videos }
-                runOnUiThread { presentQualityPicker(tab.title, allOptions) }
+                runOnUiThread { presentQualityPicker(tab.title, allOptions, tab.url) }
             }.start()
         } else {
-            presentQualityPicker(tab.title, videos)
+            presentQualityPicker(tab.title, videos, tab.url)
         }
     }
 
-    private fun presentQualityPicker(pageTitle: String, options: List<DetectedVideo>) {
+    private fun presentQualityPicker(pageTitle: String, options: List<DetectedVideo>, referer: String) {
         val labels = options.mapIndexed { idx, v ->
             "${idx + 1}. ${v.quality} (.${v.ext})"
         }.toTypedArray()
@@ -454,7 +491,7 @@ class MainActivity : AppCompatActivity() {
                 val chosen = options[which]
                 val safeTitle = pageTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32)
                 val fileName = "Shersha_${safeTitle}_${chosen.quality.replace(" ", "_")}.${chosen.ext}"
-                startRealDownload(chosen.url, fileName, "video/${chosen.ext}")
+                startRealDownload(chosen.url, fileName, "video/${chosen.ext}", null, referer)
             }
             .setNegativeButton("Cancel", null)
             .show()

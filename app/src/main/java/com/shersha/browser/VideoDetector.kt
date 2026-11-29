@@ -24,12 +24,19 @@ object VideoDetector {
             lower.contains("mime%3dvideo")
     }
 
+    fun cleanStreamUrl(url: String): String {
+        if (url.contains("googlevideo.com/videoplayback")) {
+            return url.replace(Regex("&range=[^&]+"), "")
+        }
+        return url
+    }
+
     fun inferQuality(url: String, width: Int = 0, height: Int = 0): String {
         if (height >= 2160 || url.contains("2160")) return "4K (2160p)"
         if (height >= 1080 || url.contains("1080")) return "1080p (Full HD)"
         if (height >= 720 || url.contains("720")) return "720p (HD)"
         if (height >= 480 || url.contains("480")) return "480p (SD)"
-        if (height >= 360 || url.contains("360")) return "360p"
+        if (height >= 360 || url.contains("360") || url.contains("itag=18")) return "360p (MP4)"
         if (height >= 240 || url.contains("240")) return "240p"
         if (url.lowercase().contains(".m3u8")) return "HLS Adaptive Stream"
         return if (width > 0 && height > 0) "${height}p" else "Original Quality"
@@ -75,6 +82,14 @@ object VideoDetector {
     const val VIDEO_SCAN_JS = "" +
         "(function(){" +
         "try{" +
+        "if(window.ytInitialPlayerResponse&&window.ytInitialPlayerResponse.streamingData){" +
+        "  var fmts=window.ytInitialPlayerResponse.streamingData.formats||[];" +
+        "  for(var i=0;i<fmts.length;i++){" +
+        "    if(fmts[i].url&&window.ShershaVideoBridge){" +
+        "      window.ShershaVideoBridge.onVideoFound(fmts[i].url,fmts[i].width||0,fmts[i].height||0);" +
+        "    }" +
+        "  }" +
+        "}" +
         "function report(v){" +
         "  if(!v)return;" +
         "  var s=v.currentSrc||v.src||'';" +
@@ -109,13 +124,19 @@ object VideoDetector {
         "Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});" +
         "Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});" +
         "document.hasFocus=function(){return true;};" +
-        "var stopEv=function(e){e.stopImmediatePropagation();};" +
-        "window.addEventListener('visibilitychange',stopEv,true);" +
-        "document.addEventListener('visibilitychange',stopEv,true);" +
-        "window.addEventListener('webkitvisibilitychange',stopEv,true);" +
-        "document.addEventListener('webkitvisibilitychange',stopEv,true);" +
-        "window.addEventListener('pagehide',stopEv,true);" +
-        "window.addEventListener('blur',stopEv,true);" +
+        "var lastHide=0;" +
+        "var markHide=function(e){lastHide=Date.now();e.stopImmediatePropagation();};" +
+        "window.addEventListener('visibilitychange',markHide,true);" +
+        "document.addEventListener('visibilitychange',markHide,true);" +
+        "window.addEventListener('webkitvisibilitychange',markHide,true);" +
+        "document.addEventListener('webkitvisibilitychange',markHide,true);" +
+        "window.addEventListener('pagehide',markHide,true);" +
+        "window.addEventListener('blur',markHide,true);" +
+        "var origPause=HTMLMediaElement.prototype.pause;" +
+        "HTMLMediaElement.prototype.pause=function(){" +
+        "  if(Date.now()-lastHide<2000){return;}" +
+        "  return origPause.apply(this,arguments);" +
+        "};" +
         "}catch(e){}})();"
 
     const val DESKTOP_VIEWPORT_JS = "" +

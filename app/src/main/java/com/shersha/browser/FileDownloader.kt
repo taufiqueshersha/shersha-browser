@@ -27,6 +27,7 @@ object FileDownloader {
         filename: String,
         mimeType: String,
         userAgent: String,
+        referer: String = "",
         onUpdate: () -> Unit
     ) {
         val cleanName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
@@ -58,6 +59,7 @@ object FileDownloader {
                     readTimeout = 30000
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", userAgent)
+                    if (referer.isNotBlank()) setRequestProperty("Referer", referer)
                     val cookie = CookieManager.getInstance().getCookie(url)
                     if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
                 }
