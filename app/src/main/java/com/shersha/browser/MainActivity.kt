@@ -1,14 +1,15 @@
 package com.shersha.browser
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -29,8 +30,10 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -50,6 +53,10 @@ class MainActivity : AppCompatActivity() {
     private val desktopUa =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
@@ -57,11 +64,33 @@ class MainActivity : AppCompatActivity() {
 
         mobileUa = WebSettings.getDefaultUserAgent(this)
         prefs = PrivacyPrefs(this)
+        requestAppPermissions()
         setupListeners()
         refreshStatsUi()
 
         val incomingUrl = intent?.dataString
         createNewTab(isPrivate = true, initialUrl = incomingUrl)
+    }
+
+    private fun requestAppPermissions() {
+        val needed = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                needed.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                needed.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -171,7 +200,7 @@ class MainActivity : AppCompatActivity() {
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
-            enqueueDownload(url, filename, mimetype, userAgent)
+            startRealDownload(url, filename, mimetype, userAgent)
         }
 
         wv.webChromeClient = object : WebChromeClient() {
@@ -282,66 +311,102 @@ class MainActivity : AppCompatActivity() {
         wv.setInitialScale(if (prefs.desktopMode) 45 else 0)
     }
 
-    private fun enqueueDownload(
+    private fun startRealDownload(
         url: String,
         filename: String,
-        mimeType: String = "application/octet-stream",
+        mimeType: String = "video/mp4",
         userAgent: String? = null
     ) {
-        try {
-            val cleanName = filename.ifBlank { "Shersha_File_${System.currentTimeMillis()}" }
-            val request = DownloadManager.Request(Uri.parse(url)).apply {
-                setMimeType(mimeType)
-                if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
-                setTitle(cleanName)
-                setDescription("Shersha Browser Download")
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(
-                    Environment.DIRECTORY_DOWNLOADS,
-                    "ShershaBrowser/$cleanName"
-                )
-            }
-            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val id = dm.enqueue(request)
-            prefs.addDownload(DownloadRecord(id, cleanName, url, System.currentTimeMillis()))
-            Toast.makeText(this, "Saved to Downloads/ShershaBrowser: $cleanName", Toast.LENGTH_LONG).show()
-        } catch (e: Exception) {
-            Toast.makeText(this, "Download failed: ${e.message}", Toast.LENGTH_SHORT).show()
-        }
+        Toast.makeText(this, "Downloading to Phone Storage/Download…", Toast.LENGTH_SHORT).show()
+        FileDownloader.startDownload(
+            context = applicationContext,
+            prefs = prefs,
+            url = url,
+            filename = filename,
+            mimeType = mimeType,
+            userAgent = userAgent ?: mobileUa,
+            onUpdate = {}
+        )
     }
 
-    private fun showDownloadsDialog() {
-        val downloads = prefs.getDownloads()
-        if (downloads.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("Downloads")
-                .setMessage("No downloads yet. Files are saved in Downloads/ShershaBrowser.")
-                .setPositiveButton("Open Phone Downloads") { _, _ ->
-                    startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+    private fun showDownloadsBottomSheet() {
+        val dialog = BottomSheetDialog(this)
+        val sheetView = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_downloads, null)
+        dialog.setContentView(sheetView)
+
+        val titleTv = sheetView.findViewById<TextView>(R.id.tvDownloadsTitle)
+        val container = sheetView.findViewById<LinearLayout>(R.id.downloadsListContainer)
+        val btnClear = sheetView.findViewById<Button>(R.id.btnClearDownloads)
+        val btnFolder = sheetView.findViewById<Button>(R.id.btnOpenSystemDownloads)
+
+        val list = prefs.getDownloads()
+        titleTv.text = "Downloads (${list.size})"
+
+        if (list.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "Abhi koi file download nahi hui hai."
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                setPadding(8, 24, 8, 24)
+            }
+            container.addView(emptyTv)
+        } else {
+            list.forEach { rec ->
+                val card = LayoutInflater.from(this).inflate(R.layout.item_download_card, container, false)
+                val tvName = card.findViewById<TextView>(R.id.tvDlName)
+                val tvStatus = card.findViewById<TextView>(R.id.tvDlStatus)
+                val pb = card.findViewById<ProgressBar>(R.id.pbDlProgress)
+                val btnOpen = card.findViewById<Button>(R.id.btnOpenDl)
+
+                tvName.text = rec.title
+                tvStatus.text = rec.status
+                tvStatus.setTextColor(
+                    ContextCompat.getColor(
+                        this,
+                        when {
+                            rec.status.startsWith("Failed") -> R.color.danger_red
+                            rec.status.startsWith("Downloading") -> R.color.accent_orange
+                            else -> R.color.shield_green
+                        }
+                    )
+                )
+
+                if (rec.status.startsWith("Downloading")) {
+                    pb.visibility = View.VISIBLE
+                    pb.progress = rec.progress
+                } else {
+                    pb.visibility = View.GONE
                 }
-                .setNegativeButton("Close", null)
-                .show()
-            return
+
+                btnOpen.setOnClickListener {
+                    if (rec.uriString.isNotBlank()) {
+                        try {
+                            val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(rec.uriString), "*/*")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(Intent.createChooser(openIntent, "Open File"))
+                        } catch (_: Exception) {
+                            startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                        }
+                    } else {
+                        startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                    }
+                }
+                container.addView(card)
+            }
         }
 
-        val labels = downloads.mapIndexed { idx, d ->
-            "${idx + 1}. ${d.title}"
-        }.toTypedArray()
+        btnClear.setOnClickListener {
+            prefs.clearDownloads()
+            dialog.dismiss()
+            Toast.makeText(this, "Download list cleared", Toast.LENGTH_SHORT).show()
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle("Downloads (${downloads.size})")
-            .setItems(labels) { _, _ ->
-                startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
-            }
-            .setPositiveButton("Open Folder") { _, _ ->
-                startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
-            }
-            .setNeutralButton("Clear List") { _, _ ->
-                prefs.clearDownloads()
-                Toast.makeText(this, "Download history cleared", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Close", null)
-            .show()
+        btnFolder.setOnClickListener {
+            startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+        }
+
+        dialog.show()
     }
 
     private fun updateVideoButtonUi() {
@@ -389,7 +454,7 @@ class MainActivity : AppCompatActivity() {
                 val chosen = options[which]
                 val safeTitle = pageTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32)
                 val fileName = "Shersha_${safeTitle}_${chosen.quality.replace(" ", "_")}.${chosen.ext}"
-                enqueueDownload(chosen.url, fileName, "video/${chosen.ext}")
+                startRealDownload(chosen.url, fileName, "video/${chosen.ext}")
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -606,7 +671,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Shersha Menu")
             .setItems(menuItems) { _, which ->
                 when (which) {
-                    0 -> showDownloadsDialog()
+                    0 -> showDownloadsBottomSheet()
                     1 -> showVideoDownloadDialog()
                     2 -> {
                         prefs.desktopMode = !prefs.desktopMode

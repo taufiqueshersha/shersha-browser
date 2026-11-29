@@ -26,8 +26,9 @@ object AdBlocker {
     )
 
     private val blockedKeywords = listOf(
-        "/ads/", "/adserver", "/pagead/", "/popunder", "doubleclick",
-        "googlesyndication", "adsystem", "analytics.js", "gtag/js", "fbevents.js"
+        "/ads/", "/adserver", "/pagead/", "/ptracking", "/api/stats/ads",
+        "/popunder", "doubleclick", "googlesyndication", "adsystem",
+        "analytics.js", "gtag/js", "fbevents.js", "ad_type="
     )
 
     fun isBlocked(url: String?): Boolean {
@@ -63,8 +64,18 @@ object AdBlocker {
         "(function(){" +
         "try{" +
         "if(navigator){try{Object.defineProperty(navigator,'doNotTrack',{get:function(){return '1';}});}catch(e){}}" +
-        "var sel='[id*=google_ads],[class*=adsbygoogle],[class*=ad-banner],[id*=taboola],[id*=outbrain],iframe[src*=doubleclick],iframe[src*=googlesyndication]';" +
+        "var sel='[id*=google_ads],[class*=adsbygoogle],[class*=ad-banner],[id*=taboola],[id*=outbrain],iframe[src*=doubleclick],iframe[src*=googlesyndication],ytd-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,.ytp-ad-overlay-container';" +
         "var els=document.querySelectorAll(sel);" +
         "for(var i=0;i<els.length;i++){els[i].style.setProperty('display','none','important');}" +
+        "if(!window.__shershaAdSkipper){" +
+        "  window.__shershaAdSkipper=setInterval(function(){" +
+        "    try{" +
+        "      var skip=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern');" +
+        "      if(skip){skip.click();}" +
+        "      var ad=document.querySelector('.ad-showing video');" +
+        "      if(ad&&isFinite(ad.duration)&&ad.duration>0){ad.muted=true;ad.currentTime=ad.duration;}" +
+        "    }catch(e){}" +
+        "  },700);" +
+        "}" +
         "}catch(e){}})();"
 }

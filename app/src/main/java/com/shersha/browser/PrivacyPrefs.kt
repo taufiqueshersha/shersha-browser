@@ -5,9 +5,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class DownloadRecord(
-    val id: Long,
+    val id: String,
     val title: String,
     val url: String,
+    val uriString: String,
+    val status: String,
+    val progress: Int,
+    val sizeText: String,
     val timestamp: Long
 )
 
@@ -90,17 +94,22 @@ class PrivacyPrefs(context: Context) {
         }
     }
 
+    @Synchronized
     fun getDownloads(): MutableList<DownloadRecord> {
-        val raw = prefs.getString("downloads_json", "[]") ?: "[]"
+        val raw = prefs.getString("downloads_v2_json", "[]") ?: "[]"
         val list = mutableListOf<DownloadRecord>()
         val arr = JSONArray(raw)
         for (i in 0 until arr.length()) {
             val obj = arr.getJSONObject(i)
             list.add(
                 DownloadRecord(
-                    id = obj.getLong("id"),
+                    id = obj.getString("id"),
                     title = obj.getString("title"),
                     url = obj.getString("url"),
+                    uriString = obj.optString("uri", ""),
+                    status = obj.optString("status", "Completed"),
+                    progress = obj.optInt("progress", 100),
+                    sizeText = obj.optString("size", ""),
                     timestamp = obj.getLong("ts")
                 )
             )
@@ -108,22 +117,33 @@ class PrivacyPrefs(context: Context) {
         return list
     }
 
-    fun addDownload(record: DownloadRecord) {
+    @Synchronized
+    fun upsertDownload(record: DownloadRecord) {
         val list = getDownloads()
-        list.add(0, record)
+        val idx = list.indexOfFirst { it.id == record.id }
+        if (idx >= 0) {
+            list[idx] = record
+        } else {
+            list.add(0, record)
+        }
         val arr = JSONArray()
         list.take(50).forEach { r ->
             arr.put(JSONObject().apply {
                 put("id", r.id)
                 put("title", r.title)
                 put("url", r.url)
+                put("uri", r.uriString)
+                put("status", r.status)
+                put("progress", r.progress)
+                put("size", r.sizeText)
                 put("ts", r.timestamp)
             })
         }
-        prefs.edit().putString("downloads_json", arr.toString()).apply()
+        prefs.edit().putString("downloads_v2_json", arr.toString()).apply()
     }
 
+    @Synchronized
     fun clearDownloads() {
-        prefs.edit().putString("downloads_json", "[]").apply()
+        prefs.edit().putString("downloads_v2_json", "[]").apply()
     }
 }
