@@ -94,7 +94,7 @@
         android:progressTint="@color/accent_orange"
         android:visibility="gone" />
 
-    <!-- Main Content Area: WebView + Home Dashboard + Floating Video Download -->
+    <!-- Main Content Area -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -141,15 +141,15 @@
                 android:orientation="vertical">
 
                 <ImageView
-                    android:layout_width="84dp"
-                    android:layout_height="84dp"
-                    android:layout_marginTop="16dp"
-                    android:src="@drawable/ic_shersha_logo" />
+                    android:layout_width="96dp"
+                    android:layout_height="96dp"
+                    android:layout_marginTop="12dp"
+                    android:src="@drawable/shersha_logo" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="10dp"
                     android:text="Shersha Browser"
                     android:textColor="@color/text_primary"
                     android:textSize="24sp"
@@ -221,7 +221,6 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        :layout_gravity="center"
                         android:gravity="center"
                         android:orientation="vertical">
                         <TextView

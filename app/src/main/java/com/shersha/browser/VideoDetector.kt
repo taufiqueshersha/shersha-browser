@@ -15,11 +15,13 @@ object VideoDetector {
 
     fun isVideoUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
-        val clean = url.lowercase().substringBefore("?")
+        val lower = url.lowercase()
+        val clean = lower.substringBefore("?")
         if (videoExtensions.any { clean.endsWith(it) }) return true
-        return url.lowercase().contains(".mp4?") ||
-            url.lowercase().contains(".m3u8?") ||
-            url.lowercase().contains("mime=video")
+        return lower.contains(".mp4?") ||
+            lower.contains(".m3u8?") ||
+            lower.contains("mime=video") ||
+            lower.contains("mime%3dvideo")
     }
 
     fun inferQuality(url: String, width: Int = 0, height: Int = 0): String {
@@ -36,7 +38,7 @@ object VideoDetector {
     fun inferExt(url: String): String {
         val clean = url.lowercase().substringBefore("?")
         return when {
-            clean.endsWith(".webm") -> "webm"
+            clean.endsWith(".webm") || url.lowercase().contains("video%2fwebm") -> "webm"
             clean.endsWith(".mkv") -> "mkv"
             clean.endsWith(".m3u8") -> "m3u8"
             else -> "mp4"
@@ -56,7 +58,7 @@ object VideoDetector {
             var pendingQuality: String? = null
             for (line in lines) {
                 if (line.startsWith("#EXT-X-STREAM-INF")) {
-                    val resMatch = Regex("RESOLUTION=\d+x(\d+)").find(line)
+                    val resMatch = Regex("RESOLUTION=\\d+x(\\d+)").find(line)
                     val h = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                     pendingQuality = if (h > 0) "${h}p" else "HLS Variant"
                 } else if (!line.startsWith("#") && line.isNotBlank() && pendingQuality != null) {
@@ -101,9 +103,26 @@ object VideoDetector {
     const val BACKGROUND_PLAY_JS = "" +
         "(function(){" +
         "try{" +
+        "if(window.__shershaBgInstalled)return;" +
+        "window.__shershaBgInstalled=true;" +
         "Object.defineProperty(document,'hidden',{get:function(){return false;},configurable:true});" +
+        "Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});" +
         "Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});" +
-        "window.addEventListener('visibilitychange',function(e){e.stopImmediatePropagation();},true);" +
-        "document.addEventListener('visibilitychange',function(e){e.stopImmediatePropagation();},true);" +
+        "document.hasFocus=function(){return true;};" +
+        "var stopEv=function(e){e.stopImmediatePropagation();};" +
+        "window.addEventListener('visibilitychange',stopEv,true);" +
+        "document.addEventListener('visibilitychange',stopEv,true);" +
+        "window.addEventListener('webkitvisibilitychange',stopEv,true);" +
+        "document.addEventListener('webkitvisibilitychange',stopEv,true);" +
+        "window.addEventListener('pagehide',stopEv,true);" +
+        "window.addEventListener('blur',stopEv,true);" +
+        "}catch(e){}})();"
+
+    const val DESKTOP_VIEWPORT_JS = "" +
+        "(function(){" +
+        "try{" +
+        "var m=document.querySelector('meta[name=viewport]');" +
+        "if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}" +
+        "m.content='width=1280, initial-scale=0.35, user-scalable=yes';" +
         "}catch(e){}})();"
 }

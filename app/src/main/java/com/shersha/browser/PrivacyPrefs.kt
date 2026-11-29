@@ -4,6 +4,13 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class DownloadRecord(
+    val id: Long,
+    val title: String,
+    val url: String,
+    val timestamp: Long
+)
+
 class PrivacyPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("shersha_prefs", Context.MODE_PRIVATE)
 
@@ -72,18 +79,51 @@ class PrivacyPrefs(context: Context) {
         val list = getBookmarks()
         if (list.none { it.second == url }) {
             list.add(0, title.ifBlank { url } to url)
-            saveBookmarks(list)
+            val arr = JSONArray()
+            list.forEach { (t, u) ->
+                arr.put(JSONObject().apply {
+                    put("title", t)
+                    put("url", u)
+                })
+            }
+            prefs.edit().putString("bookmarks_json", arr.toString()).apply()
         }
     }
 
-    private fun saveBookmarks(list: List<Pair<String, String>>) {
+    fun getDownloads(): MutableList<DownloadRecord> {
+        val raw = prefs.getString("downloads_json", "[]") ?: "[]"
+        val list = mutableListOf<DownloadRecord>()
+        val arr = JSONArray(raw)
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            list.add(
+                DownloadRecord(
+                    id = obj.getLong("id"),
+                    title = obj.getString("title"),
+                    url = obj.getString("url"),
+                    timestamp = obj.getLong("ts")
+                )
+            )
+        }
+        return list
+    }
+
+    fun addDownload(record: DownloadRecord) {
+        val list = getDownloads()
+        list.add(0, record)
         val arr = JSONArray()
-        list.forEach { (t, u) ->
+        list.take(50).forEach { r ->
             arr.put(JSONObject().apply {
-                put("title", t)
-                put("url", u)
+                put("id", r.id)
+                put("title", r.title)
+                put("url", r.url)
+                put("ts", r.timestamp)
             })
         }
-        prefs.edit().putString("bookmarks_json", arr.toString()).apply()
+        prefs.edit().putString("downloads_json", arr.toString()).apply()
+    }
+
+    fun clearDownloads() {
+        prefs.edit().putString("downloads_json", "[]").apply()
     }
 }

@@ -63,7 +63,7 @@ object AdBlocker {
         "(function(){" +
         "try{" +
         "if(navigator){try{Object.defineProperty(navigator,'doNotTrack',{get:function(){return '1';}});}catch(e){}}" +
-        "var sel='[id*="google_ads"],[class*="adsbygoogle"],[class*="ad-banner"],[id*="taboola"],[id*="outbrain"],iframe[src*="doubleclick"],iframe[src*="googlesyndication"]';" +
+        "var sel='[id*=google_ads],[class*=adsbygoogle],[class*=ad-banner],[id*=taboola],[id*=outbrain],iframe[src*=doubleclick],iframe[src*=googlesyndication]';" +
         "var els=document.querySelectorAll(sel);" +
         "for(var i=0;i<els.length;i++){els[i].style.setProperty('display','none','important');}" +
         "}catch(e){}})();"
