@@ -151,6 +151,11 @@ class MainActivity : AppCompatActivity() {
         binding.btnTabs.setOnClickListener { showTabsBottomSheet() }
         binding.btnMenu.setOnClickListener { showMainMenuBottomSheet() }
 
+        binding.swipeRefresh.setOnChildScrollUpCallback { _, _ ->
+            val tab = currentTab()
+            tab != null && !tab.isHome && tab.webView.scrollY > 0
+        }
+
         binding.swipeRefresh.setOnRefreshListener {
             val tab = currentTab()
             if (tab != null && !tab.isHome) {
@@ -556,9 +561,26 @@ class MainActivity : AppCompatActivity() {
         currentTabIndex = index
         val tab = tabs[index]
 
-        (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
-        binding.webViewContainer.removeAllViews()
-        binding.webViewContainer.addView(tab.webView)
+        if (tab.webView.parent == null) {
+            binding.webViewContainer.addView(
+                tab.webView,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        } else if (tab.webView.parent != binding.webViewContainer) {
+            (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
+            binding.webViewContainer.addView(
+                tab.webView,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        tab.webView.visibility = View.VISIBLE
+        tab.webView.bringToFront()
         binding.homeDashboard.visibility = if (tab.isHome) View.VISIBLE else View.GONE
         binding.etUrl.setText(if (tab.isHome) "" else tab.url)
         binding.tvBlockedBadge.text = tab.blockedCount.toString()
@@ -706,6 +728,7 @@ class MainActivity : AppCompatActivity() {
             closeBtn.setOnClickListener {
                 if (tabs.size > 1) {
                     val removed = tabs.removeAt(idx)
+                    binding.webViewContainer.removeView(removed.webView)
                     removed.webView.destroy()
                     if (currentTabIndex >= tabs.size) currentTabIndex = tabs.size - 1
                     switchToTab(currentTabIndex)
@@ -720,7 +743,9 @@ class MainActivity : AppCompatActivity() {
 
         btnCloseAll.setOnClickListener {
             while (tabs.size > 1) {
-                tabs.removeAt(tabs.size - 1).webView.destroy()
+                val rem = tabs.removeAt(tabs.size - 1)
+                binding.webViewContainer.removeView(rem.webView)
+                rem.webView.destroy()
             }
             showHomeForCurrentTab()
             dialog.dismiss()
