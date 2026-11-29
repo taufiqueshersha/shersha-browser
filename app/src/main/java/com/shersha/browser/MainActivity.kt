@@ -2,6 +2,7 @@ package com.shersha.browser
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
@@ -10,6 +11,9 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -18,7 +22,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -38,11 +44,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.shersha.browser.databinding.ActivityMainBinding
+import java.io.File
 
 class MainActivity : AppCompatActivity() {
 
@@ -57,9 +65,42 @@ class MainActivity : AppCompatActivity() {
     private val desktopUa =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
+    private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var cameraPhotoUri: Uri? = null
+    private var pendingWebPermission: PermissionRequest? = null
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ -> }
+    ) { _ ->
+        pendingWebPermission?.let { req ->
+            req.grant(req.resources)
+            pendingWebPermission = null
+        }
+    }
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val cb = fileUploadCallback ?: return@registerForActivityResult
+        fileUploadCallback = null
+        if (result.resultCode != Activity.RESULT_OK) {
+            cb.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+        val data = result.data
+        val uris = mutableListOf<Uri>()
+        if (data?.clipData != null) {
+            val count = data.clipData!!.itemCount
+            for (i in 0 until count) {
+                uris.add(data.clipData!!.getItemAt(i).uri)
+            }
+        } else if (data?.data != null) {
+            uris.add(data.data!!)
+        } else if (cameraPhotoUri != null) {
+            uris.add(cameraPhotoUri!!)
+        }
+        cb.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,7 +115,6 @@ class MainActivity : AppCompatActivity() {
 
         val incomingUrl = intent?.dataString
         if (tabs.isNotEmpty() && currentTabIndex in tabs.indices) {
-            // Re-attach existing background-playing tabs seamlessly
             switchToTab(currentTabIndex)
             if (!incomingUrl.isNullOrBlank()) {
                 createNewTab(isPrivate = true, initialUrl = incomingUrl)
@@ -85,23 +125,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestAppPermissions() {
-        val needed = mutableListOf<String>()
+        val needed = mutableListOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                needed.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                needed.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            }
+            needed.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
-        if (needed.isNotEmpty()) {
-            permissionLauncher.launch(needed.toTypedArray())
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            permissionLauncher.launch(missing.toTypedArray())
         }
     }
 
@@ -191,7 +229,6 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(isPrivate: Boolean): Pair<WebView, BrowserTab> {
-        // Use applicationContext so WebView survives Activity destruction for background play
         val wv = WebView(applicationContext)
         wv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         val tab = BrowserTab(
@@ -247,6 +284,61 @@ class MainActivity : AppCompatActivity() {
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 if (!title.isNullOrBlank()) tab.title = title
+            }
+
+            // Camera & Microphone permission for Online Classes / Video Calls
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                runOnUiThread {
+                    val missing = mutableListOf<String>()
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA)
+                        != PackageManager.PERMISSION_GRANTED
+                    ) missing.add(Manifest.permission.CAMERA)
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED
+                    ) missing.add(Manifest.permission.RECORD_AUDIO)
+
+                    if (missing.isEmpty()) {
+                        request.grant(request.resources)
+                    } else {
+                        pendingWebPermission = request
+                        permissionLauncher.launch(missing.toTypedArray())
+                    }
+                }
+            }
+
+            // File / Document / Camera upload chooser
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                fileUploadCallback?.onReceiveValue(null)
+                fileUploadCallback = filePathCallback
+
+                val photoFile = File(cacheDir, "shersha_cam_${System.currentTimeMillis()}.jpg")
+                cameraPhotoUri = FileProvider.getUriForFile(
+                    this@MainActivity,
+                    "${packageName}.fileprovider",
+                    photoFile
+                )
+                val camIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                    putExtra(MediaStore.EXTRA_OUTPUT, cameraPhotoUri)
+                }
+
+                val contentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+
+                val chooser = Intent(Intent.ACTION_CHOOSER).apply {
+                    putExtra(Intent.EXTRA_INTENT, contentIntent)
+                    putExtra(Intent.EXTRA_TITLE, "Select File or Camera")
+                    putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camIntent))
+                }
+                fileChooserLauncher.launch(chooser)
+                return true
             }
         }
 
@@ -350,6 +442,8 @@ class MainActivity : AppCompatActivity() {
             domStorageEnabled = true
             databaseEnabled = !isPrivate
             mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = true
+            allowContentAccess = true
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
@@ -380,8 +474,7 @@ class MainActivity : AppCompatActivity() {
             filename = filename,
             mimeType = mimeType,
             userAgent = userAgent ?: if (prefs.desktopMode) desktopUa else mobileUa,
-            referer = referer,
-            onUpdate = {}
+            referer = referer
         )
     }
 
@@ -395,22 +488,29 @@ class MainActivity : AppCompatActivity() {
         val btnClear = sheetView.findViewById<Button>(R.id.btnClearDownloads)
         val btnFolder = sheetView.findViewById<Button>(R.id.btnOpenSystemDownloads)
 
-        val list = prefs.getDownloads()
-        titleTv.text = "Downloads (${list.size})"
+        val handler = Handler(Looper.getMainLooper())
 
-        if (list.isEmpty()) {
-            val emptyTv = TextView(this).apply {
-                text = "Abhi koi file download nahi hui hai."
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
-                setPadding(8, 24, 8, 24)
+        fun renderList() {
+            val list = prefs.getDownloads()
+            titleTv.text = "Downloads (${list.size})"
+            container.removeAllViews()
+
+            if (list.isEmpty()) {
+                val emptyTv = TextView(this).apply {
+                    text = "Abhi koi file download nahi hui hai."
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                    setPadding(8, 24, 8, 24)
+                }
+                container.addView(emptyTv)
+                return
             }
-            container.addView(emptyTv)
-        } else {
+
             list.forEach { rec ->
                 val card = LayoutInflater.from(this).inflate(R.layout.item_download_card, container, false)
                 val tvName = card.findViewById<TextView>(R.id.tvDlName)
                 val tvStatus = card.findViewById<TextView>(R.id.tvDlStatus)
                 val pb = card.findViewById<ProgressBar>(R.id.pbDlProgress)
+                val btnPauseResume = card.findViewById<Button>(R.id.btnPauseResumeDl)
                 val btnOpen = card.findViewById<Button>(R.id.btnOpenDl)
 
                 tvName.text = rec.title
@@ -419,18 +519,34 @@ class MainActivity : AppCompatActivity() {
                     ContextCompat.getColor(
                         this,
                         when {
-                            rec.status.startsWith("Failed") -> R.color.danger_red
-                            rec.status.startsWith("Downloading") -> R.color.accent_orange
-                            else -> R.color.shield_green
+                            rec.isDone -> R.color.shield_green
+                            rec.isPaused -> R.color.danger_red
+                            else -> R.color.accent_orange
                         }
                     )
                 )
 
-                if (rec.status.startsWith("Downloading")) {
+                if (!rec.isDone) {
                     pb.visibility = View.VISIBLE
                     pb.progress = rec.progress
+                    btnPauseResume.visibility = View.VISIBLE
+                    btnPauseResume.text = if (rec.isPaused) "Resume" else "Pause"
+                    btnPauseResume.setOnClickListener {
+                        if (rec.isPaused) {
+                            FileDownloader.resumeDownload(
+                                applicationContext,
+                                prefs,
+                                rec,
+                                if (prefs.desktopMode) desktopUa else mobileUa
+                            )
+                        } else {
+                            FileDownloader.pauseDownload(prefs, rec.id)
+                        }
+                        renderList()
+                    }
                 } else {
                     pb.visibility = View.GONE
+                    btnPauseResume.visibility = View.GONE
                 }
 
                 btnOpen.setOnClickListener {
@@ -452,9 +568,18 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val ticker = object : Runnable {
+            override fun run() {
+                if (dialog.isShowing) {
+                    renderList()
+                    handler.postDelayed(this, 1000)
+                }
+            }
+        }
+
         btnClear.setOnClickListener {
             prefs.clearDownloads()
-            dialog.dismiss()
+            renderList()
             Toast.makeText(this, "Download list cleared", Toast.LENGTH_SHORT).show()
         }
 
@@ -462,6 +587,9 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
         }
 
+        dialog.setOnDismissListener { handler.removeCallbacks(ticker) }
+        renderList()
+        handler.postDelayed(ticker, 1000)
         dialog.show()
     }
 
@@ -492,7 +620,6 @@ class MainActivity : AppCompatActivity() {
                         if (combined.isNotEmpty()) {
                             presentQualityPicker(tab.title, combined, tab.url)
                         } else {
-                            // Open Cobalt web downloader in a new tab as 1-tap fallback
                             AlertDialog.Builder(this)
                                 .setTitle("YouTube Video Download")
                                 .setMessage("Direct stream protected hai. Kya aap Shersha Web Downloader mein khol kar download karna chahenge?")
@@ -581,6 +708,7 @@ class MainActivity : AppCompatActivity() {
         }
         tab.webView.visibility = View.VISIBLE
         tab.webView.bringToFront()
+
         binding.homeDashboard.visibility = if (tab.isHome) View.VISIBLE else View.GONE
         binding.etUrl.setText(if (tab.isHome) "" else tab.url)
         binding.tvBlockedBadge.text = tab.blockedCount.toString()
@@ -949,7 +1077,6 @@ class MainActivity : AppCompatActivity() {
         val tab = currentTab()
         val keepPlaying = prefs.backgroundPlayEnabled && tab != null && !tab.isHome
         if (keepPlaying) {
-            // Detach WebView from destroyed Activity so BackgroundPlayService keeps playing
             binding.webViewContainer.removeAllViews()
             BackgroundPlayService.start(applicationContext, tab?.title ?: "Playing in background")
         } else {

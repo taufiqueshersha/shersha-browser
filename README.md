@@ -1,3 +1,3 @@
-# Shersha Browser v1.5
+# Shersha Browser v1.6
 
-Brave-style private Android WebView browser with **Professional Material 3 BottomSheet Menus & Shields**, **Hardware-Accelerated Smooth UI**, **YouTube Stream Downloader**, **True Background Audio (even when swiped from Recents)**, **Long-Press Picture Download**, **True Desktop Mode**, and **MediaStore Downloads List**.
+Brave-style private Android WebView browser with **Pause/Resume Downloads + Live Speed**, **Camera/Mic/File Upload for Online Classes & Portals**, **Professional BottomSheet UI**, **Background Audio**, and **YouTube/Picture Downloader**.

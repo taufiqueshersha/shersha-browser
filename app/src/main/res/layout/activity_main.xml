@@ -7,7 +7,6 @@
     android:background="@color/bg_primary"
     android:orientation="vertical">
 
-    <!-- Top Address Bar -->
     <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
@@ -94,7 +93,6 @@
         android:progressTint="@color/accent_orange"
         android:visibility="gone" />
 
-    <!-- Main Content Area -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -111,7 +109,6 @@
                 android:layout_height="match_parent" />
         </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
-        <!-- Floating Video Download Button -->
         <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
             android:id="@+id/btnDownloadVideo"
             android:layout_width="wrap_content"
@@ -125,7 +122,6 @@
             app:icon="@drawable/ic_download"
             app:iconTint="#FFFFFF" />
 
-        <!-- Shersha Private Home Dashboard -->
         <ScrollView
             android:id="@+id/homeDashboard"
             android:layout_width="match_parent"
@@ -164,7 +160,6 @@
                     android:textColor="@color/accent_orange"
                     android:textSize="13sp" />
 
-                <!-- Privacy Stats Card -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -240,7 +235,6 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Quick Shortcuts -->
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -310,7 +304,6 @@
         </ScrollView>
     </FrameLayout>
 
-    <!-- Bottom Navigation Bar -->
     <LinearLayout
         android:id="@+id/bottomBar"
         android:layout_width="match_parent"

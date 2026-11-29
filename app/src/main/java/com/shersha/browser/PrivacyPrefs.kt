@@ -8,10 +8,14 @@ data class DownloadRecord(
     val id: String,
     val title: String,
     val url: String,
+    val mimeType: String,
     val uriString: String,
     val status: String,
     val progress: Int,
-    val sizeText: String,
+    val bytesDownloaded: Long,
+    val totalBytes: Long,
+    val isPaused: Boolean,
+    val isDone: Boolean,
     val timestamp: Long
 )
 
@@ -96,7 +100,7 @@ class PrivacyPrefs(context: Context) {
 
     @Synchronized
     fun getDownloads(): MutableList<DownloadRecord> {
-        val raw = prefs.getString("downloads_v2_json", "[]") ?: "[]"
+        val raw = prefs.getString("downloads_v3_json", "[]") ?: "[]"
         val list = mutableListOf<DownloadRecord>()
         val arr = JSONArray(raw)
         for (i in 0 until arr.length()) {
@@ -106,10 +110,14 @@ class PrivacyPrefs(context: Context) {
                     id = obj.getString("id"),
                     title = obj.getString("title"),
                     url = obj.getString("url"),
+                    mimeType = obj.optString("mime", "application/octet-stream"),
                     uriString = obj.optString("uri", ""),
                     status = obj.optString("status", "Completed"),
                     progress = obj.optInt("progress", 100),
-                    sizeText = obj.optString("size", ""),
+                    bytesDownloaded = obj.optLong("bytes", 0L),
+                    totalBytes = obj.optLong("total", 0L),
+                    isPaused = obj.optBoolean("paused", false),
+                    isDone = obj.optBoolean("done", false),
                     timestamp = obj.getLong("ts")
                 )
             )
@@ -132,18 +140,22 @@ class PrivacyPrefs(context: Context) {
                 put("id", r.id)
                 put("title", r.title)
                 put("url", r.url)
+                put("mime", r.mimeType)
                 put("uri", r.uriString)
                 put("status", r.status)
                 put("progress", r.progress)
-                put("size", r.sizeText)
+                put("bytes", r.bytesDownloaded)
+                put("total", r.totalBytes)
+                put("paused", r.isPaused)
+                put("done", r.isDone)
                 put("ts", r.timestamp)
             })
         }
-        prefs.edit().putString("downloads_v2_json", arr.toString()).apply()
+        prefs.edit().putString("downloads_v3_json", arr.toString()).apply()
     }
 
     @Synchronized
     fun clearDownloads() {
-        prefs.edit().putString("downloads_v2_json", "[]").apply()
+        prefs.edit().putString("downloads_v3_json", "[]").apply()
     }
 }

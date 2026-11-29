@@ -61,7 +61,6 @@ class BackgroundPlayService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep background audio running even when app is swiped from Recents
     }
 
     private fun acquireLocks() {
