@@ -201,6 +201,28 @@ object VideoDetector {
         "};" +
         "}catch(e){}})();"
 
+    const val READER_MODE_JS = "" +
+        "(function(){" +
+        "try{" +
+        "if(document.getElementById('__shershaReader')){document.getElementById('__shershaReader').remove();return;}" +
+        "var title=document.title||'Reading Mode';" +
+        "var src=document.querySelector('article')||document.querySelector('main')||document.body;" +
+        "var paras=src.querySelectorAll('h1,h2,h3,p,li,blockquote');" +
+        "var html='<h1 style="color:#FF5500;font-size:24px;line-height:1.3;margin-bottom:16px;">'+title+'</h1>';" +
+        "var count=0;" +
+        "for(var i=0;i<paras.length;i++){" +
+        "  var t=(paras[i].innerText||'').trim();" +
+        "  if(t.length>25){html+='<p style="margin-bottom:14px;">'+t+'</p>';count++;}" +
+        "}" +
+        "if(count===0){html+='<p>'+src.innerText.slice(0,8000)+'</p>';}" +
+        "var wrap=document.createElement('div');" +
+        "wrap.id='__shershaReader';" +
+        "wrap.style.cssText='position:fixed;inset:0;z-index:999999;background:#0F111A;color:#E8ECF4;overflow-y:auto;padding:24px 20px 80px;font-family:Georgia,serif;font-size:18px;line-height:1.7;';" +
+        "var bar='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;padding-bottom:10px;border-bottom:1px solid #2C3147;font-family:sans-serif;font-size:13px;"><span style="color:#FF5500;font-weight:bold;">Shersha Reading Mode</span><button onclick="document.getElementById(\'__shershaReader\').remove()" style="background:#222638;color:#fff;border:none;padding:6px 14px;border-radius:16px;">Exit</button></div>';" +
+        "wrap.innerHTML=bar+html;" +
+        "document.body.appendChild(wrap);" +
+        "}catch(e){}})();"
+
     const val DESKTOP_VIEWPORT_JS = "" +
         "(function(){" +
         "try{" +

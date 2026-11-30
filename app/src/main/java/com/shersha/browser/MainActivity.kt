@@ -13,7 +13,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.provider.MediaStore
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -968,18 +973,34 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             showDownloadsBottomSheet()
         }
-        view.findViewById<View>(R.id.menuQuickFind).setOnClickListener {
+        view.findViewById<View>(R.id.menuQuickReader).setOnClickListener {
             dialog.dismiss()
-            showFindInPageDialog()
+            if (tab != null && !tab.isHome) {
+                tab.webView.evaluateJavascript(VideoDetector.READER_MODE_JS, null)
+            } else {
+                Toast.makeText(this, "Open an article or webpage first", Toast.LENGTH_SHORT).show()
+            }
+        }
+        view.findViewById<View>(R.id.menuQuickPrint).setOnClickListener {
+            dialog.dismiss()
+            if (tab != null && !tab.isHome) {
+                val pm = getSystemService(Context.PRINT_SERVICE) as PrintManager
+                val jobName = tab.title.ifBlank { "Shersha_Page" }
+                val adapter = tab.webView.createPrintDocumentAdapter(jobName)
+                pm.print(jobName, adapter, PrintAttributes.Builder().build())
+            } else {
+                Toast.makeText(this, "Open a webpage first to print/save PDF", Toast.LENGTH_SHORT).show()
+            }
         }
         view.findViewById<View>(R.id.menuQuickShare).setOnClickListener {
             dialog.dismiss()
             if (tab != null && !tab.isHome && tab.url.isNotBlank()) {
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, tab.title)
                     putExtra(Intent.EXTRA_TEXT, tab.url)
                 }
-                startActivity(Intent.createChooser(share, "Share URL"))
+                startActivity(Intent.createChooser(share, "Share Page"))
             }
         }
 
@@ -1023,19 +1044,25 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Background Audio: ${if (checked) "ON" else "OFF"}", Toast.LENGTH_SHORT).show()
         }
 
+        view.findViewById<View>(R.id.menuRowShortcut).setOnClickListener {
+            dialog.dismiss()
+            createHomeShortcut()
+        }
         view.findViewById<View>(R.id.menuRowVideoDl).setOnClickListener {
             dialog.dismiss()
             showVideoDownloadDialog()
+        }
+        view.findViewById<View>(R.id.menuQuickFind).setOnClickListener {
+            dialog.dismiss()
+            showFindInPageDialog()
         }
         view.findViewById<View>(R.id.menuRowBookmarks).setOnClickListener {
             dialog.dismiss()
             showBookmarksDialog()
         }
-        val tvSearch = view.findViewById<TextView>(R.id.tvMenuSearchEngine)
-        tvSearch.text = "Search Engine (${prefs.searchEngine.uppercase()})"
-        view.findViewById<View>(R.id.menuRowSearchEngine).setOnClickListener {
+        view.findViewById<View>(R.id.menuRowSettings).setOnClickListener {
             dialog.dismiss()
-            showSearchEngineDialog()
+            showSettingsDialog()
         }
         view.findViewById<View>(R.id.menuRowShred).setOnClickListener {
             dialog.dismiss()
@@ -1043,6 +1070,83 @@ class MainActivity : AppCompatActivity() {
         }
 
         dialog.show()
+    }
+
+    private fun createHomeShortcut() {
+        val tab = currentTab()
+        val targetUrl = if (tab != null && !tab.isHome && tab.url.startsWith("http")) tab.url else "https://search.brave.com"
+        val defaultName = if (tab != null && !tab.isHome && tab.title.isNotBlank()) tab.title.take(24) else "Shersha Search"
+
+        val input = EditText(this).apply { setText(defaultName) }
+        val box = LinearLayout(this).apply {
+            setPadding(48, 24, 48, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Install / Create Home Shortcut")
+            .setView(box)
+            .setPositiveButton("Add to Home") { _, _ ->
+                val label = input.text.toString().ifBlank { defaultName }
+                if (ShortcutManagerCompat.isRequestPinShortcutSupported(this)) {
+                    val launchIntent = Intent(this, MainActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                        data = Uri.parse(targetUrl)
+                    }
+                    val shortcut = ShortcutInfoCompat.Builder(this, "shersha_${System.currentTimeMillis()}")
+                        .setShortLabel(label)
+                        .setLongLabel(label)
+                        .setIcon(IconCompat.createWithResource(this, R.drawable.shersha_logo))
+                        .setIntent(launchIntent)
+                        .build()
+                    ShortcutManagerCompat.requestPinShortcut(this, shortcut, null)
+                    Toast.makeText(this, "Shortcut added: $label", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Launcher does not support pinned shortcuts", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showSettingsDialog() {
+        val items = arrayOf(
+            "Search Engine: ${prefs.searchEngine.uppercase()}",
+            "Shersha Shields (AdBlock / HTTPS / Cookies)",
+            "Background Audio Play: ${if (prefs.backgroundPlayEnabled) "ON" else "OFF"}",
+            "Desktop Mode Default: ${if (prefs.desktopMode) "ON" else "OFF"}",
+            "Force Dark Web Pages: ${if (prefs.forceDarkPages) "ON" else "OFF"}",
+            "Auto-Clear Data on Exit: ${if (prefs.clearOnExit) "ON" else "OFF"}",
+            "Clear All Browsing Data Now",
+            "About Shersha Browser (v1.9.0)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Shersha Settings")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showSearchEngineDialog()
+                    1 -> showShieldsBottomSheet()
+                    2 -> {
+                        prefs.backgroundPlayEnabled = !prefs.backgroundPlayEnabled
+                        showSettingsDialog()
+                    }
+                    3 -> {
+                        prefs.desktopMode = !prefs.desktopMode
+                        showSettingsDialog()
+                    }
+                    4 -> {
+                        prefs.forceDarkPages = !prefs.forceDarkPages
+                        showSettingsDialog()
+                    }
+                    5 -> {
+                        prefs.clearOnExit = !prefs.clearOnExit
+                        showSettingsDialog()
+                    }
+                    6 -> shredAllData()
+                    7 -> Toast.makeText(this, "Shersha Browser v1.9.0 • Private & Fast", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setPositiveButton("Done", null)
+            .show()
     }
 
     private fun showBookmarksDialog() {
