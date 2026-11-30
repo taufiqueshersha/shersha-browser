@@ -11,8 +11,8 @@ android {
         applicationId = "com.shersha.browser"
         minSdk = 24
         targetSdk = 34
-        versionCode = 20
-        versionName = "2.2.2"
+        versionCode = 21
+        versionName = "2.2.3"
     }
 
     buildTypes {

@@ -299,7 +299,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val cm = CookieManager.getInstance()
-        cm.setAcceptCookie(!isPrivate || !prefs.blockThirdPartyCookies)
+        cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(wv, !prefs.blockThirdPartyCookies)
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
