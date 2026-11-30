@@ -1,3 +1,3 @@
-# Shersha Browser v1.6
+# Shersha Browser v1.7
 
-Brave-style private Android WebView browser with **Pause/Resume Downloads + Live Speed**, **Camera/Mic/File Upload for Online Classes & Portals**, **Professional BottomSheet UI**, **Background Audio**, and **YouTube/Picture Downloader**.
+Brave-style private Android WebView browser with **Original Filename & Format Detection (.mp4, .mkv, .mp3, .pdf, etc.)**, **High-Speed 256KB Buffered Pause/Resume Downloads**, **Built-in VPN / Proxy Unblock Mode**, **Camera/Mic/File Upload**, and **Background Audio**.

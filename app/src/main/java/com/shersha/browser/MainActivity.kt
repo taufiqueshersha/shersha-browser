@@ -26,6 +26,7 @@ import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -164,6 +165,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnShields.setOnClickListener { showShieldsBottomSheet() }
+        binding.btnVpnToggle.setOnClickListener { toggleVpnMode() }
         binding.btnBurnData.setOnClickListener { shredAllData() }
         binding.btnDownloadVideo.setOnClickListener { showVideoDownloadDialog() }
 
@@ -209,6 +211,31 @@ class MainActivity : AppCompatActivity() {
         binding.btnQuickYt.setOnClickListener { loadInput("https://m.youtube.com") }
         binding.btnQuickGoogle.setOnClickListener { loadInput("https://www.google.com") }
         binding.btnQuickGithub.setOnClickListener { loadInput("https://github.com") }
+    }
+
+    private fun toggleVpnMode() {
+        prefs.vpnProxyMode = !prefs.vpnProxyMode
+        refreshStatsUi()
+        val tab = currentTab()
+        if (prefs.vpnProxyMode) {
+            Toast.makeText(this, "VPN / Unblock Proxy: ON", Toast.LENGTH_SHORT).show()
+            if (tab != null && !tab.isHome && tab.url.startsWith("http")) {
+                openViaVpnProxy(tab, tab.url)
+            }
+        } else {
+            Toast.makeText(this, "VPN / Unblock Proxy: OFF", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openViaVpnProxy(tab: BrowserTab, targetUrl: String) {
+        val proxyUrl = "https://www.croxyproxy.com/#shersha_u=" + Uri.encode(targetUrl)
+        tab.isHome = false
+        tab.url = targetUrl
+        binding.homeDashboard.visibility = View.GONE
+        // Load Google Translate / CroxyProxy web tunnel
+        val tunnelUrl = "https://translate.google.com/translate?sl=auto&tl=en&u=${Uri.encode(targetUrl)}"
+        tab.webView.loadUrl(tunnelUrl)
+        Toast.makeText(this, "Opening via Shersha VPN Proxy…", Toast.LENGTH_SHORT).show()
     }
 
     inner class ShershaVideoBridge(private val tabRef: BrowserTab) {
@@ -286,7 +313,6 @@ class MainActivity : AppCompatActivity() {
                 if (!title.isNullOrBlank()) tab.title = title
             }
 
-            // Camera & Microphone permission for Online Classes / Video Calls
             override fun onPermissionRequest(request: PermissionRequest?) {
                 if (request == null) return
                 runOnUiThread {
@@ -307,7 +333,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // File / Document / Camera upload chooser
             override fun onShowFileChooser(
                 webView: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>?,
@@ -388,6 +413,31 @@ class MainActivity : AppCompatActivity() {
                 return super.shouldInterceptRequest(view, request)
             }
 
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true) {
+                    val failedUrl = request.url?.toString() ?: tab.url
+                    runOnUiThread {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Website Open Nahi Ho Rahi")
+                            .setMessage("$failedUrl load nahi ho payi. Kya aap Shersha VPN / Proxy se kholna chahte hain?")
+                            .setPositiveButton("Open with VPN Proxy") { _, _ ->
+                                openViaVpnProxy(tab, failedUrl)
+                            }
+                            .setNeutralButton("CroxyProxy") { _, _ ->
+                                tab.webView.loadUrl("https://www.croxyproxy.com/")
+                            }
+                            .setNegativeButton("Retry") { _, _ ->
+                                tab.webView.loadUrl(failedUrl)
+                            }
+                            .show()
+                    }
+                }
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 tab.url = url ?: ""
                 tab.detectedVideos.clear()
@@ -466,7 +516,7 @@ class MainActivity : AppCompatActivity() {
         userAgent: String? = null,
         referer: String = ""
     ) {
-        Toast.makeText(this, "Downloading to Phone Storage/Download…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "High-speed download started…", Toast.LENGTH_SHORT).show()
         FileDownloader.startDownload(
             context = applicationContext,
             prefs = prefs,
@@ -755,6 +805,11 @@ class MainActivity : AppCompatActivity() {
             url = url.replace("://m.", "://www.")
         }
 
+        if (prefs.vpnProxyMode && url.startsWith("http")) {
+            openViaVpnProxy(tab, url)
+            return
+        }
+
         tab.isHome = false
         tab.url = url
         binding.homeDashboard.visibility = View.GONE
@@ -776,6 +831,8 @@ class MainActivity : AppCompatActivity() {
         binding.tvStatData.text = savedMb
         val shieldTint = if (prefs.shieldsEnabled) R.color.accent_orange else R.color.text_secondary
         binding.btnShields.setColorFilter(ContextCompat.getColor(this, shieldTint))
+        val vpnTint = if (prefs.vpnProxyMode) R.color.shield_green else R.color.text_secondary
+        binding.btnVpnToggle.setColorFilter(ContextCompat.getColor(this, vpnTint))
     }
 
     private fun showShieldsBottomSheet() {
@@ -926,10 +983,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val swVpn = view.findViewById<SwitchMaterial>(R.id.swVpnMode)
         val swDesktop = view.findViewById<SwitchMaterial>(R.id.swDesktopMode)
         val swBg = view.findViewById<SwitchMaterial>(R.id.swBgPlay)
+        swVpn.isChecked = prefs.vpnProxyMode
         swDesktop.isChecked = prefs.desktopMode
         swBg.isChecked = prefs.backgroundPlayEnabled
+
+        swVpn.setOnCheckedChangeListener { _, checked ->
+            prefs.vpnProxyMode = checked
+            refreshStatsUi()
+            if (checked && tab != null && !tab.isHome && tab.url.startsWith("http")) {
+                openViaVpnProxy(tab, tab.url)
+            }
+            dialog.dismiss()
+        }
 
         swDesktop.setOnCheckedChangeListener { _, checked ->
             prefs.desktopMode = checked

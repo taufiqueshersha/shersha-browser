@@ -50,6 +50,10 @@ class PrivacyPrefs(context: Context) {
         get() = prefs.getBoolean("background_play", true)
         set(value) = prefs.edit().putBoolean("background_play", value).apply()
 
+    var vpnProxyMode: Boolean
+        get() = prefs.getBoolean("vpn_proxy_mode", false)
+        set(value) = prefs.edit().putBoolean("vpn_proxy_mode", value).apply()
+
     var searchEngine: String
         get() = prefs.getString("search_engine", "brave") ?: "brave"
         set(value) = prefs.edit().putString("search_engine", value).apply()
