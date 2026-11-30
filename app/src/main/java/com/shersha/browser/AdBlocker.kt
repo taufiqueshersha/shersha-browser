@@ -26,9 +26,9 @@ object AdBlocker {
     )
 
     private val blockedKeywords = listOf(
-        "/ads/", "/adserver", "/pagead/", "/ptracking", "/api/stats/ads",
+        "/ads/", "/adserver", "/pagead/",
         "/popunder", "doubleclick", "googlesyndication", "adsystem",
-        "analytics.js", "gtag/js", "fbevents.js", "ad_type="
+        "analytics.js", "gtag/js", "fbevents.js"
     )
 
     fun isBlocked(url: String?): Boolean {
@@ -72,10 +72,8 @@ object AdBlocker {
         "    try{" +
         "      var skip=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern');" +
         "      if(skip){skip.click();}" +
-        "      var ad=document.querySelector('.ad-showing video');" +
-        "      if(ad&&isFinite(ad.duration)&&ad.duration>0){ad.muted=true;ad.currentTime=ad.duration;}" +
         "    }catch(e){}" +
-        "  },700);" +
+        "  },900);" +
         "}" +
         "}catch(e){}})();"
 }

@@ -1109,44 +1109,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettingsDialog() {
-        val items = arrayOf(
-            "Search Engine: ${prefs.searchEngine.uppercase()}",
-            "Shersha Shields (AdBlock / HTTPS / Cookies)",
-            "Background Audio Play: ${if (prefs.backgroundPlayEnabled) "ON" else "OFF"}",
-            "Desktop Mode Default: ${if (prefs.desktopMode) "ON" else "OFF"}",
-            "Force Dark Web Pages: ${if (prefs.forceDarkPages) "ON" else "OFF"}",
-            "Auto-Clear Data on Exit: ${if (prefs.clearOnExit) "ON" else "OFF"}",
-            "Clear All Browsing Data Now",
-            "About Shersha Browser (v1.9.0)"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Shersha Settings")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> showSearchEngineDialog()
-                    1 -> showShieldsBottomSheet()
-                    2 -> {
-                        prefs.backgroundPlayEnabled = !prefs.backgroundPlayEnabled
-                        showSettingsDialog()
-                    }
-                    3 -> {
-                        prefs.desktopMode = !prefs.desktopMode
-                        showSettingsDialog()
-                    }
-                    4 -> {
-                        prefs.forceDarkPages = !prefs.forceDarkPages
-                        showSettingsDialog()
-                    }
-                    5 -> {
-                        prefs.clearOnExit = !prefs.clearOnExit
-                        showSettingsDialog()
-                    }
-                    6 -> shredAllData()
-                    7 -> Toast.makeText(this, "Shersha Browser v1.9.0 • Private & Fast", Toast.LENGTH_LONG).show()
-                }
-            }
-            .setPositiveButton("Done", null)
-            .show()
+        val dialog = BottomSheetDialog(this)
+        val view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_settings, null)
+        dialog.setContentView(view)
+
+        val tvSearch = view.findViewById<TextView>(R.id.tvSetSearchVal)
+        tvSearch.text = "Search Engine: ${prefs.searchEngine.uppercase()}"
+        view.findViewById<View>(R.id.setRowSearch).setOnClickListener {
+            dialog.dismiss()
+            showSearchEngineDialog()
+        }
+        view.findViewById<View>(R.id.setRowShields).setOnClickListener {
+            dialog.dismiss()
+            showShieldsBottomSheet()
+        }
+
+        val swBg = view.findViewById<SwitchMaterial>(R.id.swSetBgPlay)
+        val swDesktop = view.findViewById<SwitchMaterial>(R.id.swSetDesktop)
+        val swDark = view.findViewById<SwitchMaterial>(R.id.swSetDark)
+        val swExit = view.findViewById<SwitchMaterial>(R.id.swSetAutoClear)
+
+        swBg.isChecked = prefs.backgroundPlayEnabled
+        swDesktop.isChecked = prefs.desktopMode
+        swDark.isChecked = prefs.forceDarkPages
+        swExit.isChecked = prefs.clearOnExit
+
+        swBg.setOnCheckedChangeListener { _, c ->
+            prefs.backgroundPlayEnabled = c
+            if (!c) BackgroundPlayService.stop(this)
+        }
+        swDesktop.setOnCheckedChangeListener { _, c -> prefs.desktopMode = c }
+        swDark.setOnCheckedChangeListener { _, c ->
+            prefs.forceDarkPages = c
+            currentTab()?.let { if (!it.isHome) it.webView.reload() }
+        }
+        swExit.setOnCheckedChangeListener { _, c -> prefs.clearOnExit = c }
+
+        view.findViewById<View>(R.id.setRowClearData).setOnClickListener {
+            dialog.dismiss()
+            shredAllData()
+        }
+
+        dialog.show()
     }
 
     private fun showBookmarksDialog() {
@@ -1225,6 +1229,14 @@ class MainActivity : AppCompatActivity() {
             tab.webView.resumeTimers()
             tab.webView.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
             BackgroundPlayService.start(this, tab.title.ifBlank { "Playing in background" })
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val tab = currentTab()
+        if (prefs.backgroundPlayEnabled && tab != null && !tab.isHome) {
+            tab.webView.resumeTimers()
         }
     }
 

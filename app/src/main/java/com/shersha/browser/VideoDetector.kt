@@ -186,22 +186,46 @@ object VideoDetector {
         "Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});" +
         "Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});" +
         "document.hasFocus=function(){return true;};" +
-        "var lastHide=0;" +
-        "var markHide=function(e){lastHide=Date.now();e.stopImmediatePropagation();};" +
-        "window.addEventListener('visibilitychange',markHide,true);" +
-        "document.addEventListener('visibilitychange',markHide,true);" +
-        "window.addEventListener('webkitvisibilitychange',markHide,true);" +
-        "document.addEventListener('webkitvisibilitychange',markHide,true);" +
-        "window.addEventListener('pagehide',markHide,true);" +
-        "window.addEventListener('blur',markHide,true);" +
+        "var lastTouch=0;" +
+        "var markTouch=function(){lastTouch=Date.now();};" +
+        "window.addEventListener('touchstart',markTouch,true);" +
+        "window.addEventListener('pointerdown',markTouch,true);" +
+        "window.addEventListener('click',markTouch,true);" +
+        "var stopEv=function(e){e.stopImmediatePropagation();};" +
+        "window.addEventListener('visibilitychange',stopEv,true);" +
+        "document.addEventListener('visibilitychange',stopEv,true);" +
+        "window.addEventListener('webkitvisibilitychange',stopEv,true);" +
+        "document.addEventListener('webkitvisibilitychange',stopEv,true);" +
+        "window.addEventListener('pagehide',stopEv,true);" +
+        "window.addEventListener('blur',stopEv,true);" +
         "var origPause=HTMLMediaElement.prototype.pause;" +
         "HTMLMediaElement.prototype.pause=function(){" +
-        "  if(Date.now()-lastHide<2500){return;}" +
+        "  if(Date.now()-lastTouch>1500){return;}" +
         "  return origPause.apply(this,arguments);" +
         "};" +
         "}catch(e){}})();"
 
-    const val READER_MODE_JS = "(function(){try{if(document.getElementById('__shershaReader')){document.getElementById('__shershaReader').remove();return;}var title=document.title||'Reading Mode';var src=document.querySelector('article')||document.querySelector('main')||document.body;var paras=src.querySelectorAll('h1,h2,h3,p,li,blockquote');var wrap=document.createElement('div');wrap.id='__shershaReader';wrap.style.cssText='position:fixed;inset:0;z-index:999999;background:#0F111A;color:#E8ECF4;overflow-y:auto;padding:24px 20px 80px;font-family:Georgia,serif;font-size:18px;line-height:1.7;';var bar=document.createElement('div');bar.style.cssText='display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;padding-bottom:10px;border-bottom:1px solid #2C3147;font-family:sans-serif;font-size:13px;';var lbl=document.createElement('span');lbl.style.cssText='color:#FF5500;font-weight:bold;';lbl.textContent='Shersha Reading Mode';var btn=document.createElement('button');btn.textContent='Exit';btn.style.cssText='background:#222638;color:#fff;border:none;padding:6px 14px;border-radius:16px;';btn.onclick=function(){wrap.remove();};bar.appendChild(lbl);bar.appendChild(btn);wrap.appendChild(bar);var h1=document.createElement('h1');h1.style.cssText='color:#FF5500;font-size:24px;line-height:1.3;margin-bottom:16px;';h1.textContent=title;wrap.appendChild(h1);var count=0;for(var i=0;i<paras.length;i++){var t=(paras[i].innerText||'').trim();if(t.length>25){var p=document.createElement('p');p.style.marginBottom='14px';p.textContent=t;wrap.appendChild(p);count++;}}if(count===0){var p0=document.createElement('p');p0.textContent=src.innerText.slice(0,8000);wrap.appendChild(p0);}document.body.appendChild(wrap);}catch(e){}})();"
+    const val READER_MODE_JS = "" +
+        "(function(){" +
+        "try{" +
+        "if(document.getElementById('__shershaReader')){document.getElementById('__shershaReader').remove();return;}" +
+        "var title=document.title||'Reading Mode';" +
+        "var src=document.querySelector('article')||document.querySelector('main')||document.body;" +
+        "var paras=src.querySelectorAll('h1,h2,h3,p,li,blockquote');" +
+        "var html='<h1 style="color:#FF5500;font-size:24px;line-height:1.3;margin-bottom:16px;">'+title+'</h1>';" +
+        "var count=0;" +
+        "for(var i=0;i<paras.length;i++){" +
+        "  var t=(paras[i].innerText||'').trim();" +
+        "  if(t.length>25){html+='<p style="margin-bottom:14px;">'+t+'</p>';count++;}" +
+        "}" +
+        "if(count===0){html+='<p>'+src.innerText.slice(0,8000)+'</p>';}" +
+        "var wrap=document.createElement('div');" +
+        "wrap.id='__shershaReader';" +
+        "wrap.style.cssText='position:fixed;inset:0;z-index:999999;background:#0F111A;color:#E8ECF4;overflow-y:auto;padding:24px 20px 80px;font-family:Georgia,serif;font-size:18px;line-height:1.7;';" +
+        "var bar='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;padding-bottom:10px;border-bottom:1px solid #2C3147;font-family:sans-serif;font-size:13px;"><span style="color:#FF5500;font-weight:bold;">Shersha Reading Mode</span><button onclick="document.getElementById(\'__shershaReader\').remove()" style="background:#222638;color:#fff;border:none;padding:6px 14px;border-radius:16px;">Exit</button></div>';" +
+        "wrap.innerHTML=bar+html;" +
+        "document.body.appendChild(wrap);" +
+        "}catch(e){}})();"
 
     const val DESKTOP_VIEWPORT_JS = "" +
         "(function(){" +
