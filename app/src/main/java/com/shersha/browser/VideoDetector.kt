@@ -43,25 +43,28 @@ object VideoDetector {
     }
 
     fun fetchYouTubeStreams(videoId: String): List<DetectedVideo> {
+        data class YtClient(val id: String, val ver: String, val payload: String, val ua: String)
         val clients = listOf(
-            Triple(
-                "ANDROID_VR",
-                "{\"context\":{\"client\":{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.56.21\",\"deviceMake\":\"Oculus\",\"deviceModel\":\"Quest 3\",\"osName\":\"Android\",\"osVersion\":\"12\",\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$videoId\"}",
-                "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12; en_IN; Quest 3; Build/SQ3A.220605.009.A1)"
-            ),
-            Triple(
-                "IOS",
+            YtClient(
+                "5", "19.29.1",
                 "{\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"19.29.1\",\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"17.5.1.21F90\",\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$videoId\"}",
                 "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)"
             ),
-            Triple(
-                "ANDROID",
+            YtClient(
+                "28", "1.56.21",
+                "{\"context\":{\"client\":{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.56.21\",\"deviceMake\":\"Oculus\",\"deviceModel\":\"Quest 3\",\"osName\":\"Android\",\"osVersion\":\"12\",\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$videoId\"}",
+                "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12; en_IN; Quest 3; Build/SQ3A.220605.009.A1)"
+            ),
+            YtClient(
+                "3", "19.29.37",
                 "{\"context\":{\"client\":{\"clientName\":\"ANDROID\",\"clientVersion\":\"19.29.37\",\"androidSdkVersion\":34,\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$videoId\"}",
                 "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
             )
         )
 
-        for ((_, payload, ua) in clients) {
+        for (c in clients) {
+            val ua = c.ua
+            val payload = c.payload
             val out = mutableListOf<DetectedVideo>()
             try {
                 val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
@@ -71,6 +74,8 @@ object VideoDetector {
                     readTimeout = 8000
                     setRequestProperty("Content-Type", "application/json")
                     setRequestProperty("User-Agent", ua)
+                    setRequestProperty("X-YouTube-Client-Name", c.id)
+                    setRequestProperty("X-YouTube-Client-Version", c.ver)
                     setRequestProperty("Origin", "https://www.youtube.com")
                 }
                 conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
