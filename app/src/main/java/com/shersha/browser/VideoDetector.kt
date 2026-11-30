@@ -186,17 +186,22 @@ object VideoDetector {
         "Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});" +
         "Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});" +
         "document.hasFocus=function(){return true;};" +
-        "var lastHide=0;" +
-        "var markHide=function(e){lastHide=Date.now();e.stopImmediatePropagation();};" +
-        "window.addEventListener('visibilitychange',markHide,true);" +
-        "document.addEventListener('visibilitychange',markHide,true);" +
-        "window.addEventListener('webkitvisibilitychange',markHide,true);" +
-        "document.addEventListener('webkitvisibilitychange',markHide,true);" +
-        "window.addEventListener('pagehide',markHide,true);" +
-        "window.addEventListener('blur',markHide,true);" +
+        "var lastTouch=0;" +
+        "var markTouch=function(){lastTouch=Date.now();};" +
+        "window.addEventListener('touchstart',markTouch,true);" +
+        "window.addEventListener('pointerdown',markTouch,true);" +
+        "window.addEventListener('click',markTouch,true);" +
+        "var stopEv=function(e){e.stopImmediatePropagation();};" +
+        "window.addEventListener('visibilitychange',stopEv,true);" +
+        "document.addEventListener('visibilitychange',stopEv,true);" +
+        "window.addEventListener('webkitvisibilitychange',stopEv,true);" +
+        "document.addEventListener('webkitvisibilitychange',stopEv,true);" +
+        "window.addEventListener('pagehide',stopEv,true);" +
+        "window.addEventListener('blur',stopEv,true);" +
         "var origPause=HTMLMediaElement.prototype.pause;" +
         "HTMLMediaElement.prototype.pause=function(){" +
-        "  if(Date.now()-lastHide<2500){return;}" +
+        "  if(window.__shershaForcePause){window.__shershaForcePause=false;return origPause.apply(this,arguments);}" +
+        "  if(Date.now()-lastTouch>1500){return;}" +
         "  return origPause.apply(this,arguments);" +
         "};" +
         "}catch(e){}})();"

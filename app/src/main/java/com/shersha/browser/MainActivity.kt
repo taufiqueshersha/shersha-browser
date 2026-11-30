@@ -1168,15 +1168,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSearchEngineDialog() {
-        val engines = arrayOf("Brave Search", "DuckDuckGo", "Startpage", "Google")
-        val keys = arrayOf("brave", "duckduckgo", "startpage", "google")
-        AlertDialog.Builder(this)
-            .setTitle("Private Search Engine")
-            .setItems(engines) { _, idx ->
-                prefs.searchEngine = keys[idx]
-                Toast.makeText(this, "Default: ${engines[idx]}", Toast.LENGTH_SHORT).show()
+        val dialog = BottomSheetDialog(this)
+        val view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_search_engine, null)
+        dialog.setContentView(view)
+
+        val container = view.findViewById<LinearLayout>(R.id.seContainer)
+        val engines = listOf(
+            Triple("brave", "Brave Search", "Private & independent search"),
+            Triple("duckduckgo", "DuckDuckGo", "No tracking, clean results"),
+            Triple("startpage", "Startpage", "Google results with privacy"),
+            Triple("google", "Google", "Standard Google web search")
+        )
+
+        engines.forEach { (key, name, desc) ->
+            val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
+            val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
+            val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
+            val titleTv = card.findViewById<TextView>(R.id.tvTabTitle)
+            val subTv = card.findViewById<TextView>(R.id.tvTabUrl)
+            val closeBtn = card.findViewById<ImageButton>(R.id.btnCloseThisTab)
+
+            val isSelected = prefs.searchEngine == key
+            root.setBackgroundResource(if (isSelected) R.drawable.bg_tab_card_active else R.drawable.bg_tab_card)
+            badge.setImageResource(R.drawable.ic_search)
+            badge.setColorFilter(
+                ContextCompat.getColor(
+                    this,
+                    if (isSelected) R.color.accent_orange else R.color.text_secondary
+                )
+            )
+            titleTv.text = if (isSelected) "$name  ✓" else name
+            subTv.text = desc
+            closeBtn.visibility = View.GONE
+
+            root.setOnClickListener {
+                prefs.searchEngine = key
+                Toast.makeText(this, "Default Search: $name", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
             }
-            .show()
+            container.addView(card)
+        }
+
+        dialog.show()
     }
 
     private fun showFindInPageDialog() {
