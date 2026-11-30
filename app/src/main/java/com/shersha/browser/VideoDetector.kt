@@ -100,7 +100,7 @@ object VideoDetector {
                         }
                     }
 
-                    // 2. Adaptive formats (High-res HD/FHD video + M4A Audio)
+                    // 2. Adaptive formats (8K 4320p, 4K 2160p, 2K 1440p, 1080p, 720p MP4/WebM + Audio)
                     val adaptive = streaming.optJSONArray("adaptiveFormats")
                     if (adaptive != null) {
                         var addedAudio = false
@@ -113,10 +113,19 @@ object VideoDetector {
                             val bytes = f.optString("contentLength", "0").toLongOrNull() ?: 0L
                             val sizeStr = if (bytes > 0) " • ${String.format("%.1f MB", bytes / (1024.0 * 1024.0))}" else ""
 
-                            if (mime.startsWith("video/mp4")) {
+                            if (mime.startsWith("video/mp4") || mime.startsWith("video/webm")) {
+                                val ext = if (mime.startsWith("video/webm")) "webm" else "mp4"
                                 val q = f.optString("qualityLabel", "")
-                                if (q.isNotBlank() && seenQualities.add(q)) {
-                                    out.add(DetectedVideo(u, "$q HD (Video$sizeStr)", "mp4", ua))
+                                val h = f.optInt("height", 0)
+                                val tag = when {
+                                    h >= 4320 || q.contains("4320") -> "8K UHD ($q)"
+                                    h >= 2160 || q.contains("2160") -> "4K UHD ($q)"
+                                    h >= 1440 || q.contains("1440") -> "2K QHD ($q)"
+                                    h >= 1080 || q.contains("1080") -> "Full HD ($q)"
+                                    else -> q
+                                }
+                                if (q.isNotBlank() && seenQualities.add("$q-$ext")) {
+                                    out.add(DetectedVideo(u, "$tag$sizeStr", ext, ua))
                                 }
                             } else if (!addedAudio && mime.startsWith("audio/mp4")) {
                                 addedAudio = true
@@ -125,7 +134,21 @@ object VideoDetector {
                         }
                     }
 
-                    if (out.isNotEmpty()) return out
+                    if (out.isNotEmpty()) {
+                        return out.sortedByDescending { v ->
+                            when {
+                                v.quality.contains("4320") || v.quality.contains("8K") -> 8000
+                                v.quality.contains("2160") || v.quality.contains("4K") -> 4000
+                                v.quality.contains("1440") || v.quality.contains("2K") -> 2000
+                                v.quality.contains("1080") -> 1080
+                                v.quality.contains("720") -> 720
+                                v.quality.contains("480") -> 480
+                                v.quality.contains("360") -> 360
+                                v.ext == "m4a" -> 100
+                                else -> 200
+                            }
+                        }
+                    }
                 }
             } catch (_: Exception) {
             }
@@ -141,7 +164,8 @@ object VideoDetector {
     }
 
     fun inferQuality(url: String, width: Int = 0, height: Int = 0): String {
-        if (height >= 2160 || url.contains("2160")) return "4K (2160p)"
+        if (height >= 4320 || url.contains("4320")) return "8K UHD (4320p)"
+        if (height >= 2160 || url.contains("2160")) return "4K UHD (2160p)"
         if (height >= 1080 || url.contains("1080")) return "1080p (Full HD)"
         if (height >= 720 || url.contains("720")) return "720p (HD)"
         if (height >= 480 || url.contains("480")) return "480p (SD)"
