@@ -443,6 +443,18 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                if (!url.isNullOrBlank()) {
+                    tab.url = url
+                    if (currentTab() == tab) {
+                        binding.etUrl.setText(tab.url)
+                        updateHttpsIcon(tab.url)
+                        updateVideoButtonUi()
+                    }
+                }
+            }
+
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 tab.url = url ?: ""
                 tab.detectedVideos.clear()
@@ -650,7 +662,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateVideoButtonUi() {
         val tab = currentTab()
-        val isYt = tab != null && !tab.isHome && VideoDetector.isYouTubeWatchUrl(tab.url)
+        val liveUrl = tab?.webView?.url ?: tab?.url ?: ""
+        val isYt = tab != null && !tab.isHome && VideoDetector.isYouTubeWatchUrl(liveUrl)
         val count = tab?.detectedVideos?.size ?: 0
         if (tab != null && !tab.isHome && (count > 0 || isYt)) {
             binding.btnDownloadVideo.visibility = View.VISIBLE
@@ -663,9 +676,11 @@ class MainActivity : AppCompatActivity() {
     private fun showVideoDownloadDialog() {
         val tab = currentTab() ?: return
         tab.webView.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
+        val liveUrl = tab.webView.url ?: tab.url
+        tab.url = liveUrl
 
-        if (VideoDetector.isYouTubeWatchUrl(tab.url)) {
-            val ytId = VideoDetector.extractYouTubeId(tab.url)
+        if (VideoDetector.isYouTubeWatchUrl(liveUrl)) {
+            val ytId = VideoDetector.extractYouTubeId(liveUrl)
             if (ytId != null) {
                 Toast.makeText(this, "Fetching YouTube qualities…", Toast.LENGTH_SHORT).show()
                 Thread {
