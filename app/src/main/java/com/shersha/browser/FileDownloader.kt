@@ -221,7 +221,7 @@ object FileDownloader {
                 val finalUrl = probeConn.url?.toString() ?: url
                 val acceptRanges = probeConn.getHeaderField("Accept-Ranges")?.lowercase() ?: ""
                 val contentRange = probeConn.getHeaderField("Content-Range") ?: ""
-                val rangeTotal = Regex("/(\d+)").find(contentRange)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+                val rangeTotal = Regex("/([0-9]+)").find(contentRange)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
                 val contentLen = probeConn.contentLengthLong
                 val totalBytes = when {
                     isPartialResume && contentLen > 0 -> resumeFromBytes + contentLen
