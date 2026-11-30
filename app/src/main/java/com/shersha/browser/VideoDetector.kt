@@ -7,7 +7,8 @@ import java.net.URL
 data class DetectedVideo(
     val url: String,
     val quality: String,
-    val ext: String = "mp4"
+    val ext: String = "mp4",
+    val userAgent: String? = null
 )
 
 object VideoDetector {
@@ -42,48 +43,89 @@ object VideoDetector {
     }
 
     fun fetchYouTubeStreams(videoId: String): List<DetectedVideo> {
-        val out = mutableListOf<DetectedVideo>()
-        val pipedInstances = listOf(
-            "https://pipedapi.kavin.rocks/streams/$videoId",
-            "https://pipedapi.tokhmi.xyz/streams/$videoId",
-            "https://api.piped.yt/streams/$videoId"
+        val clients = listOf(
+            Triple(
+                "ANDROID_VR",
+                "{\"context\":{\"client\":{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.56.21\",\"deviceMake\":\"Oculus\",\"deviceModel\":\"Quest 3\",\"osName\":\"Android\",\"osVersion\":\"12\",\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$videoId\"}",
+                "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12; en_IN; Quest 3; Build/SQ3A.220605.009.A1)"
+            ),
+            Triple(
+                "IOS",
+                "{\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"19.29.1\",\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"17.5.1.21F90\",\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$videoId\"}",
+                "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)"
+            ),
+            Triple(
+                "ANDROID",
+                "{\"context\":{\"client\":{\"clientName\":\"ANDROID\",\"clientVersion\":\"19.29.37\",\"androidSdkVersion\":34,\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$videoId\"}",
+                "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
+            )
         )
-        for (endpoint in pipedInstances) {
+
+        for ((_, payload, ua) in clients) {
+            val out = mutableListOf<DetectedVideo>()
             try {
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6000
-                    readTimeout = 6000
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("User-Agent", ua)
+                    setRequestProperty("Origin", "https://www.youtube.com")
                 }
+                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+
                 if (conn.responseCode in 200..299) {
                     val body = conn.inputStream.bufferedReader().readText()
                     val json = JSONObject(body)
-                    val videoStreams = json.optJSONArray("videoStreams")
-                    if (videoStreams != null) {
-                        for (i in 0 until videoStreams.length()) {
-                            val item = videoStreams.getJSONObject(i)
-                            val videoOnly = item.optBoolean("videoOnly", true)
-                            val u = item.optString("url", "")
-                            val q = item.optString("quality", "MP4")
-                            if (!videoOnly && u.startsWith("http")) {
-                                out.add(DetectedVideo(u, "$q (Video+Audio)", "mp4"))
+                    val streaming = json.optJSONObject("streamingData") ?: continue
+
+                    // 1. Progressive formats (Video + Audio together, ready to play anywhere)
+                    val formats = streaming.optJSONArray("formats")
+                    if (formats != null) {
+                        for (i in 0 until formats.length()) {
+                            val f = formats.getJSONObject(i)
+                            val u = f.optString("url", "")
+                            if (u.startsWith("http")) {
+                                val q = f.optString("qualityLabel", "360p")
+                                val bytes = f.optString("contentLength", "0").toLongOrNull() ?: 0L
+                                val sizeStr = if (bytes > 0) " • ${String.format("%.1f MB", bytes / (1024.0 * 1024.0))}" else ""
+                                out.add(DetectedVideo(u, "$q (Video+Audio$sizeStr)", "mp4", ua))
                             }
                         }
                     }
-                    val audioStreams = json.optJSONArray("audioStreams")
-                    if (audioStreams != null && audioStreams.length() > 0) {
-                        val a0 = audioStreams.getJSONObject(0)
-                        val au = a0.optString("url", "")
-                        if (au.startsWith("http")) {
-                            out.add(DetectedVideo(au, "Audio Only (M4A)", "m4a"))
+
+                    // 2. Adaptive formats (High-res HD/FHD video + M4A Audio)
+                    val adaptive = streaming.optJSONArray("adaptiveFormats")
+                    if (adaptive != null) {
+                        var addedAudio = false
+                        val seenQualities = HashSet<String>()
+                        for (i in 0 until adaptive.length()) {
+                            val f = adaptive.getJSONObject(i)
+                            val u = f.optString("url", "")
+                            val mime = f.optString("mimeType", "")
+                            if (!u.startsWith("http")) continue
+                            val bytes = f.optString("contentLength", "0").toLongOrNull() ?: 0L
+                            val sizeStr = if (bytes > 0) " • ${String.format("%.1f MB", bytes / (1024.0 * 1024.0))}" else ""
+
+                            if (mime.startsWith("video/mp4")) {
+                                val q = f.optString("qualityLabel", "")
+                                if (q.isNotBlank() && seenQualities.add(q)) {
+                                    out.add(DetectedVideo(u, "$q HD (Video$sizeStr)", "mp4", ua))
+                                }
+                            } else if (!addedAudio && mime.startsWith("audio/mp4")) {
+                                addedAudio = true
+                                out.add(DetectedVideo(u, "Audio Only (M4A$sizeStr)", "m4a", ua))
+                            }
                         }
                     }
+
                     if (out.isNotEmpty()) return out
                 }
             } catch (_: Exception) {
             }
         }
-        return out
+        return emptyList()
     }
 
     fun cleanStreamUrl(url: String): String {

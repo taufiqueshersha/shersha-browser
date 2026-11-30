@@ -711,21 +711,53 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun presentQualityPicker(pageTitle: String, options: List<DetectedVideo>, referer: String) {
-        val labels = options.mapIndexed { idx, v ->
-            "${idx + 1}. ${v.quality} (.${v.ext})"
-        }.toTypedArray()
+        val dialog = BottomSheetDialog(this)
+        val view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_search_engine, null)
+        dialog.setContentView(view)
 
-        AlertDialog.Builder(this)
-            .setTitle("Select Video Quality to Download")
-            .setItems(labels) { _, which ->
-                val chosen = options[which]
-                val safeTitle = pageTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32)
-                val fileName = "Shersha_${safeTitle}_${chosen.quality.replace(" ", "_")}.${chosen.ext}"
+        val container = view.findViewById<LinearLayout>(R.id.seContainer)
+        // Update header text
+        val parent = container.parent as? LinearLayout
+        parent?.let { p ->
+            val headerRow = p.getChildAt(1) as? LinearLayout
+            val titleCol = headerRow?.getChildAt(1) as? LinearLayout
+            (titleCol?.getChildAt(0) as? TextView)?.text = "Download Video / Audio"
+            (titleCol?.getChildAt(1) as? TextView)?.text = pageTitle.take(48)
+            (headerRow?.getChildAt(0) as? ImageView)?.setImageResource(R.drawable.ic_download)
+        }
+
+        options.forEach { chosen ->
+            val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
+            val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
+            val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
+            val titleTv = card.findViewById<TextView>(R.id.tvTabTitle)
+            val subTv = card.findViewById<TextView>(R.id.tvTabUrl)
+            val closeBtn = card.findViewById<ImageButton>(R.id.btnCloseThisTab)
+
+            root.setBackgroundResource(R.drawable.bg_tab_card)
+            badge.setImageResource(if (chosen.ext == "m4a") R.drawable.ic_music else R.drawable.ic_download)
+            badge.setColorFilter(
+                ContextCompat.getColor(
+                    this,
+                    if (chosen.ext == "m4a") R.color.accent_purple else R.color.accent_orange
+                )
+            )
+            titleTv.text = chosen.quality
+            subTv.text = "Format: .${chosen.ext.uppercase()} • Tap to Download"
+            closeBtn.visibility = View.GONE
+
+            root.setOnClickListener {
+                dialog.dismiss()
+                val safeTitle = pageTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)
+                val qTag = chosen.quality.substringBefore(" ").replace(Regex("[^a-zA-Z0-9]"), "")
+                val fileName = "${safeTitle}_${qTag}.${chosen.ext}"
                 val mime = if (chosen.ext == "m4a") "audio/mp4" else "video/${chosen.ext}"
-                startRealDownload(chosen.url, fileName, mime, null, referer)
+                startRealDownload(chosen.url, fileName, mime, chosen.userAgent, referer)
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            container.addView(card)
+        }
+
+        dialog.show()
     }
 
     private fun createNewTab(isPrivate: Boolean = true, initialUrl: String? = null) {
