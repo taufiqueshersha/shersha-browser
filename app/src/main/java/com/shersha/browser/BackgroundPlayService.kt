@@ -70,7 +70,7 @@ class BackgroundPlayService : Service() {
             ACTION_PLAY_PAUSE -> {
                 isPlaying = !isPlaying
                 if (isPlaying) {
-                    runWebJs("var v=document.querySelector('video,audio');if(v)v.play();")
+                    runWebJs("window.__shershaForcePause=false;var v=document.querySelector('video,audio');if(v){v.muted=false;v.play().catch(function(){});}")
                 } else {
                     runWebJs("window.__shershaForcePause=true;var v=document.querySelector('video,audio');if(v)v.pause();")
                 }
@@ -95,7 +95,11 @@ class BackgroundPlayService : Service() {
     private fun runWebJs(js: String) {
         mainHandler.post {
             val tab = MediaKeepAlive.activeTabs.getOrNull(MediaKeepAlive.activeIndex)
-            tab?.webView?.evaluateJavascript(js, null)
+            tab?.webView?.let { wv ->
+                wv.onResume()
+                wv.resumeTimers()
+                wv.evaluateJavascript(js, null)
+            }
         }
     }
 

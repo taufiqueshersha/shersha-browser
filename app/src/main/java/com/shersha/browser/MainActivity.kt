@@ -1269,6 +1269,7 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         val tab = currentTab()
         if (prefs.backgroundPlayEnabled && tab != null && !tab.isHome) {
+            tab.webView.onResume()
             tab.webView.resumeTimers()
         }
     }

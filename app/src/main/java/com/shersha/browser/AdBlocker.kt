@@ -22,13 +22,17 @@ object AdBlocker {
         "chartbeat.com", "newrelic.com", "sentry.io", "bugsnag.com",
         "propellerads.com", "popads.net", "popcash.net", "adsterra.com",
         "exoclick.com", "juicyads.com", "mgid.com", "revcontent.com",
-        "zedo.com", "bidswitch.net", "smartadserver.com", "yieldmo.com"
+        "zedo.com", "bidswitch.net", "smartadserver.com", "yieldmo.com",
+        "2mdn.net", "doubleverify.com", "adsafeprotected.com", "adroll.com",
+        "buysellads.com", "carbonads.com", "inmobi.com", "applovin.com",
+        "vungle.com", "adcolony.com", "hilltopads.net", "a-ads.com",
+        "trafficjunky.net", "onclickalgo.com"
     )
 
     private val blockedKeywords = listOf(
-        "/ads/", "/adserver", "/pagead/",
+        "/ads/", "/adserver", "/pagead/", "/get_midroll_",
         "/popunder", "doubleclick", "googlesyndication", "adsystem",
-        "analytics.js", "gtag/js", "fbevents.js"
+        "analytics.js", "gtag/js", "fbevents.js", "pagead/viewthroughconversion"
     )
 
     fun isBlocked(url: String?): Boolean {
@@ -64,16 +68,19 @@ object AdBlocker {
         "(function(){" +
         "try{" +
         "if(navigator){try{Object.defineProperty(navigator,'doNotTrack',{get:function(){return '1';}});}catch(e){}}" +
-        "var sel='[id*=google_ads],[class*=adsbygoogle],[class*=ad-banner],[id*=taboola],[id*=outbrain],iframe[src*=doubleclick],iframe[src*=googlesyndication],ytd-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,.ytp-ad-overlay-container';" +
-        "var els=document.querySelectorAll(sel);" +
-        "for(var i=0;i<els.length;i++){els[i].style.setProperty('display','none','important');}" +
+        "var sel='[id*=google_ads],[class*=adsbygoogle],ins.adsbygoogle,[id^=ad_],[id^=ad-],[class*=-ad-],div[data-ad],[class*=ad-banner],[id*=taboola],[id*=outbrain],iframe[src*=doubleclick],iframe[src*=googlesyndication],ytd-ad-slot-renderer,ytm-ad-slot-renderer,ytm-companion-slot-renderer,ytm-promoted-sparkles-web-renderer,ytd-promoted-sparkles-web-renderer,.ytp-ad-overlay-container';" +
+        "var hideAds=function(){try{var els=document.querySelectorAll(sel);for(var i=0;i<els.length;i++){els[i].style.setProperty('display','none','important');}}catch(e){}};" +
+        "hideAds();" +
         "if(!window.__shershaAdSkipper){" +
         "  window.__shershaAdSkipper=setInterval(function(){" +
         "    try{" +
-        "      var skip=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern');" +
+        "      hideAds();" +
+        "      var skip=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-text');" +
         "      if(skip){skip.click();}" +
+        "      var ad=document.querySelector('.ad-showing video');" +
+        "      if(ad){ad.muted=true;ad.playbackRate=16.0;if(isFinite(ad.duration)&&ad.duration>1&&ad.currentTime<ad.duration-0.3){ad.currentTime=ad.duration-0.2;}}" +
         "    }catch(e){}" +
-        "  },900);" +
+        "  },500);" +
         "}" +
         "}catch(e){}})();"
 }
