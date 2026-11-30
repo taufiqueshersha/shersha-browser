@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -261,7 +262,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(isPrivate: Boolean): Pair<WebView, BrowserTab> {
-        val wv = WebView(applicationContext)
+        val wv = WebView(MutableContextWrapper(this))
         wv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         val tab = BrowserTab(
             webView = wv,
@@ -789,6 +790,7 @@ class MainActivity : AppCompatActivity() {
         if (index !in tabs.indices) return
         currentTabIndex = index
         val tab = tabs[index]
+        (tab.webView.context as? MutableContextWrapper)?.baseContext = this
 
         if (tab.webView.parent == null) {
             binding.webViewContainer.addView(
@@ -1342,6 +1344,7 @@ class MainActivity : AppCompatActivity() {
         val tab = currentTab()
         val keepPlaying = prefs.backgroundPlayEnabled && tab != null && !tab.isHome
         if (keepPlaying) {
+            tabs.forEach { (it.webView.context as? MutableContextWrapper)?.baseContext = applicationContext }
             binding.webViewContainer.removeAllViews()
             BackgroundPlayService.start(applicationContext, tab?.title ?: "Playing in background")
         } else {
