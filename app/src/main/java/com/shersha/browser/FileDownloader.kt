@@ -442,13 +442,16 @@ object FileDownloader {
         var bytesSince = 0L
 
         if (initUrl != null) {
-            val initFile = File(segsDir, "${prefix}_init.seg")
-            if (!initFile.exists() || initFile.length() == 0L) {
+            val initPart = File(segsDir, "seg_${prefix}_init.part")
+            val initTmp = File(segsDir, "seg_${prefix}_init.tmp")
+            if (!initPart.exists() || initPart.length() == 0L) {
+                if (initTmp.exists()) initTmp.delete()
                 val c = openConn(initUrl, ua, "", null)
                 if (c.responseCode in 200..299) {
-                    FileOutputStream(initFile).use { fos ->
+                    FileOutputStream(initTmp).use { fos ->
                         c.inputStream.copyTo(fos)
                     }
+                    initTmp.renameTo(initPart)
                 }
                 c.disconnect()
             }
@@ -456,16 +459,18 @@ object FileDownloader {
 
         for (i in segs.indices) {
             if (pauseFlags[dlId] == true) return false
-            val partFile = File(segsDir, "${prefix}_${i}.seg")
+            val partFile = File(segsDir, "seg_${prefix}_${i}.part")
+            val tmpFile = File(segsDir, "seg_${prefix}_${i}.tmp")
             if (!partFile.exists() || partFile.length() == 0L) {
-                val tmp = File(segsDir, "${prefix}_${i}.tmp")
+                if (tmpFile.exists()) tmpFile.delete()
                 val c = openConn(segs[i], ua, "", null)
                 val code = c.responseCode
                 if (code !in 200..299) {
                     c.disconnect()
                     throw Exception("Part ${i + 1} HTTP $code")
                 }
-                FileOutputStream(tmp).use { fos ->
+                var completed = false
+                FileOutputStream(tmpFile).use { fos ->
                     val inp = BufferedInputStream(c.inputStream, 128 * 1024)
                     while (true) {
                         if (pauseFlags[dlId] == true) {
@@ -473,14 +478,23 @@ object FileDownloader {
                             return false
                         }
                         val r = inp.read(buf)
-                        if (r == -1) break
+                        if (r == -1) {
+                            completed = true
+                            break
+                        }
                         fos.write(buf, 0, r)
                         bytesSince += r
                         totalBytesWritten += r
                     }
+                    fos.flush()
                 }
                 c.disconnect()
-                tmp.renameTo(partFile)
+                if (completed) {
+                    tmpFile.renameTo(partFile)
+                } else {
+                    if (tmpFile.exists()) tmpFile.delete()
+                    return false
+                }
             } else {
                 totalBytesWritten += partFile.length()
             }
@@ -496,12 +510,12 @@ object FileDownloader {
         }
 
         BufferedOutputStream(FileOutputStream(outFile), 1024 * 1024).use { out ->
-            val initFile = File(segsDir, "${prefix}_init.seg")
-            if (initFile.exists() && initFile.length() > 0L) {
-                initFile.inputStream().use { it.copyTo(out) }
+            val initPart = File(segsDir, "seg_${prefix}_init.part")
+            if (initPart.exists() && initPart.length() > 0L) {
+                initPart.inputStream().use { it.copyTo(out) }
             }
             for (i in segs.indices) {
-                val partFile = File(segsDir, "${prefix}_${i}.seg")
+                val partFile = File(segsDir, "seg_${prefix}_${i}.part")
                 if (partFile.exists()) {
                     partFile.inputStream().use { it.copyTo(out) }
                 }
@@ -511,63 +525,120 @@ object FileDownloader {
         return true
     }
 
-    private fun muxVideoAndAudio(videoFile: File, audioFile: File, outFile: File): Boolean {
+    private fun copyTrackMonotonic(ext: MediaExtractor, trackIdx: Int, muxer: MediaMuxer, defaultStepUs: Long) {
+        val buf = ByteBuffer.allocate(1024 * 1024)
+        val info = MediaCodec.BufferInfo()
+        var ptsOffset = 0L
+        var prevRawPts = -1L
+        var lastWrittenPts = -1L
+
+        while (true) {
+            val size = ext.readSampleData(buf, 0)
+            if (size < 0) break
+            val rawPts = ext.sampleTime
+            if (rawPts >= 0L) {
+                if (prevRawPts >= 0L && rawPts + ptsOffset <= lastWrittenPts) {
+                    ptsOffset = (lastWrittenPts + defaultStepUs) - rawPts
+                }
+                var writePts = rawPts + ptsOffset
+                if (writePts <= lastWrittenPts) {
+                    writePts = lastWrittenPts + 1L
+                }
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = writePts
+                info.flags = ext.sampleFlags
+                muxer.writeSampleData(trackIdx, buf, info)
+                prevRawPts = rawPts
+                lastWrittenPts = writePts
+            }
+            ext.advance()
+        }
+    }
+
+    private fun muxVideoAndAudio(videoFile: File, audioFile: File?, outFile: File): Boolean {
+        var muxer: MediaMuxer? = null
+        var vExt: MediaExtractor? = null
+        var aExt: MediaExtractor? = null
+        var muxStarted = false
         return try {
-            val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            val vExt = MediaExtractor().apply { setDataSource(videoFile.absolutePath) }
+            muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            vExt = MediaExtractor().apply { setDataSource(videoFile.absolutePath) }
             var vTrack = -1
+            var aTrackInV = -1
             for (i in 0 until vExt.trackCount) {
                 val fmt = vExt.getTrackFormat(i)
-                if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                val mimeStr = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                if (vTrack < 0 && mimeStr.startsWith("video/")) {
                     vExt.selectTrack(i)
                     vTrack = muxer.addTrack(fmt)
-                    break
+                } else if (audioFile == null && aTrackInV < 0 && mimeStr.startsWith("audio/")) {
+                    vExt.selectTrack(i)
+                    aTrackInV = muxer.addTrack(fmt)
                 }
             }
 
-            val aExt = MediaExtractor().apply { setDataSource(audioFile.absolutePath) }
             var aTrack = -1
-            for (i in 0 until aExt.trackCount) {
-                val fmt = aExt.getTrackFormat(i)
-                if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
-                    aExt.selectTrack(i)
-                    aTrack = muxer.addTrack(fmt)
-                    break
+            if (audioFile != null && audioFile.exists() && audioFile.length() > 0L) {
+                aExt = MediaExtractor().apply { setDataSource(audioFile.absolutePath) }
+                for (i in 0 until aExt.trackCount) {
+                    val fmt = aExt.getTrackFormat(i)
+                    if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                        aExt.selectTrack(i)
+                        aTrack = muxer.addTrack(fmt)
+                        break
+                    }
                 }
             }
 
-            if (vTrack < 0) {
-                vExt.release(); aExt.release(); muxer.release()
-                return false
-            }
+            if (vTrack < 0) return false
 
             muxer.start()
-            val buf = ByteBuffer.allocate(1024 * 1024)
-            val info = MediaCodec.BufferInfo()
+            muxStarted = true
 
-            fun copyTrack(ext: MediaExtractor, trackIdx: Int) {
+            if (audioFile == null && aTrackInV >= 0) {
+                val buf = ByteBuffer.allocate(1024 * 1024)
+                val info = MediaCodec.BufferInfo()
+                var lastPtsV = -1L
+                var lastPtsA = -1L
                 while (true) {
-                    val size = ext.readSampleData(buf, 0)
+                    val trackIdx = vExt.sampleTrackIndex
+                    if (trackIdx < 0) break
+                    val size = vExt.readSampleData(buf, 0)
                     if (size < 0) break
+                    val outTrack = if (vExt.getTrackFormat(trackIdx).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) aTrackInV else vTrack
+                    var pts = vExt.sampleTime
+                    if (outTrack == vTrack) {
+                        if (pts <= lastPtsV) pts = lastPtsV + 33333L
+                        lastPtsV = pts
+                    } else {
+                        if (pts <= lastPtsA) pts = lastPtsA + 21333L
+                        lastPtsA = pts
+                    }
                     info.offset = 0
                     info.size = size
-                    info.presentationTimeUs = ext.sampleTime
-                    info.flags = ext.sampleFlags
-                    muxer.writeSampleData(trackIdx, buf, info)
-                    ext.advance()
+                    info.presentationTimeUs = pts
+                    info.flags = vExt.sampleFlags
+                    muxer.writeSampleData(outTrack, buf, info)
+                    vExt.advance()
+                }
+            } else {
+                copyTrackMonotonic(vExt, vTrack, muxer, 33333L)
+                if (aExt != null && aTrack >= 0) {
+                    copyTrackMonotonic(aExt, aTrack, muxer, 21333L)
                 }
             }
-
-            copyTrack(vExt, vTrack)
-            if (aTrack >= 0) copyTrack(aExt, aTrack)
-
-            muxer.stop()
-            muxer.release()
-            vExt.release()
-            aExt.release()
             true
         } catch (_: Exception) {
+            try { if (outFile.exists()) outFile.delete() } catch (_: Exception) {}
             false
+        } finally {
+            if (muxStarted) {
+                try { muxer?.stop() } catch (_: Exception) {}
+            }
+            try { muxer?.release() } catch (_: Exception) {}
+            try { vExt?.release() } catch (_: Exception) {}
+            try { aExt?.release() } catch (_: Exception) {}
         }
     }
 
@@ -584,95 +655,112 @@ object FileDownloader {
         userAgent: String,
         referer: String
     ) {
-        val partsDir = File(context.cacheDir, "shersha_parts/$dlId").apply { mkdirs() }
-        val (vInit, vSegs) = fetchPlaylistSegments(m3u8Url, userAgent)
-        if (vSegs.isEmpty()) throw Exception("No video parts found")
+        val partsDir = File(context.cacheDir, "hls_parts/$dlId").apply { mkdirs() }
+        var isPausedNow = false
+        try {
+            val (vInit, vSegs) = fetchPlaylistSegments(m3u8Url, userAgent)
+            if (vSegs.isEmpty()) throw Exception("No video parts found")
 
-        val rawVideoFile = File(partsDir, "video_merged.mp4")
-        val okVideo = downloadSegmentsToFile(partsDir, "v", vInit, vSegs, rawVideoFile, userAgent, dlId) { done, tot, bytes, spd ->
-            val pct = ((done * 85) / tot.coerceAtLeast(1)).coerceIn(1, 85)
-            val mb = String.format("%.1f MB", bytes / (1024.0 * 1024.0))
-            val spdStr = String.format("%.1f MB/s", spd)
-            val status = "$pct% • Part $done/$tot ($mb) • $spdStr [Parts]"
-            val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
-            val prevAudio = prefs.getDownloads().firstOrNull { it.id == dlId }?.audioUrl ?: (audioM3u8Url ?: "")
-            prefs.upsertDownload(
-                DownloadRecord(
-                    id = dlId, title = cleanName, url = m3u8Url, mimeType = mime, uriString = "",
-                    status = status, progress = pct, bytesDownloaded = bytes, totalBytes = 0L,
-                    isPaused = false, isDone = false, timestamp = System.currentTimeMillis(),
-                    pageUrl = prevPageUrl, audioUrl = prevAudio
+            val rawVideoFile = File(partsDir, "video_merged.mp4")
+            val okVideo = downloadSegmentsToFile(partsDir, "v", vInit, vSegs, rawVideoFile, userAgent, dlId) { done, tot, bytes, spd ->
+                val pct = ((done * 85) / tot.coerceAtLeast(1)).coerceIn(1, 85)
+                val mb = String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+                val spdStr = String.format("%.1f MB/s", spd)
+                val status = "$pct% • Part $done/$tot ($mb) • $spdStr [Parts]"
+                val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
+                val prevAudio = prefs.getDownloads().firstOrNull { it.id == dlId }?.audioUrl ?: (audioM3u8Url ?: "")
+                prefs.upsertDownload(
+                    DownloadRecord(
+                        id = dlId, title = cleanName, url = m3u8Url, mimeType = mime, uriString = "",
+                        status = status, progress = pct, bytesDownloaded = bytes, totalBytes = 0L,
+                        isPaused = false, isDone = false, timestamp = System.currentTimeMillis(),
+                        pageUrl = prevPageUrl, audioUrl = prevAudio
+                    )
                 )
-            )
-            val notif = NotificationCompat.Builder(context, DL_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_download).setContentTitle(cleanName).setContentText(status)
-                .setProgress(100, pct, false).setOngoing(true).build()
-            nm.notify(notifId, notif)
-        }
-        if (!okVideo) {
-            savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L)
-            return
-        }
+                val notif = NotificationCompat.Builder(context, DL_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_download).setContentTitle(cleanName).setContentText(status)
+                    .setProgress(100, pct, false).setOngoing(true).build()
+                nm.notify(notifId, notif)
+            }
+            if (!okVideo) {
+                isPausedNow = true
+                savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L)
+                return
+            }
 
-        var finalLocalFile = rawVideoFile
-        if (!audioM3u8Url.isNullOrBlank()) {
-            try {
-                val (aInit, aSegs) = fetchPlaylistSegments(audioM3u8Url, userAgent)
-                if (aSegs.isNotEmpty()) {
-                    val rawAudioFile = File(partsDir, "audio_merged.m4a")
-                    val okAudio = downloadSegmentsToFile(partsDir, "a", aInit, aSegs, rawAudioFile, userAgent, dlId) { done, tot, _, _ ->
-                        val pct = 85 + ((done * 10) / tot.coerceAtLeast(1)).coerceIn(0, 10)
-                        val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
-                        prefs.upsertDownload(
-                            DownloadRecord(
-                                id = dlId, title = cleanName, url = m3u8Url, mimeType = mime, uriString = "",
-                                status = "$pct% • Downloading Audio Parts ($done/$tot)…", progress = pct,
-                                bytesDownloaded = rawVideoFile.length(), totalBytes = 0L, isPaused = false,
-                                isDone = false, timestamp = System.currentTimeMillis(), pageUrl = prevPageUrl,
-                                audioUrl = audioM3u8Url
+            var rawAudioFile: File? = null
+            if (!audioM3u8Url.isNullOrBlank()) {
+                try {
+                    val (aInit, aSegs) = fetchPlaylistSegments(audioM3u8Url, userAgent)
+                    if (aSegs.isNotEmpty()) {
+                        val af = File(partsDir, "audio_merged.m4a")
+                        val okAudio = downloadSegmentsToFile(partsDir, "a", aInit, aSegs, af, userAgent, dlId) { done, tot, _, _ ->
+                            val pct = 85 + ((done * 10) / tot.coerceAtLeast(1)).coerceIn(0, 10)
+                            val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
+                            prefs.upsertDownload(
+                                DownloadRecord(
+                                    id = dlId, title = cleanName, url = m3u8Url, mimeType = mime, uriString = "",
+                                    status = "$pct% • Downloading Audio Parts ($done/$tot)…", progress = pct,
+                                    bytesDownloaded = rawVideoFile.length(), totalBytes = 0L, isPaused = false,
+                                    isDone = false, timestamp = System.currentTimeMillis(), pageUrl = prevPageUrl,
+                                    audioUrl = audioM3u8Url
+                                )
                             )
-                        )
+                        }
+                        if (!okAudio) {
+                            isPausedNow = true
+                            savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L)
+                            return
+                        }
+                        rawAudioFile = af
                     }
-                    if (!okAudio) {
-                        savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L)
-                        return
-                    }
-                    val muxed = File(partsDir, "final_muxed.mp4")
-                    if (muxVideoAndAudio(rawVideoFile, rawAudioFile, muxed) && muxed.length() > 0L) {
-                        finalLocalFile = muxed
-                    }
+                } catch (_: Exception) {
                 }
-            } catch (_: Exception) {
+            }
+
+            val muxed = File(partsDir, "final_muxed.mp4")
+            val finalLocalFile = if (muxVideoAndAudio(rawVideoFile, rawAudioFile, muxed) && muxed.length() > 0L) {
+                muxed
+            } else {
+                rawVideoFile
+            }
+
+            var savedUriString = ""
+            val finalSize = finalLocalFile.length()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw Exception("Cannot create file in Downloads")
+                savedUriString = uri.toString()
+                try {
+                    resolver.openOutputStream(uri)?.use { os ->
+                        finalLocalFile.inputStream().use { it.copyTo(os) }
+                    }
+                } catch (e: Exception) {
+                    try { resolver.delete(uri, null, null) } catch (_: Exception) {}
+                    throw e
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!dir.exists()) dir.mkdirs()
+                val outFile = File(dir, cleanName)
+                savedUriString = Uri.fromFile(outFile).toString()
+                finalLocalFile.copyTo(outFile, overwrite = true)
+            }
+
+            finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, savedUriString, finalSize, finalSize)
+        } finally {
+            if (!isPausedNow) {
+                try { partsDir.deleteRecursively() } catch (_: Exception) {}
             }
         }
-
-        var savedUriString = ""
-        val finalSize = finalLocalFile.length()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val resolver = context.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
-                put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw Exception("Cannot create file in Downloads")
-            savedUriString = uri.toString()
-            resolver.openOutputStream(uri)?.use { os ->
-                finalLocalFile.inputStream().use { it.copyTo(os) }
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            if (!dir.exists()) dir.mkdirs()
-            val outFile = File(dir, cleanName)
-            savedUriString = Uri.fromFile(outFile).toString()
-            finalLocalFile.copyTo(outFile, overwrite = true)
-        }
-
-        try { partsDir.deleteRecursively() } catch (_: Exception) {}
-        finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, savedUriString, finalSize, finalSize)
     }
 
     private fun runSequentialRangeDownload(
