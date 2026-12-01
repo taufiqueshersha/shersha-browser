@@ -210,7 +210,11 @@ object VideoDetector {
                         }
                     }
 
-                    if (out.isNotEmpty() && probeStreamOk(out.first().url, ua)) {
+                    val hdSample = out.firstOrNull {
+                        it.quality.contains("2160") || it.quality.contains("1440") ||
+                        it.quality.contains("1080") || it.quality.contains("720")
+                    } ?: out.firstOrNull()
+                    if (out.isNotEmpty() && hdSample != null && probeStreamOk(hdSample.url, ua)) {
                         return out.sortedByDescending { v ->
                             when {
                                 v.quality.contains("4320") || v.quality.contains("8K") -> 8000

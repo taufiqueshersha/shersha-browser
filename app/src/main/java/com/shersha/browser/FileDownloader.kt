@@ -236,7 +236,8 @@ object FileDownloader {
 
                 // Use 8-thread segmented parallel download for new files > 4MB when server supports Range (206 or Accept-Ranges)
                 val supportsRange = (code == 206 || acceptRanges.contains("bytes"))
-                val useMultiThread = (!isPartialResume && totalBytes > 4L * 1024L * 1024L && supportsRange)
+                val isGoogleVideo = finalUrl.contains("googlevideo.com", ignoreCase = true)
+                val useMultiThread = (!isGoogleVideo && !isPartialResume && totalBytes > 4L * 1024L * 1024L && supportsRange)
 
                 // Always close probe connection before starting actual download (probe used Range: bytes=0-0)
                 if (!isPartialResume) {
