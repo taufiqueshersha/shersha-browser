@@ -566,23 +566,41 @@ object FileDownloader {
         }
     }
 
-    private fun muxVideoAndAudio(videoFile: File, audioFile: File?, outFile: File): Boolean {
+    private fun isSupportedMp4VideoMime(mime: String): Boolean {
+        return mime == "video/avc" || mime == "video/hevc" || mime == "video/mp4v-es"
+    }
+
+    private fun isSupportedMp4AudioMime(mime: String): Boolean {
+        return mime == "audio/mp4a-latm"
+    }
+
+    private fun muxVideoAndAudioToFd(
+        videoFile: File,
+        audioFile: File?,
+        outFd: java.io.FileDescriptor?,
+        outFileFallback: File?
+    ): Boolean {
         var muxer: MediaMuxer? = null
         var vExt: MediaExtractor? = null
         var aExt: MediaExtractor? = null
         var muxStarted = false
         return try {
-            muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && outFd != null) {
+                MediaMuxer(outFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            } else {
+                MediaMuxer(outFileFallback!!.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            }
+
             vExt = MediaExtractor().apply { setDataSource(videoFile.absolutePath) }
             var vTrack = -1
             var aTrackInV = -1
             for (i in 0 until vExt.trackCount) {
                 val fmt = vExt.getTrackFormat(i)
-                val mimeStr = fmt.getString(MediaFormat.KEY_MIME) ?: ""
-                if (vTrack < 0 && mimeStr.startsWith("video/")) {
+                val mimeStr = fmt.getString(MediaFormat.KEY_MIME)?.lowercase() ?: ""
+                if (vTrack < 0 && isSupportedMp4VideoMime(mimeStr)) {
                     vExt.selectTrack(i)
                     vTrack = muxer.addTrack(fmt)
-                } else if (audioFile == null && aTrackInV < 0 && mimeStr.startsWith("audio/")) {
+                } else if (audioFile == null && aTrackInV < 0 && isSupportedMp4AudioMime(mimeStr)) {
                     vExt.selectTrack(i)
                     aTrackInV = muxer.addTrack(fmt)
                 }
@@ -593,7 +611,8 @@ object FileDownloader {
                 aExt = MediaExtractor().apply { setDataSource(audioFile.absolutePath) }
                 for (i in 0 until aExt.trackCount) {
                     val fmt = aExt.getTrackFormat(i)
-                    if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    val mimeStr = fmt.getString(MediaFormat.KEY_MIME)?.lowercase() ?: ""
+                    if (isSupportedMp4AudioMime(mimeStr)) {
                         aExt.selectTrack(i)
                         aTrack = muxer.addTrack(fmt)
                         break
@@ -616,7 +635,8 @@ object FileDownloader {
                     if (trackIdx < 0) break
                     val size = vExt.readSampleData(buf, 0)
                     if (size < 0) break
-                    val outTrack = if (vExt.getTrackFormat(trackIdx).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) aTrackInV else vTrack
+                    val isAudio = vExt.getTrackFormat(trackIdx).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                    val outTrack = if (isAudio) aTrackInV else vTrack
                     var pts = vExt.sampleTime
                     if (outTrack == vTrack) {
                         if (pts <= lastPtsV) pts = lastPtsV + 33333L
@@ -640,7 +660,6 @@ object FileDownloader {
             }
             true
         } catch (_: Exception) {
-            try { if (outFile.exists()) outFile.delete() } catch (_: Exception) {}
             false
         } finally {
             if (muxStarted) {
@@ -649,6 +668,54 @@ object FileDownloader {
             try { muxer?.release() } catch (_: Exception) {}
             try { vExt?.release() } catch (_: Exception) {}
             try { aExt?.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun saveMuxedOrCopyToDownloads(
+        context: Context,
+        cleanName: String,
+        mime: String,
+        videoFile: File,
+        audioFile: File?
+    ): Pair<String, Long> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw Exception("Cannot create file in Downloads")
+            val uriStr = uri.toString()
+            var muxOk = false
+            try {
+                resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                    muxOk = muxVideoAndAudioToFd(videoFile, audioFile, pfd.fileDescriptor, null)
+                }
+                if (!muxOk) {
+                    resolver.openOutputStream(uri, "wt")?.use { os ->
+                        videoFile.inputStream().use { it.copyTo(os) }
+                    }
+                }
+                val size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }?.takeIf { it > 0L }
+                    ?: videoFile.length()
+                return uriStr to size
+            } catch (e: Exception) {
+                try { resolver.delete(uri, null, null) } catch (_: Exception) {}
+                throw e
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, cleanName)
+            val muxOk = muxVideoAndAudioToFd(videoFile, audioFile, null, outFile)
+            if (!muxOk || !outFile.exists() || outFile.length() == 0L) {
+                videoFile.copyTo(outFile, overwrite = true)
+            }
+            return Uri.fromFile(outFile).toString() to outFile.length()
         }
     }
 
@@ -781,32 +848,7 @@ object FileDownloader {
                 return
             }
 
-            val muxed = File(dashDir, "final_muxed.mp4")
-            val finalLocal = if (muxVideoAndAudio(vFile, aFile, muxed) && muxed.length() > 0L) muxed else vFile
-            var savedUriString = ""
-            val finalSize = finalLocal.length()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val resolver = context.contentResolver
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
-                    put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: throw Exception("Cannot create file in Downloads")
-                savedUriString = uri.toString()
-                resolver.openOutputStream(uri)?.use { os ->
-                    finalLocal.inputStream().use { it.copyTo(os) }
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                if (!dir.exists()) dir.mkdirs()
-                val outFile = File(dir, cleanName)
-                savedUriString = Uri.fromFile(outFile).toString()
-                finalLocal.copyTo(outFile, overwrite = true)
-            }
+            val (savedUriString, finalSize) = saveMuxedOrCopyToDownloads(context, cleanName, mime, vFile, aFile)
             finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, videoUrl, mime, savedUriString, finalSize, finalSize)
         } finally {
             try { dashDir.deleteRecursively() } catch (_: Exception) {}
@@ -889,43 +931,7 @@ object FileDownloader {
                 }
             }
 
-            val muxed = File(partsDir, "final_muxed.mp4")
-            val finalLocalFile = if (muxVideoAndAudio(rawVideoFile, rawAudioFile, muxed) && muxed.length() > 0L) {
-                muxed
-            } else {
-                rawVideoFile
-            }
-
-            var savedUriString = ""
-            val finalSize = finalLocalFile.length()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val resolver = context.contentResolver
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
-                    put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: throw Exception("Cannot create file in Downloads")
-                savedUriString = uri.toString()
-                try {
-                    resolver.openOutputStream(uri)?.use { os ->
-                        finalLocalFile.inputStream().use { it.copyTo(os) }
-                    }
-                } catch (e: Exception) {
-                    try { resolver.delete(uri, null, null) } catch (_: Exception) {}
-                    throw e
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                if (!dir.exists()) dir.mkdirs()
-                val outFile = File(dir, cleanName)
-                savedUriString = Uri.fromFile(outFile).toString()
-                finalLocalFile.copyTo(outFile, overwrite = true)
-            }
-
+            val (savedUriString, finalSize) = saveMuxedOrCopyToDownloads(context, cleanName, mime, rawVideoFile, rawAudioFile)
             finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, savedUriString, finalSize, finalSize)
         } finally {
             if (!isPausedNow) {
