@@ -7,8 +7,7 @@ import java.net.URL
 data class DetectedVideo(
     val url: String,
     val quality: String,
-    val ext: String = "mp4",
-    val userAgent: String? = null
+    val ext: String = "mp4"
 )
 
 object VideoDetector {
@@ -43,117 +42,48 @@ object VideoDetector {
     }
 
     fun fetchYouTubeStreams(videoId: String): List<DetectedVideo> {
-        data class YtClient(val id: String, val ver: String, val payload: String, val ua: String)
-        val clients = listOf(
-            YtClient(
-                "5", "19.29.1",
-                "{\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"19.29.1\",\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"17.5.1.21F90\",\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$videoId\"}",
-                "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)"
-            ),
-            YtClient(
-                "28", "1.56.21",
-                "{\"context\":{\"client\":{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.56.21\",\"deviceMake\":\"Oculus\",\"deviceModel\":\"Quest 3\",\"osName\":\"Android\",\"osVersion\":\"12\",\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$videoId\"}",
-                "com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12; en_IN; Quest 3; Build/SQ3A.220605.009.A1)"
-            ),
-            YtClient(
-                "3", "19.29.37",
-                "{\"context\":{\"client\":{\"clientName\":\"ANDROID\",\"clientVersion\":\"19.29.37\",\"androidSdkVersion\":34,\"hl\":\"en\",\"gl\":\"IN\"}},\"videoId\":\"$videoId\"}",
-                "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
-            )
+        val out = mutableListOf<DetectedVideo>()
+        val pipedInstances = listOf(
+            "https://pipedapi.kavin.rocks/streams/$videoId",
+            "https://pipedapi.tokhmi.xyz/streams/$videoId",
+            "https://api.piped.yt/streams/$videoId"
         )
-
-        for (c in clients) {
-            val ua = c.ua
-            val payload = c.payload
-            val out = mutableListOf<DetectedVideo>()
+        for (endpoint in pipedInstances) {
             try {
-                val conn = (URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("User-Agent", ua)
-                    setRequestProperty("X-YouTube-Client-Name", c.id)
-                    setRequestProperty("X-YouTube-Client-Version", c.ver)
-                    setRequestProperty("Origin", "https://www.youtube.com")
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
                 }
-                conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-
                 if (conn.responseCode in 200..299) {
                     val body = conn.inputStream.bufferedReader().readText()
                     val json = JSONObject(body)
-                    val streaming = json.optJSONObject("streamingData") ?: continue
-
-                    // 1. Progressive formats (Video + Audio together, ready to play anywhere)
-                    val formats = streaming.optJSONArray("formats")
-                    if (formats != null) {
-                        for (i in 0 until formats.length()) {
-                            val f = formats.getJSONObject(i)
-                            val u = f.optString("url", "")
-                            if (u.startsWith("http")) {
-                                val q = f.optString("qualityLabel", "360p")
-                                val bytes = f.optString("contentLength", "0").toLongOrNull() ?: 0L
-                                val sizeStr = if (bytes > 0) " • ${String.format("%.1f MB", bytes / (1024.0 * 1024.0))}" else ""
-                                out.add(DetectedVideo(u, "$q (Video+Audio$sizeStr)", "mp4", ua))
+                    val videoStreams = json.optJSONArray("videoStreams")
+                    if (videoStreams != null) {
+                        for (i in 0 until videoStreams.length()) {
+                            val item = videoStreams.getJSONObject(i)
+                            val videoOnly = item.optBoolean("videoOnly", true)
+                            val u = item.optString("url", "")
+                            val q = item.optString("quality", "MP4")
+                            if (!videoOnly && u.startsWith("http")) {
+                                out.add(DetectedVideo(u, "$q (Video+Audio)", "mp4"))
                             }
                         }
                     }
-
-                    // 2. Adaptive formats (8K 4320p, 4K 2160p, 2K 1440p, 1080p, 720p MP4/WebM + Audio)
-                    val adaptive = streaming.optJSONArray("adaptiveFormats")
-                    if (adaptive != null) {
-                        var addedAudio = false
-                        val seenQualities = HashSet<String>()
-                        for (i in 0 until adaptive.length()) {
-                            val f = adaptive.getJSONObject(i)
-                            val u = f.optString("url", "")
-                            val mime = f.optString("mimeType", "")
-                            if (!u.startsWith("http")) continue
-                            val bytes = f.optString("contentLength", "0").toLongOrNull() ?: 0L
-                            val sizeStr = if (bytes > 0) " • ${String.format("%.1f MB", bytes / (1024.0 * 1024.0))}" else ""
-
-                            if (mime.startsWith("video/mp4") || mime.startsWith("video/webm")) {
-                                val ext = if (mime.startsWith("video/webm")) "webm" else "mp4"
-                                val q = f.optString("qualityLabel", "")
-                                val h = f.optInt("height", 0)
-                                val tag = when {
-                                    h >= 4320 || q.contains("4320") -> "8K UHD ($q)"
-                                    h >= 2160 || q.contains("2160") -> "4K UHD ($q)"
-                                    h >= 1440 || q.contains("1440") -> "2K QHD ($q)"
-                                    h >= 1080 || q.contains("1080") -> "Full HD ($q)"
-                                    else -> q
-                                }
-                                if (q.isNotBlank() && seenQualities.add("$q-$ext")) {
-                                    out.add(DetectedVideo(u, "$tag$sizeStr", ext, ua))
-                                }
-                            } else if (!addedAudio && mime.startsWith("audio/mp4")) {
-                                addedAudio = true
-                                out.add(DetectedVideo(u, "Audio Only (M4A$sizeStr)", "m4a", ua))
-                            }
+                    val audioStreams = json.optJSONArray("audioStreams")
+                    if (audioStreams != null && audioStreams.length() > 0) {
+                        val a0 = audioStreams.getJSONObject(0)
+                        val au = a0.optString("url", "")
+                        if (au.startsWith("http")) {
+                            out.add(DetectedVideo(au, "Audio Only (M4A)", "m4a"))
                         }
                     }
-
-                    if (out.isNotEmpty()) {
-                        return out.sortedByDescending { v ->
-                            when {
-                                v.quality.contains("4320") || v.quality.contains("8K") -> 8000
-                                v.quality.contains("2160") || v.quality.contains("4K") -> 4000
-                                v.quality.contains("1440") || v.quality.contains("2K") -> 2000
-                                v.quality.contains("1080") -> 1080
-                                v.quality.contains("720") -> 720
-                                v.quality.contains("480") -> 480
-                                v.quality.contains("360") -> 360
-                                v.ext == "m4a" -> 100
-                                else -> 200
-                            }
-                        }
-                    }
+                    if (out.isNotEmpty()) return out
                 }
             } catch (_: Exception) {
             }
         }
-        return emptyList()
+        return out
     }
 
     fun cleanStreamUrl(url: String): String {
@@ -164,8 +94,7 @@ object VideoDetector {
     }
 
     fun inferQuality(url: String, width: Int = 0, height: Int = 0): String {
-        if (height >= 4320 || url.contains("4320")) return "8K UHD (4320p)"
-        if (height >= 2160 || url.contains("2160")) return "4K UHD (2160p)"
+        if (height >= 2160 || url.contains("2160")) return "4K (2160p)"
         if (height >= 1080 || url.contains("1080")) return "1080p (Full HD)"
         if (height >= 720 || url.contains("720")) return "720p (HD)"
         if (height >= 480 || url.contains("480")) return "480p (SD)"
@@ -271,13 +200,32 @@ object VideoDetector {
         "window.addEventListener('blur',stopEv,true);" +
         "var origPause=HTMLMediaElement.prototype.pause;" +
         "HTMLMediaElement.prototype.pause=function(){" +
-        "  if(window.__shershaForcePause){window.__shershaForcePause=false;return origPause.apply(this,arguments);}" +
         "  if(Date.now()-lastTouch>1500){return;}" +
         "  return origPause.apply(this,arguments);" +
         "};" +
         "}catch(e){}})();"
 
-    const val READER_MODE_JS = "(function(){try{if(document.getElementById('__shershaReader')){document.getElementById('__shershaReader').remove();return;}var title=document.title||'Reading Mode';var src=document.querySelector('article')||document.querySelector('main')||document.body;var paras=src.querySelectorAll('h1,h2,h3,p,li,blockquote');var wrap=document.createElement('div');wrap.id='__shershaReader';wrap.style.cssText='position:fixed;inset:0;z-index:999999;background:#0F111A;color:#E8ECF4;overflow-y:auto;padding:24px 20px 80px;font-family:Georgia,serif;font-size:18px;line-height:1.7;';var bar=document.createElement('div');bar.style.cssText='display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;padding-bottom:10px;border-bottom:1px solid #2C3147;font-family:sans-serif;font-size:13px;';var lbl=document.createElement('span');lbl.style.cssText='color:#FF5500;font-weight:bold;';lbl.textContent='Shersha Reading Mode';var btn=document.createElement('button');btn.textContent='Exit';btn.style.cssText='background:#222638;color:#fff;border:none;padding:6px 14px;border-radius:16px;';btn.onclick=function(){wrap.remove();};bar.appendChild(lbl);bar.appendChild(btn);wrap.appendChild(bar);var h1=document.createElement('h1');h1.style.cssText='color:#FF5500;font-size:24px;line-height:1.3;margin-bottom:16px;';h1.textContent=title;wrap.appendChild(h1);var count=0;for(var i=0;i<paras.length;i++){var t=(paras[i].innerText||'').trim();if(t.length>25){var p=document.createElement('p');p.style.marginBottom='14px';p.textContent=t;wrap.appendChild(p);count++;}}if(count===0){var p0=document.createElement('p');p0.textContent=src.innerText.slice(0,8000);wrap.appendChild(p0);}document.body.appendChild(wrap);}catch(e){}})();"
+    const val READER_MODE_JS = "" +
+        "(function(){" +
+        "try{" +
+        "if(document.getElementById('__shershaReader')){document.getElementById('__shershaReader').remove();return;}" +
+        "var title=document.title||'Reading Mode';" +
+        "var src=document.querySelector('article')||document.querySelector('main')||document.body;" +
+        "var paras=src.querySelectorAll('h1,h2,h3,p,li,blockquote');" +
+        "var html='<h1 style="color:#FF5500;font-size:24px;line-height:1.3;margin-bottom:16px;">'+title+'</h1>';" +
+        "var count=0;" +
+        "for(var i=0;i<paras.length;i++){" +
+        "  var t=(paras[i].innerText||'').trim();" +
+        "  if(t.length>25){html+='<p style="margin-bottom:14px;">'+t+'</p>';count++;}" +
+        "}" +
+        "if(count===0){html+='<p>'+src.innerText.slice(0,8000)+'</p>';}" +
+        "var wrap=document.createElement('div');" +
+        "wrap.id='__shershaReader';" +
+        "wrap.style.cssText='position:fixed;inset:0;z-index:999999;background:#0F111A;color:#E8ECF4;overflow-y:auto;padding:24px 20px 80px;font-family:Georgia,serif;font-size:18px;line-height:1.7;';" +
+        "var bar='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;padding-bottom:10px;border-bottom:1px solid #2C3147;font-family:sans-serif;font-size:13px;"><span style="color:#FF5500;font-weight:bold;">Shersha Reading Mode</span><button onclick="document.getElementById(\'__shershaReader\').remove()" style="background:#222638;color:#fff;border:none;padding:6px 14px;border-radius:16px;">Exit</button></div>';" +
+        "wrap.innerHTML=bar+html;" +
+        "document.body.appendChild(wrap);" +
+        "}catch(e){}})();"
 
     const val DESKTOP_VIEWPORT_JS = "" +
         "(function(){" +

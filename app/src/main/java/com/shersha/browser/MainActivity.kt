@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
-import android.content.MutableContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -262,7 +261,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(isPrivate: Boolean): Pair<WebView, BrowserTab> {
-        val wv = WebView(MutableContextWrapper(this))
+        val wv = WebView(applicationContext)
         wv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         val tab = BrowserTab(
             webView = wv,
@@ -299,7 +298,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val cm = CookieManager.getInstance()
-        cm.setAcceptCookie(true)
+        cm.setAcceptCookie(!isPrivate || !prefs.blockThirdPartyCookies)
         cm.setAcceptThirdPartyCookies(wv, !prefs.blockThirdPartyCookies)
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
@@ -440,18 +439,6 @@ class MainActivity : AppCompatActivity() {
                                 tab.webView.loadUrl(failedUrl)
                             }
                             .show()
-                    }
-                }
-            }
-
-            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                super.doUpdateVisitedHistory(view, url, isReload)
-                if (!url.isNullOrBlank()) {
-                    tab.url = url
-                    if (currentTab() == tab) {
-                        binding.etUrl.setText(tab.url)
-                        updateHttpsIcon(tab.url)
-                        updateVideoButtonUi()
                     }
                 }
             }
@@ -663,8 +650,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateVideoButtonUi() {
         val tab = currentTab()
-        val liveUrl = tab?.webView?.url ?: tab?.url ?: ""
-        val isYt = tab != null && !tab.isHome && VideoDetector.isYouTubeWatchUrl(liveUrl)
+        val isYt = tab != null && !tab.isHome && VideoDetector.isYouTubeWatchUrl(tab.url)
         val count = tab?.detectedVideos?.size ?: 0
         if (tab != null && !tab.isHome && (count > 0 || isYt)) {
             binding.btnDownloadVideo.visibility = View.VISIBLE
@@ -677,11 +663,9 @@ class MainActivity : AppCompatActivity() {
     private fun showVideoDownloadDialog() {
         val tab = currentTab() ?: return
         tab.webView.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
-        val liveUrl = tab.webView.url ?: tab.url
-        tab.url = liveUrl
 
-        if (VideoDetector.isYouTubeWatchUrl(liveUrl)) {
-            val ytId = VideoDetector.extractYouTubeId(liveUrl)
+        if (VideoDetector.isYouTubeWatchUrl(tab.url)) {
+            val ytId = VideoDetector.extractYouTubeId(tab.url)
             if (ytId != null) {
                 Toast.makeText(this, "Fetching YouTube qualities…", Toast.LENGTH_SHORT).show()
                 Thread {
@@ -727,53 +711,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun presentQualityPicker(pageTitle: String, options: List<DetectedVideo>, referer: String) {
-        val dialog = BottomSheetDialog(this)
-        val view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_search_engine, null)
-        dialog.setContentView(view)
+        val labels = options.mapIndexed { idx, v ->
+            "${idx + 1}. ${v.quality} (.${v.ext})"
+        }.toTypedArray()
 
-        val container = view.findViewById<LinearLayout>(R.id.seContainer)
-        // Update header text
-        val parent = container.parent as? LinearLayout
-        parent?.let { p ->
-            val headerRow = p.getChildAt(1) as? LinearLayout
-            val titleCol = headerRow?.getChildAt(1) as? LinearLayout
-            (titleCol?.getChildAt(0) as? TextView)?.text = "Download Video / Audio"
-            (titleCol?.getChildAt(1) as? TextView)?.text = pageTitle.take(48)
-            (headerRow?.getChildAt(0) as? ImageView)?.setImageResource(R.drawable.ic_download)
-        }
-
-        options.forEach { chosen ->
-            val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
-            val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
-            val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
-            val titleTv = card.findViewById<TextView>(R.id.tvTabTitle)
-            val subTv = card.findViewById<TextView>(R.id.tvTabUrl)
-            val closeBtn = card.findViewById<ImageButton>(R.id.btnCloseThisTab)
-
-            root.setBackgroundResource(R.drawable.bg_tab_card)
-            badge.setImageResource(if (chosen.ext == "m4a") R.drawable.ic_music else R.drawable.ic_download)
-            badge.setColorFilter(
-                ContextCompat.getColor(
-                    this,
-                    if (chosen.ext == "m4a") R.color.accent_purple else R.color.accent_orange
-                )
-            )
-            titleTv.text = chosen.quality
-            subTv.text = "Format: .${chosen.ext.uppercase()} • Tap to Download"
-            closeBtn.visibility = View.GONE
-
-            root.setOnClickListener {
-                dialog.dismiss()
-                val safeTitle = pageTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)
-                val qTag = chosen.quality.substringBefore(" ").replace(Regex("[^a-zA-Z0-9]"), "")
-                val fileName = "${safeTitle}_${qTag}.${chosen.ext}"
+        AlertDialog.Builder(this)
+            .setTitle("Select Video Quality to Download")
+            .setItems(labels) { _, which ->
+                val chosen = options[which]
+                val safeTitle = pageTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32)
+                val fileName = "Shersha_${safeTitle}_${chosen.quality.replace(" ", "_")}.${chosen.ext}"
                 val mime = if (chosen.ext == "m4a") "audio/mp4" else "video/${chosen.ext}"
-                startRealDownload(chosen.url, fileName, mime, chosen.userAgent, referer)
+                startRealDownload(chosen.url, fileName, mime, null, referer)
             }
-            container.addView(card)
-        }
-
-        dialog.show()
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun createNewTab(isPrivate: Boolean = true, initialUrl: String? = null) {
@@ -790,7 +742,6 @@ class MainActivity : AppCompatActivity() {
         if (index !in tabs.indices) return
         currentTabIndex = index
         val tab = tabs[index]
-        (tab.webView.context as? MutableContextWrapper)?.baseContext = this
 
         if (tab.webView.parent == null) {
             binding.webViewContainer.addView(
@@ -1217,48 +1168,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSearchEngineDialog() {
-        val dialog = BottomSheetDialog(this)
-        val view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_search_engine, null)
-        dialog.setContentView(view)
-
-        val container = view.findViewById<LinearLayout>(R.id.seContainer)
-        val engines = listOf(
-            Triple("brave", "Brave Search", "Private & independent search"),
-            Triple("duckduckgo", "DuckDuckGo", "No tracking, clean results"),
-            Triple("startpage", "Startpage", "Google results with privacy"),
-            Triple("google", "Google", "Standard Google web search")
-        )
-
-        engines.forEach { (key, name, desc) ->
-            val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
-            val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
-            val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
-            val titleTv = card.findViewById<TextView>(R.id.tvTabTitle)
-            val subTv = card.findViewById<TextView>(R.id.tvTabUrl)
-            val closeBtn = card.findViewById<ImageButton>(R.id.btnCloseThisTab)
-
-            val isSelected = prefs.searchEngine == key
-            root.setBackgroundResource(if (isSelected) R.drawable.bg_tab_card_active else R.drawable.bg_tab_card)
-            badge.setImageResource(R.drawable.ic_search)
-            badge.setColorFilter(
-                ContextCompat.getColor(
-                    this,
-                    if (isSelected) R.color.accent_orange else R.color.text_secondary
-                )
-            )
-            titleTv.text = if (isSelected) "$name  ✓" else name
-            subTv.text = desc
-            closeBtn.visibility = View.GONE
-
-            root.setOnClickListener {
-                prefs.searchEngine = key
-                Toast.makeText(this, "Default Search: $name", Toast.LENGTH_SHORT).show()
-                dialog.dismiss()
+        val engines = arrayOf("Brave Search", "DuckDuckGo", "Startpage", "Google")
+        val keys = arrayOf("brave", "duckduckgo", "startpage", "google")
+        AlertDialog.Builder(this)
+            .setTitle("Private Search Engine")
+            .setItems(engines) { _, idx ->
+                prefs.searchEngine = keys[idx]
+                Toast.makeText(this, "Default: ${engines[idx]}", Toast.LENGTH_SHORT).show()
             }
-            container.addView(card)
-        }
-
-        dialog.show()
+            .show()
     }
 
     private fun showFindInPageDialog() {
@@ -1318,7 +1236,6 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         val tab = currentTab()
         if (prefs.backgroundPlayEnabled && tab != null && !tab.isHome) {
-            tab.webView.onResume()
             tab.webView.resumeTimers()
         }
     }
@@ -1344,7 +1261,6 @@ class MainActivity : AppCompatActivity() {
         val tab = currentTab()
         val keepPlaying = prefs.backgroundPlayEnabled && tab != null && !tab.isHome
         if (keepPlaying) {
-            tabs.forEach { (it.webView.context as? MutableContextWrapper)?.baseContext = applicationContext }
             binding.webViewContainer.removeAllViews()
             BackgroundPlayService.start(applicationContext, tab?.title ?: "Playing in background")
         } else {

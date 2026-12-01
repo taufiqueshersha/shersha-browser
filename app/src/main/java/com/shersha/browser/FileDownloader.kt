@@ -4,7 +4,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Context
-import android.content.MutableContextWrapper
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -33,7 +32,7 @@ object FileDownloader {
 
     private const val DL_CHANNEL_ID = "shersha_downloads"
     private const val THREAD_COUNT = 8
-    private const val CHUNK_BUFFER_BYTES = 2 * 1024 * 1024 // 2 MB per thread (8x = 16MB)
+    private const val CHUNK_BUFFER_BYTES = 1024 * 1024 // 1 MB per thread
     private const val SINGLE_BUFFER_BYTES = 4 * 1024 * 1024 // 4 MB direct stream buffer
     private val pauseFlags = ConcurrentHashMap<String, Boolean>()
 
@@ -205,7 +204,7 @@ object FileDownloader {
             try {
                 val probeConn = openConn(
                     url, userAgent, referer,
-                    if (resumeFromBytes > 0L) "bytes=$resumeFromBytes-" else "bytes=0-0"
+                    if (resumeFromBytes > 0L) "bytes=$resumeFromBytes-" else null
                 )
                 val code = probeConn.responseCode
                 if (code !in 200..299 && code != 206) {
@@ -221,19 +220,15 @@ object FileDownloader {
 
                 val finalUrl = probeConn.url?.toString() ?: url
                 val acceptRanges = probeConn.getHeaderField("Accept-Ranges")?.lowercase() ?: ""
-                val contentRange = probeConn.getHeaderField("Content-Range") ?: ""
-                val rangeTotal = Regex("/([0-9]+)").find(contentRange)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
                 val contentLen = probeConn.contentLengthLong
                 val totalBytes = when {
                     isPartialResume && contentLen > 0 -> resumeFromBytes + contentLen
-                    rangeTotal > 0 -> rangeTotal
                     contentLen > 0 -> contentLen
                     else -> 0L
                 }
 
-                // Use 8-thread segmented parallel download for new files > 4MB when server supports Range (206 or Accept-Ranges)
-                val supportsRange = (code == 206 || acceptRanges.contains("bytes"))
-                val useMultiThread = (!isPartialResume && totalBytes > 4L * 1024L * 1024L && supportsRange)
+                // Use 8-thread segmented parallel download for new files > 4MB when server supports Range
+                val useMultiThread = (!isPartialResume && totalBytes > 4L * 1024L * 1024L && acceptRanges.contains("bytes"))
 
                 if (useMultiThread) {
                     probeConn.disconnect()

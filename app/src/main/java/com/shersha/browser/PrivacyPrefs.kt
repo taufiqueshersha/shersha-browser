@@ -1,7 +1,6 @@
 package com.shersha.browser
 
 import android.content.Context
-import android.content.MutableContextWrapper
 import org.json.JSONArray
 import org.json.JSONObject
 
