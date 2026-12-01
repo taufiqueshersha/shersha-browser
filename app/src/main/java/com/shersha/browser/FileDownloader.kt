@@ -538,6 +538,7 @@ object FileDownloader {
     private fun copyTrackMonotonic(ext: MediaExtractor, trackIdx: Int, muxer: MediaMuxer, defaultStepUs: Long) {
         val buf = ByteBuffer.allocate(1024 * 1024)
         val info = MediaCodec.BufferInfo()
+        var basePts = -1L
         var ptsOffset = 0L
         var prevRawPts = -1L
         var lastWrittenPts = -1L
@@ -547,20 +548,22 @@ object FileDownloader {
             if (size < 0) break
             val rawPts = ext.sampleTime
             if (rawPts >= 0L) {
-                if (prevRawPts >= 0L && rawPts + ptsOffset <= lastWrittenPts) {
-                    ptsOffset = (lastWrittenPts + defaultStepUs) - rawPts
+                if (basePts < 0L) {
+                    basePts = rawPts
                 }
-                var writePts = rawPts + ptsOffset
-                if (writePts <= lastWrittenPts) {
-                    writePts = lastWrittenPts + 1L
+                val normalizedPts = rawPts - basePts
+                // Detect PTS reset (e.g. segment reset to 0) vs continuous PTS
+                if (prevRawPts >= 0L && (rawPts < prevRawPts || (normalizedPts + ptsOffset) <= lastWrittenPts)) {
+                    ptsOffset = (lastWrittenPts + defaultStepUs) - normalizedPts
                 }
+                val safePts = (normalizedPts + ptsOffset).coerceAtLeast(lastWrittenPts + 1L)
                 info.offset = 0
                 info.size = size
-                info.presentationTimeUs = writePts
+                info.presentationTimeUs = safePts
                 info.flags = ext.sampleFlags
                 muxer.writeSampleData(trackIdx, buf, info)
                 prevRawPts = rawPts
-                lastWrittenPts = writePts
+                lastWrittenPts = safePts
             }
             ext.advance()
         }
