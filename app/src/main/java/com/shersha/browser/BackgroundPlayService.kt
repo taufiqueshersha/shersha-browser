@@ -6,10 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.content.Intent
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 
@@ -22,10 +25,16 @@ class BackgroundPlayService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var isPlaying = true
+    private var currentTitle = "Shersha Background Audio"
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
         const val CHANNEL_ID = "shersha_bg_play"
         const val NOTIF_ID = 1001
+        const val ACTION_PREV = "com.shersha.browser.BG_PREV"
+        const val ACTION_PLAY_PAUSE = "com.shersha.browser.BG_PLAY_PAUSE"
+        const val ACTION_NEXT = "com.shersha.browser.BG_NEXT"
         const val ACTION_STOP = "com.shersha.browser.STOP_BG_PLAY"
 
         fun start(context: Context, title: String = "Media playing in background") {
@@ -45,19 +54,59 @@ class BackgroundPlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            MediaKeepAlive.activeTabs.forEach { it.webView.destroy() }
-            MediaKeepAlive.activeTabs.clear()
-            MediaKeepAlive.activeIndex = -1
-            releaseLocks()
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                MediaKeepAlive.activeTabs.forEach { it.webView.destroy() }
+                MediaKeepAlive.activeTabs.clear()
+                MediaKeepAlive.activeIndex = -1
+                releaseLocks()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_PREV -> {
+                runWebJs("var p=document.querySelector('.ytp-prev-button,a[aria-label*=Previous]');if(p){p.click();}else{var v=document.querySelector('video,audio');if(v)v.currentTime=Math.max(0,v.currentTime-15);}")
+                refreshNotification()
+                return START_STICKY
+            }
+            ACTION_PLAY_PAUSE -> {
+                isPlaying = !isPlaying
+                if (isPlaying) {
+                    runWebJs("window.__shershaForcePause=false;var v=document.querySelector('video,audio');if(v){v.muted=false;v.play().catch(function(){});}")
+                } else {
+                    runWebJs("window.__shershaForcePause=true;var v=document.querySelector('video,audio');if(v)v.pause();")
+                }
+                refreshNotification()
+                return START_STICKY
+            }
+            ACTION_NEXT -> {
+                runWebJs("var n=document.querySelector('.ytp-next-button,button[aria-label*=Next],a[aria-label*=Next]');if(n){n.click();}else{var v=document.querySelector('video,audio');if(v)v.currentTime+=15;}")
+                refreshNotification()
+                return START_STICKY
+            }
         }
+
         acquireLocks()
         createChannel()
-        val title = intent?.getStringExtra("title") ?: "Shersha Background Audio"
-        startForeground(NOTIF_ID, buildNotification(title))
+        isPlaying = true
+        currentTitle = intent?.getStringExtra("title") ?: "Shersha Background Audio"
+        startForeground(NOTIF_ID, buildNotification(currentTitle))
         return START_STICKY
+    }
+
+    private fun runWebJs(js: String) {
+        mainHandler.post {
+            val tab = MediaKeepAlive.activeTabs.getOrNull(MediaKeepAlive.activeIndex)
+            tab?.webView?.let { wv ->
+                wv.onResume()
+                wv.resumeTimers()
+                wv.evaluateJavascript(js, null)
+            }
+        }
+    }
+
+    private fun refreshNotification() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(NOTIF_ID, buildNotification(currentTitle))
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -91,6 +140,14 @@ class BackgroundPlayService : Service() {
         super.onDestroy()
     }
 
+    private fun actionPending(action: String, reqCode: Int): PendingIntent {
+        val i = Intent(this, BackgroundPlayService::class.java).apply { this.action = action }
+        return PendingIntent.getService(
+            this, reqCode, i,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
     private fun buildNotification(title: String): Notification {
         val openIntent = Intent(this, MainActivity::class.java)
         val openPending = PendingIntent.getActivity(
@@ -98,20 +155,15 @@ class BackgroundPlayService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val stopIntent = Intent(this, BackgroundPlayService::class.java).apply {
-            action = ACTION_STOP
-        }
-        val stopPending = PendingIntent.getService(
-            this, 1, stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_shield)
-            .setContentTitle("Shersha Browser • Playing in Background")
+            .setContentTitle("Shersha Browser • Background Audio")
             .setContentText(title)
             .setContentIntent(openPending)
-            .addAction(0, "Stop", stopPending)
+            .addAction(0, "⏮ Prev", actionPending(ACTION_PREV, 10))
+            .addAction(0, if (isPlaying) "⏸ Pause" else "▶ Play", actionPending(ACTION_PLAY_PAUSE, 11))
+            .addAction(0, "⏭ Next", actionPending(ACTION_NEXT, 12))
+            .addAction(0, "⏹ Stop", actionPending(ACTION_STOP, 13))
             .setOngoing(true)
             .build()
     }
