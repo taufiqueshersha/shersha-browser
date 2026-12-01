@@ -235,13 +235,29 @@ object FileDownloader {
                 val supportsRange = (code == 206 || acceptRanges.contains("bytes"))
                 val useMultiThread = (!isPartialResume && totalBytes > 4L * 1024L * 1024L && supportsRange)
 
+                // Always close probe connection before starting actual download (probe used Range: bytes=0-0)
+                if (!isPartialResume) {
+                    try { probeConn.disconnect() } catch (_: Exception) {}
+                }
+
                 if (useMultiThread) {
-                    probeConn.disconnect()
                     val ok = runMultiThreadDownload(
                         context, prefs, nm, notifId, dlId, cleanName, finalUrl,
                         resolvedMime, userAgent, referer, totalBytes
                     )
                     if (ok) return@Thread
+                }
+
+                // Open a fresh full-stream connection for single-stream download / fallback
+                val streamConn = if (isPartialResume) {
+                    probeConn
+                } else {
+                    openConn(finalUrl, userAgent, referer, null).also { sc ->
+                        val scCode = sc.responseCode
+                        if (scCode !in 200..299 && scCode != 206) {
+                            throw Exception("HTTP $scCode")
+                        }
+                    }
                 }
 
                 // Fast 4MB-buffered single-stream direct-to-disk fallback / resume
@@ -273,7 +289,7 @@ object FileDownloader {
                     outStream = FileOutputStream(outFile, isPartialResume)
                 }
 
-                val input = BufferedInputStream(probeConn.inputStream, SINGLE_BUFFER_BYTES)
+                val input = BufferedInputStream(streamConn.inputStream, SINGLE_BUFFER_BYTES)
                 val bufferedOut = BufferedOutputStream(outStream, SINGLE_BUFFER_BYTES)
                 val buffer = ByteArray(SINGLE_BUFFER_BYTES)
                 var downloaded = if (isPartialResume) resumeFromBytes else 0L
@@ -440,6 +456,9 @@ object FileDownloader {
             }
 
             if (failed.get()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && savedUriString.isNotBlank()) {
+                    try { context.contentResolver.delete(Uri.parse(savedUriString), null, null) } catch (_: Exception) {}
+                }
                 return false
             }
 
