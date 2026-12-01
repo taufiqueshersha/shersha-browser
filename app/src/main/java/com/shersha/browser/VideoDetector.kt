@@ -111,7 +111,7 @@ object VideoDetector {
         return out
     }
 
-    fun fetchYouTubeStreams(videoId: String, cookies: String? = null, probeOffset: Long = 0L, skipClientIds: Set<String> = emptySet()): List<DetectedVideo> {
+    fun fetchYouTubeStreams(videoId: String, cookies: String? = null, probeOffset: Long = 0L, skipClientIds: Set<String> = emptySet(), excludeHls: Boolean = false): List<DetectedVideo> {
         val visitor = fetchVisitorData(videoId)
         val vdField = if (!visitor.isNullOrBlank()) ",\"visitorData\":\"$visitor\"" else ""
         data class YtClient(val id: String, val ver: String, val payload: String, val ua: String)
@@ -224,9 +224,9 @@ object VideoDetector {
                         }
                     }
 
-                    if (c.id == "5") {
+                    if (!excludeHls && c.id == "5") {
                         val hlsUrl = streaming.optString("hlsManifestUrl", "")
-                        if (hlsUrl.startsWith("http")) {
+                        if (!excludeHls && hlsUrl.startsWith("http")) {
                             val hlsVariants = parseHlsVariants(hlsUrl, ua)
                             if (hlsVariants.isNotEmpty()) {
                                 val audioItem = out.firstOrNull { it.ext == "m4a" }

@@ -775,22 +775,19 @@ object FileDownloader {
 
         var lastUi = 0L
         var bytesSince = 0L
-        var chunkSize = 1536L * 1024L // 1.5 MB streaming-like chunks
-        val buf = ByteArray(128 * 1024)
+        var chunkSize = 32L * 1024L * 1024L
+        val buf = ByteArray(256 * 1024)
         var refreshCount = 0
-        var reqSeq = 0
-        val triedClients = mutableSetOf<String>()
+        val triedClients = mutableSetOf<String>().apply {
+            if (activeUa.contains("PlayStation")) add("85")
+            else if (activeUa.contains("Oculus")) add("28")
+            else if (activeUa.contains("iPhone")) add("5")
+        }
         val isYtStream = activeUrl.contains("googlevideo.com", ignoreCase = true)
 
-        fun openStreamPart(baseU: String, uaStr: String, startB: Long, endB: Long, seq: Int): HttpURLConnection {
-            return if (isYtStream) {
-                val cleanU = baseU.replace(Regex("&range=[^&]+"), "").replace(Regex("&rn=[^&]+"), "")
-                val sep = if (cleanU.contains("?")) "&" else "?"
-                val partUrl = "$cleanU${sep}range=$startB-$endB&rn=$seq"
-                openConn(partUrl, uaStr, "", null)
-            } else {
-                openConn(baseU, uaStr, "", "bytes=$startB-$endB")
-            }
+        fun openStreamPart(baseU: String, uaStr: String, startB: Long, endB: Long): HttpURLConnection {
+            val cleanU = if (isYtStream) baseU.replace(Regex("&range=[^&]+"), "") else baseU
+            return openConn(cleanU, uaStr, "", "bytes=$startB-$endB")
         }
 
         BufferedOutputStream(FileOutputStream(destFile, downloaded > 0L), 1024 * 1024).use { out ->
@@ -798,25 +795,20 @@ object FileDownloader {
                 while (downloaded < total) {
                     if (pauseFlags[dlId] == true) { out.flush(); return false }
                     var endByte = minOf(downloaded + chunkSize - 1L, total - 1L)
-                    var c = openStreamPart(activeUrl, activeUa, downloaded, endByte, reqSeq++)
+                    var c = openStreamPart(activeUrl, activeUa, downloaded, endByte)
                     var code = c.responseCode
-                    if (code !in 200..299 && code != 206 && isYtStream) {
-                        c.disconnect()
-                        c = openConn(activeUrl, activeUa, "", "bytes=$downloaded-$endByte")
-                        code = c.responseCode
-                    }
                     while (code == 403 && refreshCount < 8 && referer.isNotBlank()) {
                         c.disconnect()
                         val ytId = VideoDetector.extractYouTubeId(referer) ?: break
                         refreshCount++
-                        chunkSize = 1024L * 1024L // Drop to 1 MB streaming chunks on retry
+                        if (chunkSize > 8L * 1024L * 1024L) chunkSize = 8L * 1024L * 1024L
                         endByte = minOf(downloaded + chunkSize - 1L, total - 1L)
                         try { Thread.sleep(500) } catch (_: Exception) {}
                         val itag = Regex("itag=([0-9]+)").find(fileUrl)?.groupValues?.getOrNull(1)
-                        val refreshed = VideoDetector.fetchYouTubeStreams(ytId, null, downloaded, triedClients)
+                        val refreshed = VideoDetector.fetchYouTubeStreams(ytId, null, downloaded, triedClients, true)
                             .ifEmpty {
                                 triedClients.clear()
-                                VideoDetector.fetchYouTubeStreams(ytId, null, downloaded)
+                                VideoDetector.fetchYouTubeStreams(ytId, null, downloaded, emptySet(), true)
                             }
                         val match = if (isAudioTrack) {
                             refreshed.firstOrNull { it.ext == "m4a" }
@@ -826,13 +818,14 @@ object FileDownloader {
                                 ?: refreshed.firstOrNull { it.ext == "mp4" && !it.quality.contains("Video+Audio") }
                                 ?: refreshed.firstOrNull()
                         }
-                        if (match != null && !match.url.contains(".m3u8")) {
+                        if (match != null) {
                             activeUrl = match.url
                             activeUa = match.userAgent ?: activeUa
                             if (activeUa.contains("PlayStation")) triedClients.add("85")
                             else if (activeUa.contains("Oculus")) triedClients.add("28")
                             else if (activeUa.contains("iPhone")) triedClients.add("5")
-                            c = openStreamPart(activeUrl, activeUa, downloaded, endByte, reqSeq++)
+                            else triedClients.add("3")
+                            c = openStreamPart(activeUrl, activeUa, downloaded, endByte)
                             code = c.responseCode
                         } else {
                             break
