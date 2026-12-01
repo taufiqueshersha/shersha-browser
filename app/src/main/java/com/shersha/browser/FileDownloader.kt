@@ -440,7 +440,7 @@ object FileDownloader {
             }
             if (outStream == null) return false
 
-            val chunkSize = 10L * 1024L * 1024L
+            var chunkSize = 64L * 1024L * 1024L
             val buf = ByteArray(256 * 1024)
             var downloaded = startFrom
             var lastUiTime = 0L
@@ -457,13 +457,20 @@ object FileDownloader {
                         return true
                     }
 
-                    var c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-")
+                    val endByte = minOf(downloaded + chunkSize - 1L, totalBytes - 1L)
+                    var c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-$endByte")
                     var code = c.responseCode
                     if (code !in 200..299 && code != 206) {
                         c.disconnect()
                         if (activeUrl != origUrl) {
                             activeUrl = origUrl
-                            c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-")
+                            c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-$endByte")
+                            code = c.responseCode
+                        }
+                        if (code == 403 && chunkSize > 16L * 1024L * 1024L) {
+                            chunkSize = 16L * 1024L * 1024L
+                            val smallerEnd = minOf(downloaded + chunkSize - 1L, totalBytes - 1L)
+                            c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-$smallerEnd")
                             code = c.responseCode
                         }
                         if (code == 403 && refreshCount < 5) {
@@ -483,7 +490,8 @@ object FileDownloader {
                                 if (match != null) {
                                     activeUrl = match.url
                                     activeUa = match.userAgent ?: activeUa
-                                    c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-")
+                                    val rEnd = minOf(downloaded + chunkSize - 1L, totalBytes - 1L)
+                                    c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-$rEnd")
                                     code = c.responseCode
                                 }
                             }

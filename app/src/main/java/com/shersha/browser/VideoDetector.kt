@@ -211,12 +211,26 @@ object VideoDetector {
                         }
                     }
 
-                    val hdSample = out.firstOrNull {
-                        it.quality.contains("2160") || it.quality.contains("1440") ||
-                        it.quality.contains("1080") || it.quality.contains("720")
-                    } ?: out.firstOrNull()
-                    if (out.isNotEmpty() && hdSample != null && probeStreamOk(hdSample.url, ua, probeOffset)) {
-                        return out.sortedByDescending { v ->
+                    val hdMp4 = out.firstOrNull {
+                        it.ext == "mp4" && (it.quality.contains("2160") || it.quality.contains("1440") ||
+                        it.quality.contains("1080") || it.quality.contains("720")) && !it.quality.contains("Video+Audio")
+                    }
+                    val hdWebm = out.firstOrNull {
+                        it.ext == "webm" && (it.quality.contains("2160") || it.quality.contains("1440") ||
+                        it.quality.contains("1080") || it.quality.contains("720"))
+                    }
+                    val mp4Ok = hdMp4 == null || probeStreamOk(hdMp4.url, ua, probeOffset)
+                    val webmOk = hdWebm == null || probeStreamOk(hdWebm.url, ua, probeOffset)
+                    val filteredOut = out.filter { item ->
+                        when {
+                            item.ext == "mp4" && !item.quality.contains("Video+Audio") -> mp4Ok
+                            item.ext == "webm" -> webmOk
+                            else -> true
+                        }
+                    }
+                    val anySample = filteredOut.firstOrNull()
+                    if (filteredOut.isNotEmpty() && anySample != null && (mp4Ok || webmOk || probeStreamOk(anySample.url, ua, probeOffset))) {
+                        return filteredOut.sortedByDescending { v ->
                             when {
                                 v.quality.contains("4320") || v.quality.contains("8K") -> 8000
                                 v.quality.contains("2160") || v.quality.contains("4K") -> 4000
