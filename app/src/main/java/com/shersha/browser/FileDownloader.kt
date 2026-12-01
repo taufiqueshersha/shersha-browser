@@ -66,7 +66,8 @@ object FileDownloader {
             userAgent = userAgent,
             referer = record.pageUrl,
             existingUri = record.uriString,
-            resumeFromBytes = record.bytesDownloaded
+            resumeFromBytes = record.bytesDownloaded,
+            audioUrl = record.audioUrl.ifBlank { null }
         )
     }
 
@@ -77,7 +78,8 @@ object FileDownloader {
         filename: String,
         mimeType: String,
         userAgent: String,
-        referer: String = ""
+        referer: String = "",
+        audioUrl: String? = null
     ) {
         val cleanName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .ifBlank { "Shersha_${System.currentTimeMillis()}" }
@@ -99,7 +101,8 @@ object FileDownloader {
                 isPaused = false,
                 isDone = false,
                 timestamp = System.currentTimeMillis(),
-                pageUrl = referer
+                pageUrl = referer,
+                audioUrl = audioUrl ?: ""
             )
         )
 
@@ -113,7 +116,8 @@ object FileDownloader {
             userAgent = userAgent,
             referer = referer,
             existingUri = "",
-            resumeFromBytes = 0L
+            resumeFromBytes = 0L,
+            audioUrl = audioUrl
         )
     }
 
@@ -200,7 +204,8 @@ object FileDownloader {
         userAgent: String,
         referer: String,
         existingUri: String,
-        resumeFromBytes: Long
+        resumeFromBytes: Long,
+        audioUrl: String? = null
     ) {
         Thread {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -208,6 +213,12 @@ object FileDownloader {
             val notifId = (dlId.takeLast(6).toIntOrNull() ?: 2001)
 
             try {
+                if (url.contains(".m3u8", ignoreCase = true) || url.contains("/hls_playlist", ignoreCase = true)) {
+                    runHlsSegmentedDownload(
+                        context, prefs, nm, notifId, dlId, initialName, url, audioUrl, mimeType, userAgent, referer
+                    )
+                    return@Thread
+                }
                 var activeInitUrl = url
                 var activeInitUa = userAgent
                 var probeConn = openConn(
@@ -392,6 +403,276 @@ object FileDownloader {
                 nm.cancel(notifId)
             }
         }.start()
+    }
+
+    private fun fetchPlaylistSegments(playlistUrl: String, ua: String): Pair<String?, List<String>> {
+        val conn = openConn(playlistUrl, ua, "", null)
+        if (conn.responseCode !in 200..299) throw Exception("HTTP ${conn.responseCode}")
+        val lines = conn.inputStream.bufferedReader().readLines()
+        conn.disconnect()
+        val baseUrl = playlistUrl.substringBeforeLast("/") + "/"
+        var initUrl: String? = null
+        val segs = mutableListOf<String>()
+        for (line in lines) {
+            val t = line.trim()
+            if (t.startsWith("#EXT-X-MAP")) {
+                val u = Regex("URI=\"([^\"]+)\"").find(t)?.groupValues?.getOrNull(1)
+                if (!u.isNullOrBlank()) initUrl = if (u.startsWith("http")) u else baseUrl + u
+            } else if (t.isNotEmpty() && !t.startsWith("#")) {
+                segs.add(if (t.startsWith("http")) t else baseUrl + t)
+            }
+        }
+        return initUrl to segs
+    }
+
+    private fun downloadSegmentsToFile(
+        segsDir: File,
+        prefix: String,
+        initUrl: String?,
+        segs: List<String>,
+        outFile: File,
+        ua: String,
+        dlId: String,
+        onPartProgress: (Int, Int, Long, Double) -> Unit
+    ): Boolean {
+        val total = segs.size
+        var totalBytesWritten = 0L
+        val buf = ByteArray(128 * 1024)
+        var lastUi = 0L
+        var bytesSince = 0L
+
+        if (initUrl != null) {
+            val initFile = File(segsDir, "${prefix}_init.seg")
+            if (!initFile.exists() || initFile.length() == 0L) {
+                val c = openConn(initUrl, ua, "", null)
+                if (c.responseCode in 200..299) {
+                    FileOutputStream(initFile).use { fos ->
+                        c.inputStream.copyTo(fos)
+                    }
+                }
+                c.disconnect()
+            }
+        }
+
+        for (i in segs.indices) {
+            if (pauseFlags[dlId] == true) return false
+            val partFile = File(segsDir, "${prefix}_${i}.seg")
+            if (!partFile.exists() || partFile.length() == 0L) {
+                val tmp = File(segsDir, "${prefix}_${i}.tmp")
+                val c = openConn(segs[i], ua, "", null)
+                val code = c.responseCode
+                if (code !in 200..299) {
+                    c.disconnect()
+                    throw Exception("Part ${i + 1} HTTP $code")
+                }
+                FileOutputStream(tmp).use { fos ->
+                    val inp = BufferedInputStream(c.inputStream, 128 * 1024)
+                    while (true) {
+                        if (pauseFlags[dlId] == true) {
+                            c.disconnect()
+                            return false
+                        }
+                        val r = inp.read(buf)
+                        if (r == -1) break
+                        fos.write(buf, 0, r)
+                        bytesSince += r
+                        totalBytesWritten += r
+                    }
+                }
+                c.disconnect()
+                tmp.renameTo(partFile)
+            } else {
+                totalBytesWritten += partFile.length()
+            }
+
+            val now = System.currentTimeMillis()
+            if (now - lastUi > 600 || i == total - 1) {
+                val sec = ((now - lastUi).coerceAtLeast(1)) / 1000.0
+                val spd = (bytesSince / (1024.0 * 1024.0)) / sec
+                lastUi = now
+                bytesSince = 0L
+                onPartProgress(i + 1, total, totalBytesWritten, spd)
+            }
+        }
+
+        BufferedOutputStream(FileOutputStream(outFile), 1024 * 1024).use { out ->
+            val initFile = File(segsDir, "${prefix}_init.seg")
+            if (initFile.exists() && initFile.length() > 0L) {
+                initFile.inputStream().use { it.copyTo(out) }
+            }
+            for (i in segs.indices) {
+                val partFile = File(segsDir, "${prefix}_${i}.seg")
+                if (partFile.exists()) {
+                    partFile.inputStream().use { it.copyTo(out) }
+                }
+            }
+            out.flush()
+        }
+        return true
+    }
+
+    private fun muxVideoAndAudio(videoFile: File, audioFile: File, outFile: File): Boolean {
+        return try {
+            val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val vExt = MediaExtractor().apply { setDataSource(videoFile.absolutePath) }
+            var vTrack = -1
+            for (i in 0 until vExt.trackCount) {
+                val fmt = vExt.getTrackFormat(i)
+                if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true) {
+                    vExt.selectTrack(i)
+                    vTrack = muxer.addTrack(fmt)
+                    break
+                }
+            }
+
+            val aExt = MediaExtractor().apply { setDataSource(audioFile.absolutePath) }
+            var aTrack = -1
+            for (i in 0 until aExt.trackCount) {
+                val fmt = aExt.getTrackFormat(i)
+                if (fmt.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    aExt.selectTrack(i)
+                    aTrack = muxer.addTrack(fmt)
+                    break
+                }
+            }
+
+            if (vTrack < 0) {
+                vExt.release(); aExt.release(); muxer.release()
+                return false
+            }
+
+            muxer.start()
+            val buf = ByteBuffer.allocate(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+
+            fun copyTrack(ext: MediaExtractor, trackIdx: Int) {
+                while (true) {
+                    val size = ext.readSampleData(buf, 0)
+                    if (size < 0) break
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = ext.sampleTime
+                    info.flags = ext.sampleFlags
+                    muxer.writeSampleData(trackIdx, buf, info)
+                    ext.advance()
+                }
+            }
+
+            copyTrack(vExt, vTrack)
+            if (aTrack >= 0) copyTrack(aExt, aTrack)
+
+            muxer.stop()
+            muxer.release()
+            vExt.release()
+            aExt.release()
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun runHlsSegmentedDownload(
+        context: Context,
+        prefs: PrivacyPrefs,
+        nm: NotificationManager,
+        notifId: Int,
+        dlId: String,
+        cleanName: String,
+        m3u8Url: String,
+        audioM3u8Url: String?,
+        mime: String,
+        userAgent: String,
+        referer: String
+    ) {
+        val partsDir = File(context.cacheDir, "shersha_parts/$dlId").apply { mkdirs() }
+        val (vInit, vSegs) = fetchPlaylistSegments(m3u8Url, userAgent)
+        if (vSegs.isEmpty()) throw Exception("No video parts found")
+
+        val rawVideoFile = File(partsDir, "video_merged.mp4")
+        val okVideo = downloadSegmentsToFile(partsDir, "v", vInit, vSegs, rawVideoFile, userAgent, dlId) { done, tot, bytes, spd ->
+            val pct = ((done * 85) / tot.coerceAtLeast(1)).coerceIn(1, 85)
+            val mb = String.format("%.1f MB", bytes / (1024.0 * 1024.0))
+            val spdStr = String.format("%.1f MB/s", spd)
+            val status = "$pct% • Part $done/$tot ($mb) • $spdStr [Parts]"
+            val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
+            val prevAudio = prefs.getDownloads().firstOrNull { it.id == dlId }?.audioUrl ?: (audioM3u8Url ?: "")
+            prefs.upsertDownload(
+                DownloadRecord(
+                    id = dlId, title = cleanName, url = m3u8Url, mimeType = mime, uriString = "",
+                    status = status, progress = pct, bytesDownloaded = bytes, totalBytes = 0L,
+                    isPaused = false, isDone = false, timestamp = System.currentTimeMillis(),
+                    pageUrl = prevPageUrl, audioUrl = prevAudio
+                )
+            )
+            val notif = NotificationCompat.Builder(context, DL_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_download).setContentTitle(cleanName).setContentText(status)
+                .setProgress(100, pct, false).setOngoing(true).build()
+            nm.notify(notifId, notif)
+        }
+        if (!okVideo) {
+            savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L)
+            return
+        }
+
+        var finalLocalFile = rawVideoFile
+        if (!audioM3u8Url.isNullOrBlank()) {
+            try {
+                val (aInit, aSegs) = fetchPlaylistSegments(audioM3u8Url, userAgent)
+                if (aSegs.isNotEmpty()) {
+                    val rawAudioFile = File(partsDir, "audio_merged.m4a")
+                    val okAudio = downloadSegmentsToFile(partsDir, "a", aInit, aSegs, rawAudioFile, userAgent, dlId) { done, tot, _, _ ->
+                        val pct = 85 + ((done * 10) / tot.coerceAtLeast(1)).coerceIn(0, 10)
+                        val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
+                        prefs.upsertDownload(
+                            DownloadRecord(
+                                id = dlId, title = cleanName, url = m3u8Url, mimeType = mime, uriString = "",
+                                status = "$pct% • Downloading Audio Parts ($done/$tot)…", progress = pct,
+                                bytesDownloaded = rawVideoFile.length(), totalBytes = 0L, isPaused = false,
+                                isDone = false, timestamp = System.currentTimeMillis(), pageUrl = prevPageUrl,
+                                audioUrl = audioM3u8Url
+                            )
+                        )
+                    }
+                    if (!okAudio) {
+                        savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L)
+                        return
+                    }
+                    val muxed = File(partsDir, "final_muxed.mp4")
+                    if (muxVideoAndAudio(rawVideoFile, rawAudioFile, muxed) && muxed.length() > 0L) {
+                        finalLocalFile = muxed
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        var savedUriString = ""
+        val finalSize = finalLocalFile.length()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw Exception("Cannot create file in Downloads")
+            savedUriString = uri.toString()
+            resolver.openOutputStream(uri)?.use { os ->
+                finalLocalFile.inputStream().use { it.copyTo(os) }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!dir.exists()) dir.mkdirs()
+            val outFile = File(dir, cleanName)
+            savedUriString = Uri.fromFile(outFile).toString()
+            finalLocalFile.copyTo(outFile, overwrite = true)
+        }
+
+        try { partsDir.deleteRecursively() } catch (_: Exception) {}
+        finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, savedUriString, finalSize, finalSize)
     }
 
     private fun runSequentialRangeDownload(

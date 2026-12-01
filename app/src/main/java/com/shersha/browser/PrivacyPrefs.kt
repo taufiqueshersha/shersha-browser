@@ -2,6 +2,10 @@ package com.shersha.browser
 
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,7 +22,8 @@ data class DownloadRecord(
     val isPaused: Boolean,
     val isDone: Boolean,
     val timestamp: Long,
-    val pageUrl: String = ""
+    val pageUrl: String = "",
+    val audioUrl: String = ""
 )
 
 class PrivacyPrefs(context: Context) {
@@ -125,7 +130,8 @@ class PrivacyPrefs(context: Context) {
                     isPaused = obj.optBoolean("paused", false),
                     isDone = obj.optBoolean("done", false),
                     timestamp = obj.getLong("ts"),
-                    pageUrl = obj.optString("pageUrl", "")
+                    pageUrl = obj.optString("pageUrl", ""),
+                    audioUrl = obj.optString("audioUrl", "")
                 )
             )
         }
@@ -157,6 +163,7 @@ class PrivacyPrefs(context: Context) {
                 put("done", r.isDone)
                 put("ts", r.timestamp)
                 put("pageUrl", r.pageUrl)
+                put("audioUrl", r.audioUrl)
             })
         }
         prefs.edit().putString("downloads_v3_json", arr.toString()).apply()

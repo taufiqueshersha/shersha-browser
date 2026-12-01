@@ -563,7 +563,8 @@ class MainActivity : AppCompatActivity() {
         filename: String,
         mimeType: String = "video/mp4",
         userAgent: String? = null,
-        referer: String = ""
+        referer: String = "",
+        audioUrl: String? = null
     ) {
         Toast.makeText(this, "High-speed download started…", Toast.LENGTH_SHORT).show()
         FileDownloader.startDownload(
@@ -573,7 +574,8 @@ class MainActivity : AppCompatActivity() {
             filename = filename,
             mimeType = mimeType,
             userAgent = userAgent ?: if (prefs.desktopMode) desktopUa else mobileUa,
-            referer = referer
+            referer = referer,
+            audioUrl = audioUrl
         )
     }
 
@@ -798,9 +800,10 @@ class MainActivity : AppCompatActivity() {
                 dialog.dismiss()
                 val safeTitle = pageTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)
                 val qTag = chosen.quality.substringBefore(" ").replace(Regex("[^a-zA-Z0-9]"), "")
-                val fileName = "${safeTitle}_${qTag}.${chosen.ext}"
-                val mime = if (chosen.ext == "m4a") "audio/mp4" else "video/${chosen.ext}"
-                startRealDownload(chosen.url, fileName, mime, chosen.userAgent, referer)
+                val outExt = if (chosen.ext == "m3u8") "mp4" else chosen.ext
+                val fileName = "${safeTitle}_${qTag}.$outExt"
+                val mime = if (outExt == "m4a") "audio/mp4" else "video/$outExt"
+                startRealDownload(chosen.url, fileName, mime, chosen.userAgent, referer, chosen.audioUrl)
             }
             container.addView(card)
         }

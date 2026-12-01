@@ -8,7 +8,8 @@ data class DetectedVideo(
     val url: String,
     val quality: String,
     val ext: String = "mp4",
-    val userAgent: String? = null
+    val userAgent: String? = null,
+    val audioUrl: String? = null
 )
 
 object VideoDetector {
@@ -116,6 +117,11 @@ object VideoDetector {
         data class YtClient(val id: String, val ver: String, val payload: String, val ua: String)
         val clients = listOf(
             YtClient(
+                "5", "20.10.4",
+                "{\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"20.10.4\",\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.3.2.22D82\",\"hl\":\"en\",\"gl\":\"IN\"$vdField}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
+                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
+            ),
+            YtClient(
                 "85", "2.0",
                 "{\"context\":{\"client\":{\"clientName\":\"TVHTML5_SIMPLY_EMBEDDED_PLAYER\",\"clientVersion\":\"2.0\",\"hl\":\"en\",\"gl\":\"IN\"$vdField},\"thirdParty\":{\"embedUrl\":\"https://www.youtube.com/\"}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
                 "Mozilla/5.0 (PlayStation; PlayStation 5/6.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
@@ -124,11 +130,6 @@ object VideoDetector {
                 "28", "1.60.19",
                 "{\"context\":{\"client\":{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.60.19\",\"deviceMake\":\"Oculus\",\"deviceModel\":\"Quest 3\",\"osName\":\"Android\",\"osVersion\":\"12\",\"hl\":\"en\",\"gl\":\"IN\"$vdField}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
                 "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_IN; Quest 3; Build/SQ3A.220605.009.A1)"
-            ),
-            YtClient(
-                "5", "20.10.4",
-                "{\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"20.10.4\",\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.3.2.22D82\",\"hl\":\"en\",\"gl\":\"IN\"$vdField}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
-                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
             ),
             YtClient(
                 "3", "20.10.38",
@@ -211,6 +212,17 @@ object VideoDetector {
                         }
                     }
 
+                    if (c.id == "5") {
+                        val hlsUrl = streaming.optString("hlsManifestUrl", "")
+                        if (hlsUrl.startsWith("http")) {
+                            val hlsVariants = parseHlsVariants(hlsUrl, ua)
+                            if (hlsVariants.isNotEmpty()) {
+                                val audioItem = out.firstOrNull { it.ext == "m4a" }
+                                return if (audioItem != null) hlsVariants + audioItem else hlsVariants
+                            }
+                        }
+                    }
+
                     val hdMp4 = out.firstOrNull {
                         it.ext == "mp4" && (it.quality.contains("2160") || it.quality.contains("1440") ||
                         it.quality.contains("1080") || it.quality.contains("720")) && !it.quality.contains("Video+Audio")
@@ -247,8 +259,11 @@ object VideoDetector {
 
                     val hlsUrl = streaming.optString("hlsManifestUrl", "")
                     if (hlsUrl.startsWith("http")) {
-                        val hlsVariants = parseHlsVariants(hlsUrl)
-                        if (hlsVariants.isNotEmpty()) return hlsVariants
+                        val hlsVariants = parseHlsVariants(hlsUrl, ua)
+                        if (hlsVariants.isNotEmpty()) {
+                            val audioItem = out.firstOrNull { it.ext == "m4a" }
+                            return if (audioItem != null) hlsVariants + audioItem else hlsVariants
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -286,31 +301,62 @@ object VideoDetector {
         }
     }
 
-    fun parseHlsVariants(masterUrl: String): List<DetectedVideo> {
+    fun parseHlsVariants(masterUrl: String, ua: String = "Mozilla/5.0"): List<DetectedVideo> {
         val result = mutableListOf<DetectedVideo>()
         try {
             val conn = (URL(masterUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
-                setRequestProperty("User-Agent", "Mozilla/5.0")
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", ua)
             }
             val lines = conn.inputStream.bufferedReader().readLines()
             val baseUrl = masterUrl.substringBeforeLast("/") + "/"
+            var defaultAudioUrl: String? = null
+            for (line in lines) {
+                if (line.startsWith("#EXT-X-MEDIA") && line.contains("TYPE=AUDIO")) {
+                    val uriMatch = Regex("URI=\"([^\"]+)\"").find(line)
+                    val rawA = uriMatch?.groupValues?.getOrNull(1)
+                    if (!rawA.isNullOrBlank()) {
+                        defaultAudioUrl = if (rawA.startsWith("http")) rawA else baseUrl + rawA
+                    }
+                }
+            }
             var pendingQuality: String? = null
+            val seen = HashSet<String>()
             for (line in lines) {
                 if (line.startsWith("#EXT-X-STREAM-INF")) {
                     val resMatch = Regex("RESOLUTION=\\d+x(\\d+)").find(line)
                     val h = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-                    pendingQuality = if (h > 0) "${h}p" else "HLS Variant"
+                    pendingQuality = when {
+                        h >= 4320 -> "8K UHD (${h}p • Parts)"
+                        h >= 2160 -> "4K UHD (${h}p • Parts)"
+                        h >= 1440 -> "2K QHD (${h}p • Parts)"
+                        h >= 1080 -> "Full HD (${h}p • Parts)"
+                        h > 0 -> "${h}p (Parts)"
+                        else -> "HLS Stream (Parts)"
+                    }
                 } else if (!line.startsWith("#") && line.isNotBlank() && pendingQuality != null) {
                     val fullUrl = if (line.startsWith("http")) line else baseUrl + line
-                    result.add(DetectedVideo(fullUrl, pendingQuality, "m3u8"))
+                    if (seen.add(pendingQuality)) {
+                        result.add(DetectedVideo(fullUrl, pendingQuality, "m3u8", ua, defaultAudioUrl))
+                    }
                     pendingQuality = null
                 }
             }
         } catch (_: Exception) {
         }
-        return result
+        return result.sortedByDescending { v ->
+            when {
+                v.quality.contains("4320") || v.quality.contains("8K") -> 8000
+                v.quality.contains("2160") || v.quality.contains("4K") -> 4000
+                v.quality.contains("1440") || v.quality.contains("2K") -> 2000
+                v.quality.contains("1080") -> 1080
+                v.quality.contains("720") -> 720
+                v.quality.contains("480") -> 480
+                v.quality.contains("360") -> 360
+                else -> 200
+            }
+        }
     }
 
     const val VIDEO_SCAN_JS = "" +
