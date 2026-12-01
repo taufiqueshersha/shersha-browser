@@ -64,8 +64,8 @@ class BackgroundPlayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_PREV -> {
-                runWebJs("var p=document.querySelector('.ytp-prev-button,a[aria-label*=Previous]');if(p){p.click();}else{var v=document.querySelector('video,audio');if(v)v.currentTime=Math.max(0,v.currentTime-15);}")
-                refreshNotification()
+                runWebJs("var v=document.querySelector('video,audio');var p=document.querySelector('.ytp-prev-button,button[aria-label*=Previous],a[aria-label*=Previous]');if(v&&v.currentTime>8){v.currentTime=Math.max(0,v.currentTime-15);}else if(p){p.click();}else if(window.history.length>1){window.history.back();}else if(v){v.currentTime=0;}")
+                scheduleTitleSync()
                 return START_STICKY
             }
             ACTION_PLAY_PAUSE -> {
@@ -79,8 +79,8 @@ class BackgroundPlayService : Service() {
                 return START_STICKY
             }
             ACTION_NEXT -> {
-                runWebJs("var n=document.querySelector('.ytp-next-button,button[aria-label*=Next],a[aria-label*=Next]');if(n){n.click();}else{var v=document.querySelector('video,audio');if(v)v.currentTime+=15;}")
-                refreshNotification()
+                runWebJs("var n=document.querySelector('.ytp-next-button,a.ytp-next-button,button[aria-label*=Next],a[aria-label*=Next],ytm-playlist-panel-video-renderer[selected]+ytm-playlist-panel-video-renderer a,ytm-compact-autoplay-renderer a');if(n){n.click();}else{var v=document.querySelector('video,audio');if(v)v.currentTime+=15;}")
+                scheduleTitleSync()
                 return START_STICKY
             }
         }
@@ -107,6 +107,18 @@ class BackgroundPlayService : Service() {
     private fun refreshNotification() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(NOTIF_ID, buildNotification(currentTitle))
+    }
+
+    private fun scheduleTitleSync() {
+        refreshNotification()
+        mainHandler.postDelayed({
+            val tab = MediaKeepAlive.activeTabs.getOrNull(MediaKeepAlive.activeIndex)
+            val t = tab?.webView?.title
+            if (!t.isNullOrBlank()) {
+                currentTitle = t
+                refreshNotification()
+            }
+        }, 1600)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

@@ -208,11 +208,38 @@ object FileDownloader {
             val notifId = (dlId.takeLast(6).toIntOrNull() ?: 2001)
 
             try {
-                val probeConn = openConn(
-                    url, userAgent, referer,
+                var activeInitUrl = url
+                var activeInitUa = userAgent
+                var probeConn = openConn(
+                    activeInitUrl, activeInitUa, referer,
                     if (resumeFromBytes > 0L) "bytes=$resumeFromBytes-" else "bytes=0-0"
                 )
-                val code = probeConn.responseCode
+                var code = probeConn.responseCode
+                if (code == 403 && referer.isNotBlank()) {
+                    val ytId = VideoDetector.extractYouTubeId(referer)
+                    if (ytId != null) {
+                        try { probeConn.disconnect() } catch (_: Exception) {}
+                        val itag = Regex("itag=([0-9]+)").find(url)?.groupValues?.getOrNull(1)
+                        val wantExt = when {
+                            initialName.endsWith(".webm", true) || mimeType.contains("webm") -> "webm"
+                            initialName.endsWith(".m4a", true) || mimeType.contains("mp4a") -> "m4a"
+                            else -> "mp4"
+                        }
+                        val refreshed = VideoDetector.fetchYouTubeStreams(ytId, null, resumeFromBytes)
+                        val match = (if (itag != null) refreshed.firstOrNull { it.url.contains("itag=$itag") } else null)
+                            ?: refreshed.firstOrNull { it.ext.equals(wantExt, true) }
+                            ?: refreshed.firstOrNull()
+                        if (match != null) {
+                            activeInitUrl = match.url
+                            activeInitUa = match.userAgent ?: activeInitUa
+                            probeConn = openConn(
+                                activeInitUrl, activeInitUa, referer,
+                                if (resumeFromBytes > 0L) "bytes=$resumeFromBytes-" else "bytes=0-0"
+                            )
+                            code = probeConn.responseCode
+                        }
+                    }
+                }
                 if (code !in 200..299 && code != 206) {
                     throw Exception("HTTP $code")
                 }
@@ -224,7 +251,7 @@ object FileDownloader {
                     resolveRealFilename(probeConn, initialName, mimeType)
                 }
 
-                val finalUrl = probeConn.url?.toString() ?: url
+                val finalUrl = probeConn.url?.toString() ?: activeInitUrl
                 val acceptRanges = probeConn.getHeaderField("Accept-Ranges")?.lowercase() ?: ""
                 val contentRange = probeConn.getHeaderField("Content-Range") ?: ""
                 val rangeTotal = Regex("/([0-9]+)").find(contentRange)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
@@ -261,8 +288,8 @@ object FileDownloader {
                         try { probeConn.disconnect() } catch (_: Exception) {}
                     }
                     val okChunked = runSequentialRangeDownload(
-                        context, prefs, nm, notifId, dlId, cleanName, finalUrl, url,
-                        resolvedMime, userAgent, referer, totalBytes,
+                        context, prefs, nm, notifId, dlId, cleanName, finalUrl, activeInitUrl,
+                        resolvedMime, activeInitUa, referer, totalBytes,
                         existingUri = if (isPartialResume) existingUri else "",
                         startFrom = if (isPartialResume) resumeFromBytes else 0L
                     )
@@ -444,13 +471,15 @@ object FileDownloader {
                             val ytId = VideoDetector.extractYouTubeId(referer)
                             if (ytId != null) {
                                 refreshCount++
+                                val itag = Regex("itag=([0-9]+)").find(origUrl)?.groupValues?.getOrNull(1)
                                 val wantExt = when {
                                     cleanName.endsWith(".webm", true) -> "webm"
                                     cleanName.endsWith(".m4a", true) -> "m4a"
                                     else -> "mp4"
                                 }
-                                val refreshed = VideoDetector.fetchYouTubeStreams(ytId)
-                                val match = refreshed.firstOrNull { it.ext.equals(wantExt, true) }
+                                val refreshed = VideoDetector.fetchYouTubeStreams(ytId, null, downloaded)
+                                val match = (if (itag != null) refreshed.firstOrNull { it.url.contains("itag=$itag") } else null)
+                                    ?: refreshed.firstOrNull { it.ext.equals(wantExt, true) }
                                     ?: refreshed.firstOrNull()
                                 if (match != null) {
                                     activeUrl = match.url
@@ -489,6 +518,7 @@ object FileDownloader {
                         }
                     }
                     c.disconnect()
+                    out.flush()
                 }
                 out.flush()
             }

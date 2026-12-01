@@ -56,14 +56,15 @@ object VideoDetector {
         }
     }
 
-    private fun probeStreamOk(streamUrl: String, ua: String): Boolean {
+    private fun probeStreamOk(streamUrl: String, ua: String, probeOffset: Long = 0L): Boolean {
         return try {
+            val end = probeOffset + 1023L
             val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 4000
                 readTimeout = 4000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", ua)
-                setRequestProperty("Range", "bytes=0-1023")
+                setRequestProperty("Range", "bytes=$probeOffset-$end")
             }
             val code = conn.responseCode
             conn.disconnect()
@@ -109,20 +110,20 @@ object VideoDetector {
         return out
     }
 
-    fun fetchYouTubeStreams(videoId: String, cookies: String? = null): List<DetectedVideo> {
+    fun fetchYouTubeStreams(videoId: String, cookies: String? = null, probeOffset: Long = 0L): List<DetectedVideo> {
         val visitor = fetchVisitorData(videoId)
         val vdField = if (!visitor.isNullOrBlank()) ",\"visitorData\":\"$visitor\"" else ""
         data class YtClient(val id: String, val ver: String, val payload: String, val ua: String)
         val clients = listOf(
             YtClient(
-                "28", "1.60.19",
-                "{\"context\":{\"client\":{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.60.19\",\"deviceMake\":\"Oculus\",\"deviceModel\":\"Quest 3\",\"osName\":\"Android\",\"osVersion\":\"12\",\"hl\":\"en\",\"gl\":\"IN\"$vdField}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
-                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_IN; Quest 3; Build/SQ3A.220605.009.A1)"
-            ),
-            YtClient(
                 "85", "2.0",
                 "{\"context\":{\"client\":{\"clientName\":\"TVHTML5_SIMPLY_EMBEDDED_PLAYER\",\"clientVersion\":\"2.0\",\"hl\":\"en\",\"gl\":\"IN\"$vdField},\"thirdParty\":{\"embedUrl\":\"https://www.youtube.com/\"}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
                 "Mozilla/5.0 (PlayStation; PlayStation 5/6.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
+            ),
+            YtClient(
+                "28", "1.60.19",
+                "{\"context\":{\"client\":{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.60.19\",\"deviceMake\":\"Oculus\",\"deviceModel\":\"Quest 3\",\"osName\":\"Android\",\"osVersion\":\"12\",\"hl\":\"en\",\"gl\":\"IN\"$vdField}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
+                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_IN; Quest 3; Build/SQ3A.220605.009.A1)"
             ),
             YtClient(
                 "5", "20.10.4",
@@ -214,7 +215,7 @@ object VideoDetector {
                         it.quality.contains("2160") || it.quality.contains("1440") ||
                         it.quality.contains("1080") || it.quality.contains("720")
                     } ?: out.firstOrNull()
-                    if (out.isNotEmpty() && hdSample != null && probeStreamOk(hdSample.url, ua)) {
+                    if (out.isNotEmpty() && hdSample != null && probeStreamOk(hdSample.url, ua, probeOffset)) {
                         return out.sortedByDescending { v ->
                             when {
                                 v.quality.contains("4320") || v.quality.contains("8K") -> 8000
