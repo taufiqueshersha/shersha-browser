@@ -17,7 +17,8 @@ data class DownloadRecord(
     val totalBytes: Long,
     val isPaused: Boolean,
     val isDone: Boolean,
-    val timestamp: Long
+    val timestamp: Long,
+    val pageUrl: String = ""
 )
 
 class PrivacyPrefs(context: Context) {
@@ -123,7 +124,8 @@ class PrivacyPrefs(context: Context) {
                     totalBytes = obj.optLong("total", 0L),
                     isPaused = obj.optBoolean("paused", false),
                     isDone = obj.optBoolean("done", false),
-                    timestamp = obj.getLong("ts")
+                    timestamp = obj.getLong("ts"),
+                    pageUrl = obj.optString("pageUrl", "")
                 )
             )
         }
@@ -154,6 +156,7 @@ class PrivacyPrefs(context: Context) {
                 put("paused", r.isPaused)
                 put("done", r.isDone)
                 put("ts", r.timestamp)
+                put("pageUrl", r.pageUrl)
             })
         }
         prefs.edit().putString("downloads_v3_json", arr.toString()).apply()

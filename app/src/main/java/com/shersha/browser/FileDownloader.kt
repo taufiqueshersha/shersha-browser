@@ -64,7 +64,7 @@ object FileDownloader {
             url = record.url,
             mimeType = record.mimeType,
             userAgent = userAgent,
-            referer = "",
+            referer = record.pageUrl,
             existingUri = record.uriString,
             resumeFromBytes = record.bytesDownloaded
         )
@@ -84,6 +84,7 @@ object FileDownloader {
         val dlId = System.currentTimeMillis().toString()
         pauseFlags[dlId] = false
 
+        val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: ""
         prefs.upsertDownload(
             DownloadRecord(
                 id = dlId,
@@ -97,7 +98,8 @@ object FileDownloader {
                 totalBytes = 0L,
                 isPaused = false,
                 isDone = false,
-                timestamp = System.currentTimeMillis()
+                timestamp = System.currentTimeMillis(),
+                pageUrl = referer
             )
         )
 
@@ -411,12 +413,14 @@ object FileDownloader {
             }
             if (outStream == null) return false
 
-            val chunkSize = 4L * 1024L * 1024L
+            val chunkSize = 10L * 1024L * 1024L
             val buf = ByteArray(256 * 1024)
             var downloaded = startFrom
             var lastUiTime = 0L
             var bytesSinceLast = 0L
             var activeUrl = finalUrl
+            var activeUa = userAgent
+            var refreshCount = 0
 
             BufferedOutputStream(outStream, 1024 * 1024).use { out ->
                 while (downloaded < totalBytes) {
@@ -427,14 +431,34 @@ object FileDownloader {
                     }
 
                     val endByte = minOf(downloaded + chunkSize - 1L, totalBytes - 1L)
-                    var c = openConn(activeUrl, userAgent, referer, "bytes=$downloaded-$endByte")
+                    var c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-$endByte")
                     var code = c.responseCode
                     if (code !in 200..299 && code != 206) {
                         c.disconnect()
                         if (activeUrl != origUrl) {
                             activeUrl = origUrl
-                            c = openConn(activeUrl, userAgent, referer, "bytes=$downloaded-$endByte")
+                            c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-$endByte")
                             code = c.responseCode
+                        }
+                        if (code == 403 && refreshCount < 5) {
+                            val ytId = VideoDetector.extractYouTubeId(referer)
+                            if (ytId != null) {
+                                refreshCount++
+                                val wantExt = when {
+                                    cleanName.endsWith(".webm", true) -> "webm"
+                                    cleanName.endsWith(".m4a", true) -> "m4a"
+                                    else -> "mp4"
+                                }
+                                val refreshed = VideoDetector.fetchYouTubeStreams(ytId)
+                                val match = refreshed.firstOrNull { it.ext.equals(wantExt, true) }
+                                    ?: refreshed.firstOrNull()
+                                if (match != null) {
+                                    activeUrl = match.url
+                                    activeUa = match.userAgent ?: activeUa
+                                    c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-$endByte")
+                                    code = c.responseCode
+                                }
+                            }
                         }
                         if (code !in 200..299 && code != 206) {
                             throw Exception("HTTP $code")
@@ -625,6 +649,7 @@ object FileDownloader {
         val spdStr = String.format("%.1f MB/s", speedMb)
         val statusText = if (totalBytes > 0) "$pct% • $dlMb$totStr • $spdStr [$modeTag]" else "$dlMb • $spdStr [$modeTag]"
 
+        val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: ""
         prefs.upsertDownload(
             DownloadRecord(
                 id = dlId,
@@ -638,7 +663,8 @@ object FileDownloader {
                 totalBytes = totalBytes,
                 isPaused = false,
                 isDone = false,
-                timestamp = System.currentTimeMillis()
+                timestamp = System.currentTimeMillis(),
+                pageUrl = prevPageUrl
             )
         )
 
@@ -666,6 +692,7 @@ object FileDownloader {
     ) {
         val pct = if (totalBytes > 0) ((downloaded * 100) / totalBytes).toInt() else 0
         val mb = String.format("%.1f MB", downloaded / (1024.0 * 1024.0))
+        val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: ""
         prefs.upsertDownload(
             DownloadRecord(
                 id = dlId,
@@ -679,7 +706,8 @@ object FileDownloader {
                 totalBytes = totalBytes,
                 isPaused = true,
                 isDone = false,
-                timestamp = System.currentTimeMillis()
+                timestamp = System.currentTimeMillis(),
+                pageUrl = prevPageUrl
             )
         )
         nm.cancel(notifId)
@@ -706,6 +734,7 @@ object FileDownloader {
         }
 
         val finalMb = String.format("%.1f MB", downloaded / (1024.0 * 1024.0))
+        val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: ""
         prefs.upsertDownload(
             DownloadRecord(
                 id = dlId,
@@ -719,7 +748,8 @@ object FileDownloader {
                 totalBytes = totalBytes,
                 isPaused = false,
                 isDone = true,
-                timestamp = System.currentTimeMillis()
+                timestamp = System.currentTimeMillis(),
+                pageUrl = prevPageUrl
             )
         )
 
