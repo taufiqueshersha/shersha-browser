@@ -775,25 +775,43 @@ object FileDownloader {
 
         var lastUi = 0L
         var bytesSince = 0L
-        var chunkSize = 8L * 1024L * 1024L
-        val buf = ByteArray(256 * 1024)
+        var chunkSize = 1536L * 1024L // 1.5 MB streaming-like chunks
+        val buf = ByteArray(128 * 1024)
         var refreshCount = 0
+        var reqSeq = 0
         val triedClients = mutableSetOf<String>()
+        val isYtStream = activeUrl.contains("googlevideo.com", ignoreCase = true)
+
+        fun openStreamPart(baseU: String, uaStr: String, startB: Long, endB: Long, seq: Int): HttpURLConnection {
+            return if (isYtStream) {
+                val cleanU = baseU.replace(Regex("&range=[^&]+"), "").replace(Regex("&rn=[^&]+"), "")
+                val sep = if (cleanU.contains("?")) "&" else "?"
+                val partUrl = "$cleanU${sep}range=$startB-$endB&rn=$seq"
+                openConn(partUrl, uaStr, "", null)
+            } else {
+                openConn(baseU, uaStr, "", "bytes=$startB-$endB")
+            }
+        }
 
         BufferedOutputStream(FileOutputStream(destFile, downloaded > 0L), 1024 * 1024).use { out ->
             if (total > 0L) {
                 while (downloaded < total) {
                     if (pauseFlags[dlId] == true) { out.flush(); return false }
                     var endByte = minOf(downloaded + chunkSize - 1L, total - 1L)
-                    var c = openConn(activeUrl, activeUa, "", "bytes=$downloaded-$endByte")
+                    var c = openStreamPart(activeUrl, activeUa, downloaded, endByte, reqSeq++)
                     var code = c.responseCode
+                    if (code !in 200..299 && code != 206 && isYtStream) {
+                        c.disconnect()
+                        c = openConn(activeUrl, activeUa, "", "bytes=$downloaded-$endByte")
+                        code = c.responseCode
+                    }
                     while (code == 403 && refreshCount < 8 && referer.isNotBlank()) {
                         c.disconnect()
                         val ytId = VideoDetector.extractYouTubeId(referer) ?: break
                         refreshCount++
-                        if (chunkSize > 2L * 1024L * 1024L) chunkSize = 4L * 1024L * 1024L
+                        chunkSize = 1024L * 1024L // Drop to 1 MB streaming chunks on retry
                         endByte = minOf(downloaded + chunkSize - 1L, total - 1L)
-                        try { Thread.sleep(600) } catch (_: Exception) {}
+                        try { Thread.sleep(500) } catch (_: Exception) {}
                         val itag = Regex("itag=([0-9]+)").find(fileUrl)?.groupValues?.getOrNull(1)
                         val refreshed = VideoDetector.fetchYouTubeStreams(ytId, null, downloaded, triedClients)
                             .ifEmpty {
@@ -814,7 +832,7 @@ object FileDownloader {
                             if (activeUa.contains("PlayStation")) triedClients.add("85")
                             else if (activeUa.contains("Oculus")) triedClients.add("28")
                             else if (activeUa.contains("iPhone")) triedClients.add("5")
-                            c = openConn(activeUrl, activeUa, "", "bytes=$downloaded-$endByte")
+                            c = openStreamPart(activeUrl, activeUa, downloaded, endByte, reqSeq++)
                             code = c.responseCode
                         } else {
                             break
@@ -843,6 +861,9 @@ object FileDownloader {
                     }
                     c.disconnect()
                     out.flush()
+                    if (isYtStream && downloaded < total) {
+                        try { Thread.sleep(50) } catch (_: Exception) {}
+                    }
                 }
             } else {
                 val c = openConn(activeUrl, activeUa, "", null)

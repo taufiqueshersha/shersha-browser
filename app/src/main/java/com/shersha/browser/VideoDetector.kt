@@ -118,8 +118,8 @@ object VideoDetector {
         val clients = listOf(
             YtClient(
                 "5", "19.45.4",
-                "{\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"20.10.4\",\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.1.1.22B91\",\"hl\":\"en\",\"gl\":\"IN\"$vdField}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
-                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_1_1 like Mac OS X)"
+                "{\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"19.45.4\",\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.1.1.22B91\",\"hl\":\"en\",\"gl\":\"IN\"$vdField}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
+                "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_1 like Mac OS X)"
             ),
             YtClient(
                 "85", "2.0",
