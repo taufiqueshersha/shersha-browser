@@ -457,14 +457,13 @@ object FileDownloader {
                         return true
                     }
 
-                    val endByte = minOf(downloaded + chunkSize - 1L, totalBytes - 1L)
-                    var c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-$endByte")
+                    var c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-")
                     var code = c.responseCode
                     if (code !in 200..299 && code != 206) {
                         c.disconnect()
                         if (activeUrl != origUrl) {
                             activeUrl = origUrl
-                            c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-$endByte")
+                            c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-")
                             code = c.responseCode
                         }
                         if (code == 403 && refreshCount < 5) {
@@ -484,7 +483,7 @@ object FileDownloader {
                                 if (match != null) {
                                     activeUrl = match.url
                                     activeUa = match.userAgent ?: activeUa
-                                    c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-$endByte")
+                                    c = openConn(activeUrl, activeUa, referer, "bytes=$downloaded-")
                                     code = c.responseCode
                                 }
                             }
