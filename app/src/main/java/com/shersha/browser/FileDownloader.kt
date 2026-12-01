@@ -223,7 +223,7 @@ object FileDownloader {
                     )
                     return@Thread
                 }
-                if (!audioUrl.isNullOrBlank() && resumeFromBytes == 0L) {
+                if (!audioUrl.isNullOrBlank()) {
                     runDashMuxedDownload(
                         context, prefs, nm, notifId, dlId, initialName, url, audioUrl, mimeType, userAgent, referer
                     )
@@ -407,7 +407,9 @@ object FileDownloader {
                         totalBytes = prev?.totalBytes ?: 0L,
                         isPaused = true,
                         isDone = false,
-                        timestamp = System.currentTimeMillis()
+                        timestamp = System.currentTimeMillis(),
+                        pageUrl = prev?.pageUrl ?: referer,
+                        audioUrl = prev?.audioUrl ?: (audioUrl ?: "")
                     )
                 )
                 nm.cancel(notifId)
@@ -727,39 +729,104 @@ object FileDownloader {
         destFile: File,
         ua: String,
         dlId: String,
+        referer: String,
+        isAudioTrack: Boolean,
         onProgress: (Long, Long, Double) -> Unit
     ): Boolean {
-        val probe = openConn(fileUrl, ua, "", "bytes=0-0")
-        val pCode = probe.responseCode
+        var activeUrl = fileUrl
+        var activeUa = ua
+        var downloaded = if (destFile.exists()) destFile.length() else 0L
+
+        var probe = openConn(activeUrl, activeUa, "", "bytes=$downloaded-$downloaded")
+        var pCode = probe.responseCode
+        if (pCode == 403 && referer.isNotBlank()) {
+            val ytId = VideoDetector.extractYouTubeId(referer)
+            if (ytId != null) {
+                probe.disconnect()
+                val itag = Regex("itag=([0-9]+)").find(fileUrl)?.groupValues?.getOrNull(1)
+                val refreshed = VideoDetector.fetchYouTubeStreams(ytId, null, downloaded)
+                val match = if (isAudioTrack) {
+                    refreshed.firstOrNull { it.ext == "m4a" }
+                        ?: refreshed.firstOrNull { !it.audioUrl.isNullOrBlank() }?.let { DetectedVideo(it.audioUrl!!, "Audio", "m4a", it.userAgent) }
+                } else {
+                    (if (itag != null) refreshed.firstOrNull { it.url.contains("itag=$itag") } else null)
+                        ?: refreshed.firstOrNull { it.ext == "mp4" && !it.quality.contains("Video+Audio") }
+                        ?: refreshed.firstOrNull()
+                }
+                if (match != null) {
+                    activeUrl = match.url
+                    activeUa = match.userAgent ?: activeUa
+                    probe = openConn(activeUrl, activeUa, "", "bytes=$downloaded-$downloaded")
+                    pCode = probe.responseCode
+                }
+            }
+        }
         if (pCode !in 200..299 && pCode != 206) {
             probe.disconnect()
             throw Exception("HTTP $pCode")
         }
         val contentRange = probe.getHeaderField("Content-Range") ?: ""
         val total = Regex("/([0-9]+)").find(contentRange)?.groupValues?.getOrNull(1)?.toLongOrNull()
-            ?: probe.contentLengthLong.coerceAtLeast(0L)
-        val finalUrl = probe.url?.toString() ?: fileUrl
+            ?: (downloaded + probe.contentLengthLong.coerceAtLeast(0L))
+        activeUrl = probe.url?.toString() ?: activeUrl
         probe.disconnect()
 
-        var downloaded = 0L
+        if (total > 0L && downloaded >= total) return true
+
         var lastUi = 0L
         var bytesSince = 0L
-        val chunkSize = 16L * 1024L * 1024L
+        var chunkSize = 8L * 1024L * 1024L
         val buf = ByteArray(256 * 1024)
+        var refreshCount = 0
+        val triedClients = mutableSetOf<String>()
 
-        BufferedOutputStream(FileOutputStream(destFile), 1024 * 1024).use { out ->
+        BufferedOutputStream(FileOutputStream(destFile, downloaded > 0L), 1024 * 1024).use { out ->
             if (total > 0L) {
                 while (downloaded < total) {
-                    if (pauseFlags[dlId] == true) return false
-                    val endByte = minOf(downloaded + chunkSize - 1L, total - 1L)
-                    val c = openConn(finalUrl, ua, "", "bytes=$downloaded-$endByte")
-                    if (c.responseCode !in 200..299 && c.responseCode != 206) {
+                    if (pauseFlags[dlId] == true) { out.flush(); return false }
+                    var endByte = minOf(downloaded + chunkSize - 1L, total - 1L)
+                    var c = openConn(activeUrl, activeUa, "", "bytes=$downloaded-$endByte")
+                    var code = c.responseCode
+                    while (code == 403 && refreshCount < 8 && referer.isNotBlank()) {
                         c.disconnect()
-                        throw Exception("HTTP ${c.responseCode}")
+                        val ytId = VideoDetector.extractYouTubeId(referer) ?: break
+                        refreshCount++
+                        if (chunkSize > 2L * 1024L * 1024L) chunkSize = 4L * 1024L * 1024L
+                        endByte = minOf(downloaded + chunkSize - 1L, total - 1L)
+                        try { Thread.sleep(600) } catch (_: Exception) {}
+                        val itag = Regex("itag=([0-9]+)").find(fileUrl)?.groupValues?.getOrNull(1)
+                        val refreshed = VideoDetector.fetchYouTubeStreams(ytId, null, downloaded, triedClients)
+                            .ifEmpty {
+                                triedClients.clear()
+                                VideoDetector.fetchYouTubeStreams(ytId, null, downloaded)
+                            }
+                        val match = if (isAudioTrack) {
+                            refreshed.firstOrNull { it.ext == "m4a" }
+                                ?: refreshed.firstOrNull { !it.audioUrl.isNullOrBlank() }?.let { DetectedVideo(it.audioUrl!!, "Audio", "m4a", it.userAgent) }
+                        } else {
+                            (if (itag != null) refreshed.firstOrNull { it.url.contains("itag=$itag") } else null)
+                                ?: refreshed.firstOrNull { it.ext == "mp4" && !it.quality.contains("Video+Audio") }
+                                ?: refreshed.firstOrNull()
+                        }
+                        if (match != null && !match.url.contains(".m3u8")) {
+                            activeUrl = match.url
+                            activeUa = match.userAgent ?: activeUa
+                            if (activeUa.contains("PlayStation")) triedClients.add("85")
+                            else if (activeUa.contains("Oculus")) triedClients.add("28")
+                            else if (activeUa.contains("iPhone")) triedClients.add("5")
+                            c = openConn(activeUrl, activeUa, "", "bytes=$downloaded-$endByte")
+                            code = c.responseCode
+                        } else {
+                            break
+                        }
+                    }
+                    if (code !in 200..299 && code != 206) {
+                        c.disconnect()
+                        throw Exception("HTTP $code")
                     }
                     val inp = BufferedInputStream(c.inputStream, 256 * 1024)
                     while (true) {
-                        if (pauseFlags[dlId] == true) { c.disconnect(); return false }
+                        if (pauseFlags[dlId] == true) { out.flush(); c.disconnect(); return false }
                         val r = inp.read(buf)
                         if (r == -1) break
                         out.write(buf, 0, r)
@@ -775,6 +842,7 @@ object FileDownloader {
                         }
                     }
                     c.disconnect()
+                    out.flush()
                 }
             } else {
                 val c = openConn(finalUrl, ua, "", null)
@@ -811,10 +879,11 @@ object FileDownloader {
         referer: String
     ) {
         val dashDir = File(context.cacheDir, "dash_parts/$dlId").apply { mkdirs() }
+        var keepCache = false
         try {
             val vFile = File(dashDir, "video.mp4")
             val aFile = File(dashDir, "audio.m4a")
-            val okV = downloadUrlToLocalFile(videoUrl, vFile, userAgent, dlId) { dl, tot, spd ->
+            val okV = downloadUrlToLocalFile(videoUrl, vFile, userAgent, dlId, referer, false) { dl, tot, spd ->
                 val pct = if (tot > 0) ((dl * 80) / tot).toInt().coerceIn(1, 80) else 40
                 val mb = String.format("%.1f MB", dl / (1024.0 * 1024.0))
                 val spdStr = String.format("%.1f MB/s", spd)
@@ -830,11 +899,12 @@ object FileDownloader {
                 )
             }
             if (!okV) {
+                keepCache = true
                 savePaused(prefs, nm, notifId, dlId, cleanName, videoUrl, mime, "", vFile.length(), 0L)
                 return
             }
 
-            val okA = downloadUrlToLocalFile(audioUrl, aFile, userAgent, dlId) { dl, tot, spd ->
+            val okA = downloadUrlToLocalFile(audioUrl, aFile, userAgent, dlId, referer, true) { dl, tot, spd ->
                 val pct = 80 + if (tot > 0) ((dl * 15) / tot).toInt().coerceIn(1, 15) else 10
                 val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
                 prefs.upsertDownload(
@@ -847,14 +917,20 @@ object FileDownloader {
                 )
             }
             if (!okA) {
+                keepCache = true
                 savePaused(prefs, nm, notifId, dlId, cleanName, videoUrl, mime, "", vFile.length(), 0L)
                 return
             }
 
             val (savedUriString, finalSize) = saveMuxedOrCopyToDownloads(context, cleanName, mime, vFile, aFile)
             finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, videoUrl, mime, savedUriString, finalSize, finalSize)
+        } catch (e: Exception) {
+            keepCache = true
+            throw e
         } finally {
-            try { dashDir.deleteRecursively() } catch (_: Exception) {}
+            if (!keepCache) {
+                try { dashDir.deleteRecursively() } catch (_: Exception) {}
+            }
         }
     }
 

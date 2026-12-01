@@ -111,15 +111,15 @@ object VideoDetector {
         return out
     }
 
-    fun fetchYouTubeStreams(videoId: String, cookies: String? = null, probeOffset: Long = 0L): List<DetectedVideo> {
+    fun fetchYouTubeStreams(videoId: String, cookies: String? = null, probeOffset: Long = 0L, skipClientIds: Set<String> = emptySet()): List<DetectedVideo> {
         val visitor = fetchVisitorData(videoId)
         val vdField = if (!visitor.isNullOrBlank()) ",\"visitorData\":\"$visitor\"" else ""
         data class YtClient(val id: String, val ver: String, val payload: String, val ua: String)
         val clients = listOf(
             YtClient(
-                "5", "20.10.4",
-                "{\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"20.10.4\",\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.3.2.22D82\",\"hl\":\"en\",\"gl\":\"IN\"$vdField}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
-                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X)"
+                "5", "19.45.4",
+                "{\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"20.10.4\",\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.1.1.22B91\",\"hl\":\"en\",\"gl\":\"IN\"$vdField}},\"videoId\":\"$videoId\",\"contentCheckOk\":true,\"racyCheckOk\":true}",
+                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_1_1 like Mac OS X)"
             ),
             YtClient(
                 "85", "2.0",
@@ -139,6 +139,7 @@ object VideoDetector {
         )
 
         for (c in clients) {
+            if (c.id in skipClientIds) continue
             val ua = c.ua
             val payload = c.payload
             val out = mutableListOf<DetectedVideo>()
