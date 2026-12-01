@@ -174,6 +174,15 @@ class MainActivity : AppCompatActivity() {
         binding.btnShields.setOnClickListener { showShieldsBottomSheet() }
         binding.btnVpnToggle.setOnClickListener { toggleVpnMode() }
         binding.btnBurnData.setOnClickListener { shredAllData() }
+        binding.btnReload.setOnClickListener {
+            val tab = currentTab() ?: return@setOnClickListener
+            if (!tab.isHome) {
+                tab.webView.reload()
+                Toast.makeText(this, "Reloading page…", Toast.LENGTH_SHORT).show()
+            } else {
+                refreshStatsUi()
+            }
+        }
         binding.btnDownloadVideo.setOnClickListener { showVideoDownloadDialog() }
 
         binding.btnBack.setOnClickListener {

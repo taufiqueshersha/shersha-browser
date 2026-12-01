@@ -70,6 +70,17 @@
                 android:textColorHint="@color/text_secondary"
                 android:textSize="14sp" />
 
+            <ImageButton
+                android:id="@+id/btnReload"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:layout_marginEnd="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Reload Page"
+                android:padding="4dp"
+                android:src="@drawable/ic_refresh"
+                app:tint="@color/text_secondary" />
+
             <TextView
                 android:id="@+id/tvBlockedBadge"
                 android:layout_width="wrap_content"

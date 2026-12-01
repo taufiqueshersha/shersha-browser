@@ -252,6 +252,21 @@ object FileDownloader {
                     if (ok) return@Thread
                 }
 
+                // For googlevideo.com (YouTube), download sequentially in 4MB Range chunks
+                // because YouTube CDN returns HTTP 403 on full un-ranged GETs and drops 8 concurrent sockets.
+                if (isGoogleVideo && totalBytes > 0L) {
+                    if (isPartialResume) {
+                        try { probeConn.disconnect() } catch (_: Exception) {}
+                    }
+                    val okChunked = runSequentialRangeDownload(
+                        context, prefs, nm, notifId, dlId, cleanName, finalUrl, url,
+                        resolvedMime, userAgent, referer, totalBytes,
+                        existingUri = if (isPartialResume) existingUri else "",
+                        startFrom = if (isPartialResume) resumeFromBytes else 0L
+                    )
+                    if (okChunked) return@Thread
+                }
+
                 // Open a fresh full-stream connection for single-stream download / fallback
                 val streamConn = if (isPartialResume) {
                     probeConn
@@ -348,6 +363,120 @@ object FileDownloader {
                 nm.cancel(notifId)
             }
         }.start()
+    }
+
+    private fun runSequentialRangeDownload(
+        context: Context,
+        prefs: PrivacyPrefs,
+        nm: NotificationManager,
+        notifId: Int,
+        dlId: String,
+        cleanName: String,
+        finalUrl: String,
+        origUrl: String,
+        mime: String,
+        userAgent: String,
+        referer: String,
+        totalBytes: Long,
+        existingUri: String,
+        startFrom: Long
+    ): Boolean {
+        var savedUriString = existingUri
+        var outStream: OutputStream? = null
+        try {
+            val isResume = (startFrom > 0L && existingUri.isNotBlank())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                if (isResume) {
+                    outStream = resolver.openOutputStream(Uri.parse(savedUriString), "wa")
+                } else {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+                        put(MediaStore.Downloads.MIME_TYPE, mime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return false
+                    savedUriString = uri.toString()
+                    outStream = resolver.openOutputStream(uri)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!dir.exists()) dir.mkdirs()
+                val outFile = File(dir, cleanName)
+                savedUriString = Uri.fromFile(outFile).toString()
+                outStream = FileOutputStream(outFile, isResume)
+            }
+            if (outStream == null) return false
+
+            val chunkSize = 4L * 1024L * 1024L
+            val buf = ByteArray(256 * 1024)
+            var downloaded = startFrom
+            var lastUiTime = 0L
+            var bytesSinceLast = 0L
+            var activeUrl = finalUrl
+
+            BufferedOutputStream(outStream, 1024 * 1024).use { out ->
+                while (downloaded < totalBytes) {
+                    if (pauseFlags[dlId] == true) {
+                        out.flush()
+                        savePaused(prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes)
+                        return true
+                    }
+
+                    val endByte = minOf(downloaded + chunkSize - 1L, totalBytes - 1L)
+                    var c = openConn(activeUrl, userAgent, referer, "bytes=$downloaded-$endByte")
+                    var code = c.responseCode
+                    if (code !in 200..299 && code != 206) {
+                        c.disconnect()
+                        if (activeUrl != origUrl) {
+                            activeUrl = origUrl
+                            c = openConn(activeUrl, userAgent, referer, "bytes=$downloaded-$endByte")
+                            code = c.responseCode
+                        }
+                        if (code !in 200..299 && code != 206) {
+                            throw Exception("HTTP $code")
+                        }
+                    }
+
+                    val inp = BufferedInputStream(c.inputStream, 256 * 1024)
+                    while (true) {
+                        if (pauseFlags[dlId] == true) {
+                            out.flush()
+                            c.disconnect()
+                            savePaused(prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes)
+                            return true
+                        }
+                        val read = inp.read(buf)
+                        if (read == -1) break
+                        out.write(buf, 0, read)
+                        downloaded += read
+                        bytesSinceLast += read
+
+                        val now = System.currentTimeMillis()
+                        if (now - lastUiTime > 650) {
+                            val sec = ((now - lastUiTime).coerceAtLeast(1)) / 1000.0
+                            val spd = (bytesSinceLast / (1024.0 * 1024.0)) / sec
+                            lastUiTime = now
+                            bytesSinceLast = 0L
+                            updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes, spd, "Turbo Range")
+                        }
+                    }
+                    c.disconnect()
+                }
+                out.flush()
+            }
+
+            finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes)
+            return true
+        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && savedUriString.isNotBlank() && startFrom == 0L) {
+                try { context.contentResolver.delete(Uri.parse(savedUriString), null, null) } catch (_: Exception) {}
+            }
+            throw e
+        }
     }
 
     private fun runMultiThreadDownload(
