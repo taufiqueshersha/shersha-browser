@@ -223,6 +223,12 @@ object FileDownloader {
                     )
                     return@Thread
                 }
+                if (!audioUrl.isNullOrBlank() && resumeFromBytes == 0L) {
+                    runDashMuxedDownload(
+                        context, prefs, nm, notifId, dlId, initialName, url, audioUrl, mimeType, userAgent, referer
+                    )
+                    return@Thread
+                }
                 var activeInitUrl = url
                 var activeInitUa = userAgent
                 var probeConn = openConn(
@@ -643,6 +649,167 @@ object FileDownloader {
             try { muxer?.release() } catch (_: Exception) {}
             try { vExt?.release() } catch (_: Exception) {}
             try { aExt?.release() } catch (_: Exception) {}
+        }
+    }
+
+    private fun downloadUrlToLocalFile(
+        fileUrl: String,
+        destFile: File,
+        ua: String,
+        dlId: String,
+        onProgress: (Long, Long, Double) -> Unit
+    ): Boolean {
+        val probe = openConn(fileUrl, ua, "", "bytes=0-0")
+        val pCode = probe.responseCode
+        if (pCode !in 200..299 && pCode != 206) {
+            probe.disconnect()
+            throw Exception("HTTP $pCode")
+        }
+        val contentRange = probe.getHeaderField("Content-Range") ?: ""
+        val total = Regex("/([0-9]+)").find(contentRange)?.groupValues?.getOrNull(1)?.toLongOrNull()
+            ?: probe.contentLengthLong.coerceAtLeast(0L)
+        val finalUrl = probe.url?.toString() ?: fileUrl
+        probe.disconnect()
+
+        var downloaded = 0L
+        var lastUi = 0L
+        var bytesSince = 0L
+        val chunkSize = 16L * 1024L * 1024L
+        val buf = ByteArray(256 * 1024)
+
+        BufferedOutputStream(FileOutputStream(destFile), 1024 * 1024).use { out ->
+            if (total > 0L) {
+                while (downloaded < total) {
+                    if (pauseFlags[dlId] == true) return false
+                    val endByte = minOf(downloaded + chunkSize - 1L, total - 1L)
+                    val c = openConn(finalUrl, ua, "", "bytes=$downloaded-$endByte")
+                    if (c.responseCode !in 200..299 && c.responseCode != 206) {
+                        c.disconnect()
+                        throw Exception("HTTP ${c.responseCode}")
+                    }
+                    val inp = BufferedInputStream(c.inputStream, 256 * 1024)
+                    while (true) {
+                        if (pauseFlags[dlId] == true) { c.disconnect(); return false }
+                        val r = inp.read(buf)
+                        if (r == -1) break
+                        out.write(buf, 0, r)
+                        downloaded += r
+                        bytesSince += r
+                        val now = System.currentTimeMillis()
+                        if (now - lastUi > 600) {
+                            val sec = ((now - lastUi).coerceAtLeast(1)) / 1000.0
+                            val spd = (bytesSince / (1024.0 * 1024.0)) / sec
+                            lastUi = now
+                            bytesSince = 0L
+                            onProgress(downloaded, total, spd)
+                        }
+                    }
+                    c.disconnect()
+                }
+            } else {
+                val c = openConn(finalUrl, ua, "", null)
+                if (c.responseCode !in 200..299) {
+                    c.disconnect()
+                    throw Exception("HTTP ${c.responseCode}")
+                }
+                val inp = BufferedInputStream(c.inputStream, 256 * 1024)
+                while (true) {
+                    if (pauseFlags[dlId] == true) { c.disconnect(); return false }
+                    val r = inp.read(buf)
+                    if (r == -1) break
+                    out.write(buf, 0, r)
+                    downloaded += r
+                }
+                c.disconnect()
+            }
+            out.flush()
+        }
+        return true
+    }
+
+    private fun runDashMuxedDownload(
+        context: Context,
+        prefs: PrivacyPrefs,
+        nm: NotificationManager,
+        notifId: Int,
+        dlId: String,
+        cleanName: String,
+        videoUrl: String,
+        audioUrl: String,
+        mime: String,
+        userAgent: String,
+        referer: String
+    ) {
+        val dashDir = File(context.cacheDir, "dash_parts/$dlId").apply { mkdirs() }
+        try {
+            val vFile = File(dashDir, "video.mp4")
+            val aFile = File(dashDir, "audio.m4a")
+            val okV = downloadUrlToLocalFile(videoUrl, vFile, userAgent, dlId) { dl, tot, spd ->
+                val pct = if (tot > 0) ((dl * 80) / tot).toInt().coerceIn(1, 80) else 40
+                val mb = String.format("%.1f MB", dl / (1024.0 * 1024.0))
+                val spdStr = String.format("%.1f MB/s", spd)
+                val status = "$pct% • Video ($mb) • $spdStr [DASH]"
+                val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
+                prefs.upsertDownload(
+                    DownloadRecord(
+                        id = dlId, title = cleanName, url = videoUrl, mimeType = mime, uriString = "",
+                        status = status, progress = pct, bytesDownloaded = dl, totalBytes = tot,
+                        isPaused = false, isDone = false, timestamp = System.currentTimeMillis(),
+                        pageUrl = prevPageUrl, audioUrl = audioUrl
+                    )
+                )
+            }
+            if (!okV) {
+                savePaused(prefs, nm, notifId, dlId, cleanName, videoUrl, mime, "", vFile.length(), 0L)
+                return
+            }
+
+            val okA = downloadUrlToLocalFile(audioUrl, aFile, userAgent, dlId) { dl, tot, spd ->
+                val pct = 80 + if (tot > 0) ((dl * 15) / tot).toInt().coerceIn(1, 15) else 10
+                val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
+                prefs.upsertDownload(
+                    DownloadRecord(
+                        id = dlId, title = cleanName, url = videoUrl, mimeType = mime, uriString = "",
+                        status = "$pct% • Downloading Audio Track…", progress = pct,
+                        bytesDownloaded = vFile.length(), totalBytes = 0L, isPaused = false, isDone = false,
+                        timestamp = System.currentTimeMillis(), pageUrl = prevPageUrl, audioUrl = audioUrl
+                    )
+                )
+            }
+            if (!okA) {
+                savePaused(prefs, nm, notifId, dlId, cleanName, videoUrl, mime, "", vFile.length(), 0L)
+                return
+            }
+
+            val muxed = File(dashDir, "final_muxed.mp4")
+            val finalLocal = if (muxVideoAndAudio(vFile, aFile, muxed) && muxed.length() > 0L) muxed else vFile
+            var savedUriString = ""
+            val finalSize = finalLocal.length()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw Exception("Cannot create file in Downloads")
+                savedUriString = uri.toString()
+                resolver.openOutputStream(uri)?.use { os ->
+                    finalLocal.inputStream().use { it.copyTo(os) }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!dir.exists()) dir.mkdirs()
+                val outFile = File(dir, cleanName)
+                savedUriString = Uri.fromFile(outFile).toString()
+                finalLocal.copyTo(outFile, overwrite = true)
+            }
+            finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, videoUrl, mime, savedUriString, finalSize, finalSize)
+        } finally {
+            try { dashDir.deleteRecursively() } catch (_: Exception) {}
         }
     }
 

@@ -178,9 +178,19 @@ object VideoDetector {
                         }
                     }
 
-                    // 2. Adaptive formats (8K 4320p, 4K 2160p, 2K 1440p, 1080p, 720p MP4/WebM + Audio)
+                    // 2. Adaptive DASH formats (8K 4320p, 4K 2160p, 2K 1440p, 1080p, 720p MP4/WebM + Audio)
                     val adaptive = streaming.optJSONArray("adaptiveFormats")
                     if (adaptive != null) {
+                        var bestAudioUrl: String? = null
+                        for (i in 0 until adaptive.length()) {
+                            val f = adaptive.getJSONObject(i)
+                            val u = f.optString("url", "")
+                            val mime = f.optString("mimeType", "")
+                            if (u.startsWith("http") && mime.startsWith("audio/mp4")) {
+                                bestAudioUrl = u
+                                break
+                            }
+                        }
                         var addedAudio = false
                         val seenQualities = HashSet<String>()
                         for (i in 0 until adaptive.length()) {
@@ -202,8 +212,9 @@ object VideoDetector {
                                     h >= 1080 || q.contains("1080") -> "Full HD ($q)"
                                     else -> q
                                 }
+                                val attachAudio = if (ext == "mp4") bestAudioUrl else null
                                 if (q.isNotBlank() && seenQualities.add("$q-$ext")) {
-                                    out.add(DetectedVideo(u, "$tag$sizeStr", ext, ua))
+                                    out.add(DetectedVideo(u, "$tag$sizeStr", ext, ua, attachAudio))
                                 }
                             } else if (!addedAudio && mime.startsWith("audio/mp4")) {
                                 addedAudio = true
