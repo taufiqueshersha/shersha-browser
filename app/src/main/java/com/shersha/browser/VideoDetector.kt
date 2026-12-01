@@ -56,6 +56,23 @@ object VideoDetector {
         }
     }
 
+    private fun probeStreamOk(streamUrl: String, ua: String): Boolean {
+        return try {
+            val conn = (URL(streamUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000
+                readTimeout = 4000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", ua)
+                setRequestProperty("Range", "bytes=0-1023")
+            }
+            val code = conn.responseCode
+            conn.disconnect()
+            code in 200..299 || code == 206
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun fetchFromCobalt(videoId: String): List<DetectedVideo> {
         val out = mutableListOf<DetectedVideo>()
         try {
@@ -193,7 +210,7 @@ object VideoDetector {
                         }
                     }
 
-                    if (out.isNotEmpty()) {
+                    if (out.isNotEmpty() && probeStreamOk(out.first().url, ua)) {
                         return out.sortedByDescending { v ->
                             when {
                                 v.quality.contains("4320") || v.quality.contains("8K") -> 8000

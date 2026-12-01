@@ -178,9 +178,12 @@ object FileDownloader {
             readTimeout = 30000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", userAgent)
-            if (referer.isNotBlank()) setRequestProperty("Referer", referer)
-            val cookie = CookieManager.getInstance().getCookie(url)
-            if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
+            val isGoogleVideo = url.contains("googlevideo.com", ignoreCase = true)
+            if (!isGoogleVideo) {
+                if (referer.isNotBlank()) setRequestProperty("Referer", referer)
+                val cookie = CookieManager.getInstance().getCookie(url)
+                if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
+            }
             if (!rangeHeader.isNullOrBlank()) setRequestProperty("Range", rangeHeader)
         }
     }
