@@ -845,7 +845,7 @@ object FileDownloader {
                     out.flush()
                 }
             } else {
-                val c = openConn(finalUrl, ua, "", null)
+                val c = openConn(activeUrl, activeUa, "", null)
                 if (c.responseCode !in 200..299) {
                     c.disconnect()
                     throw Exception("HTTP ${c.responseCode}")
