@@ -122,9 +122,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_ShershaBrowser)
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.splashOverlay.postDelayed({
+            binding.splashOverlay.animate()
+                .alpha(0f)
+                .setDuration(260)
+                .withEndAction { binding.splashOverlay.visibility = View.GONE }
+                .start()
+        }, 450)
 
         mobileUa = WebSettings.getDefaultUserAgent(this)
         prefs = PrivacyPrefs(this)
