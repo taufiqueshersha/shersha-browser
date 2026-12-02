@@ -9,6 +9,9 @@ import android.content.MutableContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -77,6 +80,14 @@ class MainActivity : AppCompatActivity() {
     private var cameraPhotoUri: Uri? = null
     private var pendingWebPermission: PermissionRequest? = null
 
+    private val localFileOpenLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            openLocalMediaUri(uri)
+        }
+    }
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
@@ -121,8 +132,13 @@ class MainActivity : AppCompatActivity() {
         setupListeners()
         refreshStatsUi()
 
+        val incomingUri = intent?.data
         val incomingUrl = intent?.dataString
-        if (tabs.isNotEmpty() && currentTabIndex in tabs.indices) {
+        if (incomingUri != null && (incomingUri.scheme == "content" || incomingUri.scheme == "file")) {
+            if (tabs.isEmpty()) createNewTab(isPrivate = true, initialUrl = null)
+            else switchToTab(currentTabIndex)
+            openLocalMediaUri(incomingUri, intent?.type)
+        } else if (tabs.isNotEmpty() && currentTabIndex in tabs.indices) {
             switchToTab(currentTabIndex)
             if (!incomingUrl.isNullOrBlank()) {
                 createNewTab(isPrivate = true, initialUrl = incomingUrl)
@@ -207,29 +223,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnTabs.setOnClickListener { showTabsBottomSheet() }
         binding.btnMenu.setOnClickListener { showMainMenuBottomSheet() }
 
-        binding.swipeRefresh.setDistanceToTriggerSync((150 * resources.displayMetrics.density).toInt())
-
-        binding.swipeRefresh.setOnChildScrollUpCallback { _, _ ->
-            val tab = currentTab()
-            if (tab == null || tab.isHome) return@setOnChildScrollUpCallback true
-            val u = tab.url.lowercase()
-            if (u.contains("youtube.com") || u.contains("youtu.be")) {
-                return@setOnChildScrollUpCallback true
-            }
-            tab.webView.scrollY > 0 || tab.webView.canScrollVertically(-1)
-        }
-
-        binding.swipeRefresh.setOnRefreshListener {
-            val tab = currentTab()
-            if (tab != null && !tab.isHome) {
-                tab.webView.reload()
-                binding.swipeRefresh.postDelayed({
-                    binding.swipeRefresh.isRefreshing = false
-                }, 5000)
-            } else {
-                binding.swipeRefresh.isRefreshing = false
-            }
-        }
+        binding.swipeRefresh.isEnabled = false
+        binding.swipeRefresh.isRefreshing = false
 
         binding.btnQuickBrave.setOnClickListener { loadInput("https://search.brave.com") }
         binding.btnQuickDdg.setOnClickListener { loadInput("https://duckduckgo.com") }
@@ -324,7 +319,25 @@ class MainActivity : AppCompatActivity() {
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
-            startRealDownload(url, filename, mimetype, userAgent, tab.url)
+            val lowerMime = mimetype.lowercase()
+            val lowerName = filename.lowercase()
+            val isViewableMedia = lowerMime.contains("pdf") || lowerName.endsWith(".pdf") ||
+                lowerMime.startsWith("image/") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") ||
+                lowerMime.startsWith("video/") || lowerName.endsWith(".mp4") || lowerName.endsWith(".webm") || lowerName.endsWith(".mkv")
+            if (isViewableMedia) {
+                AlertDialog.Builder(this)
+                    .setTitle(filename)
+                    .setMessage("Kya aap ise browser mein open karna chahte hain ya phone mein download?")
+                    .setPositiveButton("Open in Browser") { _, _ ->
+                        openRemoteMediaInBrowser(url, filename, mimetype, userAgent, tab.url)
+                    }
+                    .setNegativeButton("Download") { _, _ ->
+                        startRealDownload(url, filename, mimetype, userAgent, tab.url)
+                    }
+                    .show()
+            } else {
+                startRealDownload(url, filename, mimetype, userAgent, tab.url)
+            }
         }
 
         wv.webChromeClient = object : WebChromeClient() {
@@ -865,6 +878,125 @@ class MainActivity : AppCompatActivity() {
         refreshStatsUi()
     }
 
+    private fun openRemoteMediaInBrowser(
+        url: String,
+        filename: String,
+        mimeType: String,
+        userAgent: String,
+        referer: String
+    ) {
+        Toast.makeText(this, "Opening $filename…", Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val outDir = java.io.File(cacheDir, "media_view").apply { mkdirs() }
+                val cleanName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                val outFile = java.io.File(outDir, "${System.currentTimeMillis()}_$cleanName")
+                val conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", userAgent)
+                    if (referer.isNotBlank()) setRequestProperty("Referer", referer)
+                    val cookie = CookieManager.getInstance().getCookie(url)
+                    if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
+                }
+                conn.inputStream.use { inp ->
+                    java.io.FileOutputStream(outFile).use { fos -> inp.copyTo(fos) }
+                }
+                conn.disconnect()
+                runOnUiThread {
+                    openLocalMediaUri(Uri.fromFile(outFile), mimeType, filename)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Open failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun openLocalMediaUri(uri: Uri, forcedMime: String? = null, titleHint: String? = null) {
+        val tab = currentTab() ?: return
+        tab.isHome = false
+        binding.homeDashboard.visibility = View.GONE
+        val mime = (forcedMime ?: contentResolver.getType(uri) ?: "").lowercase()
+        val name = titleHint ?: uri.lastPathSegment?.substringAfterLast("/") ?: "File"
+        val lowerName = name.lowercase()
+
+        tab.title = name
+        tab.url = name
+        binding.etUrl.setText(name)
+        updateHttpsIcon("https://local")
+        Toast.makeText(this, "Loading $name…", Toast.LENGTH_SHORT).show()
+
+        Thread {
+            try {
+                val viewDir = java.io.File(cacheDir, "media_view").apply { mkdirs() }
+                val ts = System.currentTimeMillis()
+                when {
+                    mime.contains("pdf") || lowerName.endsWith(".pdf") -> {
+                        val tmpPdf = java.io.File(viewDir, "doc_$ts.pdf")
+                        contentResolver.openInputStream(uri)?.use { inp ->
+                            java.io.FileOutputStream(tmpPdf).use { fos -> inp.copyTo(fos) }
+                        }
+                        val pfd = android.os.ParcelFileDescriptor.open(tmpPdf, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                        val renderer = PdfRenderer(pfd)
+                        val sb = StringBuilder()
+                        sb.append("<html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5,user-scalable=yes'>")
+                        sb.append("<style>body{margin:0;padding:12px;background:#0F111A;color:#E8ECF4;font-family:sans-serif;text-align:center;} .pg{margin-bottom:14px;} img{width:100%;height:auto;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,0.5);background:#fff;} .lbl{font-size:12px;color:#9CA3AF;margin:6px 0;}</style></head><body>")
+                        sb.append("<div style='font-size:15px;font-weight:600;color:#FF5500;margin-bottom:12px;'>" + android.text.TextUtils.htmlEncode(name) + " (" + renderer.pageCount + " pages)</div>")
+                        val pageCount = minOf(renderer.pageCount, 60)
+                        for (i in 0 until pageCount) {
+                            val page = renderer.openPage(i)
+                            val scale = 2.0f
+                            val w = (page.width * scale).toInt().coerceIn(400, 2000)
+                            val h = (page.height * scale).toInt().coerceIn(400, 2800)
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            Canvas(bmp).drawColor(Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            page.close()
+                            val imgFile = java.io.File(viewDir, "p_${ts}_$i.png")
+                            java.io.FileOutputStream(imgFile).use { fos -> bmp.compress(Bitmap.CompressFormat.PNG, 92, fos) }
+                            bmp.recycle()
+                            sb.append("<div class='pg'><div class='lbl'>Page ${i + 1}</div><img src='${imgFile.name}'/></div>")
+                        }
+                        renderer.close()
+                        pfd.close()
+                        sb.append("</body></html>")
+                        runOnUiThread {
+                            tab.webView.loadDataWithBaseURL("file://${viewDir.absolutePath}/", sb.toString(), "text/html", "UTF-8", null)
+                        }
+                    }
+                    mime.startsWith("image/") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") -> {
+                        val imgFile = java.io.File(viewDir, "img_$ts.png")
+                        contentResolver.openInputStream(uri)?.use { inp ->
+                            java.io.FileOutputStream(imgFile).use { fos -> inp.copyTo(fos) }
+                        }
+                        val html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=6,user-scalable=yes'><style>body{margin:0;background:#0F111A;display:flex;justify-content:center;align-items:center;min-height:100vh;}img{max-width:100%;height:auto;}</style></head><body><img src='${imgFile.name}'/></body></html>"
+                        runOnUiThread {
+                            tab.webView.loadDataWithBaseURL("file://${viewDir.absolutePath}/", html, "text/html", "UTF-8", null)
+                        }
+                    }
+                    else -> {
+                        val ext = lowerName.substringAfterLast(".", "mp4").take(5)
+                        val vidFile = java.io.File(viewDir, "vid_$ts.$ext")
+                        contentResolver.openInputStream(uri)?.use { inp ->
+                            java.io.FileOutputStream(vidFile).use { fos -> inp.copyTo(fos) }
+                        }
+                        val html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><style>body{margin:0;background:#000;display:flex;flex-direction:column;justify-content:center;align-items:center;min-height:100vh;color:#fff;font-family:sans-serif;}video{width:100%;max-height:88vh;}</style></head><body><video controls autoplay playsinline src='${vidFile.name}'></video></body></html>"
+                        runOnUiThread {
+                            tab.webView.loadDataWithBaseURL("file://${viewDir.absolutePath}/", html, "text/html", "UTF-8", null)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Cannot open file: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
     private fun showHomeForCurrentTab() {
         val tab = currentTab() ?: return
         tab.isHome = true
@@ -1139,6 +1271,10 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuQuickFind).setOnClickListener {
             dialog.dismiss()
             showFindInPageDialog()
+        }
+        view.findViewById<View>(R.id.menuRowOpenFile).setOnClickListener {
+            dialog.dismiss()
+            localFileOpenLauncher.launch(arrayOf("application/pdf", "image/*", "video/*"))
         }
         view.findViewById<View>(R.id.menuRowBookmarks).setOnClickListener {
             dialog.dismiss()
