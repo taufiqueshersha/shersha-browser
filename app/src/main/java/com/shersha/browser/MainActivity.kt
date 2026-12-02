@@ -143,8 +143,25 @@ class MainActivity : AppCompatActivity() {
             if (!incomingUrl.isNullOrBlank()) {
                 createNewTab(isPrivate = true, initialUrl = incomingUrl)
             }
-        } else {
+        } else if (!incomingUrl.isNullOrBlank()) {
             createNewTab(isPrivate = true, initialUrl = incomingUrl)
+        } else {
+            val savedTabs = if (!prefs.clearOnExit) prefs.getSessionTabs() else emptyList()
+            if (savedTabs.isNotEmpty()) {
+                val targetIdx = prefs.getSessionActiveIndex().coerceIn(0, savedTabs.size - 1)
+                savedTabs.forEach { (u, isHome) ->
+                    val (_, t) = createConfiguredWebView(true)
+                    t.isHome = isHome || u.isBlank()
+                    t.url = u
+                    tabs.add(t)
+                    if (!t.isHome && u.isNotBlank()) {
+                        t.webView.loadUrl(u)
+                    }
+                }
+                switchToTab(targetIdx)
+            } else {
+                createNewTab(isPrivate = true, initialUrl = null)
+            }
         }
     }
 
@@ -228,7 +245,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnQuickBrave.setOnClickListener { loadInput("https://search.brave.com") }
         binding.btnQuickDdg.setOnClickListener { loadInput("https://duckduckgo.com") }
-        binding.btnQuickWiki.setOnClickListener { loadInput("https://en.wikipedia.org") }
+        binding.btnQuickWiki.setOnClickListener { loadInput("https://br.smartpds.nic.in/") }
         binding.btnQuickYt.setOnClickListener { loadInput("https://m.youtube.com") }
         binding.btnQuickGoogle.setOnClickListener { loadInput("https://www.google.com") }
         binding.btnQuickGithub.setOnClickListener { loadInput("https://github.com") }
@@ -497,6 +514,7 @@ class MainActivity : AppCompatActivity() {
                         updateHttpsIcon(tab.url)
                         updateVideoButtonUi()
                     }
+                    persistSession()
                 }
             }
 
@@ -1004,6 +1022,7 @@ class MainActivity : AppCompatActivity() {
         binding.etUrl.setText("")
         updateVideoButtonUi()
         refreshStatsUi()
+        persistSession()
     }
 
     private fun loadInput(raw: String) {
@@ -1452,6 +1471,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun shredAllData() {
+        prefs.clearSessionTabs()
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
         WebStorage.getInstance().deleteAllData()

@@ -42,7 +42,7 @@ class PrivacyPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean("block_3p_cookies", value).apply()
 
     var clearOnExit: Boolean
-        get() = prefs.getBoolean("clear_on_exit", true)
+        get() = prefs.getBoolean("clear_on_exit", false)
         set(value) = prefs.edit().putBoolean("clear_on_exit", value).apply()
 
     var forceDarkPages: Boolean
@@ -110,6 +110,40 @@ class PrivacyPrefs(context: Context) {
     }
 
     @Synchronized
+    fun saveSessionTabs(items: List<Pair<String, Boolean>>, activeIndex: Int) {
+        val arr = JSONArray()
+        items.forEach { (u, isHome) ->
+            arr.put(JSONObject().apply {
+                put("url", u)
+                put("home", isHome)
+            })
+        }
+        prefs.edit()
+            .putString("session_tabs_json", arr.toString())
+            .putInt("session_active_idx", activeIndex)
+            .apply()
+    }
+
+    fun getSessionTabs(): List<Pair<String, Boolean>> {
+        val raw = prefs.getString("session_tabs_json", "[]") ?: "[]"
+        val out = mutableListOf<Pair<String, Boolean>>()
+        val arr = JSONArray(raw)
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            out.add(obj.optString("url", "") to obj.optBoolean("home", true))
+        }
+        return out
+    }
+
+    fun getSessionActiveIndex(): Int = prefs.getInt("session_active_idx", 0)
+
+    fun clearSessionTabs() {
+        prefs.edit()
+            .remove("session_tabs_json")
+            .remove("session_active_idx")
+            .apply()
+    }
+
     fun getDownloads(): MutableList<DownloadRecord> {
         val raw = prefs.getString("downloads_v3_json", "[]") ?: "[]"
         val list = mutableListOf<DownloadRecord>()
