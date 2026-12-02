@@ -147,24 +147,7 @@ class BackgroundPlayService : Service() {
         if (wifiLock?.isHeld == true) wifiLock?.release()
     }
 
-    private fun persistSession() {
-        if (!::prefs.isInitialized) return
-        if (prefs.clearOnExit) {
-            prefs.clearSessionTabs()
-            return
-        }
-        val items = tabs.map { (it.url) to it.isHome }
-        prefs.saveSessionTabs(items, currentTabIndex)
-        try { CookieManager.getInstance().flush() } catch (_: Exception) {}
-    }
-
-    override fun onPause() {
-        persistSession()
-        super.onPause()
-    }
-
     override fun onDestroy() {
-        persistSession()
         releaseLocks()
         super.onDestroy()
     }

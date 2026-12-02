@@ -1495,7 +1495,19 @@ class MainActivity : AppCompatActivity() {
         imm.hideSoftInputFromWindow(binding.etUrl.windowToken, 0)
     }
 
+    private fun persistSession() {
+        if (!::prefs.isInitialized) return
+        if (prefs.clearOnExit) {
+            prefs.clearSessionTabs()
+            return
+        }
+        val items = tabs.map { it.url to it.isHome }
+        prefs.saveSessionTabs(items, currentTabIndex)
+        try { CookieManager.getInstance().flush() } catch (_: Exception) {}
+    }
+
     override fun onPause() {
+        persistSession()
         super.onPause()
         val tab = currentTab()
         if (prefs.backgroundPlayEnabled && tab != null && !tab.isHome) {
@@ -1532,6 +1544,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        persistSession()
         val tab = currentTab()
         val keepPlaying = prefs.backgroundPlayEnabled && tab != null && !tab.isHome
         if (keepPlaying) {
