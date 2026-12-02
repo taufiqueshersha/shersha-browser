@@ -60,6 +60,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".VideoPlayerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:exported="false"
+            android:theme="@style/Theme.ShershaBrowser" />
+
         <service
             android:name=".BackgroundPlayService"
             android:exported="false"

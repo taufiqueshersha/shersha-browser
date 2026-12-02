@@ -321,12 +321,27 @@ class MainActivity : AppCompatActivity() {
 
         wv.setOnLongClickListener {
             val result = wv.hitTestResult
-            if (result.type == WebView.HitTestResult.IMAGE_TYPE ||
-                result.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
-            ) {
-                val imgUrl = result.extra
-                if (!imgUrl.isNullOrBlank() && imgUrl.startsWith("http")) {
-                    showImageOptionsDialog(imgUrl)
+            when (result.type) {
+                WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
+                    val linkUrl = result.extra
+                    if (!linkUrl.isNullOrBlank()) {
+                        showLinkContextSheet(linkUrl, null)
+                        return@setOnLongClickListener true
+                    }
+                }
+                WebView.HitTestResult.IMAGE_TYPE -> {
+                    val imgUrl = result.extra
+                    if (!imgUrl.isNullOrBlank()) {
+                        showLinkContextSheet(null, imgUrl)
+                        return@setOnLongClickListener true
+                    }
+                }
+                WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                    val imgUrl = result.extra
+                    val msg = Handler(Looper.getMainLooper()).obtainMessage()
+                    wv.requestFocusNodeHref(msg)
+                    val hrefUrl = msg.data?.getString("url")
+                    showLinkContextSheet(hrefUrl ?: imgUrl, imgUrl)
                     return@setOnLongClickListener true
                 }
             }
@@ -594,6 +609,68 @@ class MainActivity : AppCompatActivity() {
         return wv to tab
     }
 
+    private fun showLinkContextSheet(linkUrl: String?, imgUrl: String?) {
+        val dialog = BottomSheetDialog(this)
+        val view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_search_engine, null)
+        dialog.setContentView(view)
+
+        val container = view.findViewById<LinearLayout>(R.id.seContainer)
+        val parent = container.parent as? LinearLayout
+        parent?.let { p ->
+            val headerRow = p.getChildAt(1) as? LinearLayout
+            val titleCol = headerRow?.getChildAt(1) as? LinearLayout
+            (titleCol?.getChildAt(0) as? TextView)?.text = if (imgUrl != null && linkUrl == null) "Image Options" else "Link Options"
+            (titleCol?.getChildAt(1) as? TextView)?.text = (linkUrl ?: imgUrl ?: "").take(52)
+            (headerRow?.getChildAt(0) as? ImageView)?.setImageResource(R.drawable.ic_shield)
+        }
+
+        val targetUrl = linkUrl ?: imgUrl ?: return
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions.add("Open in New Tab" to { createNewTab(isPrivate = true, initialUrl = targetUrl) })
+        actions.add("Copy Link Address" to {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("URL", targetUrl))
+            Toast.makeText(this, "Link copied!", Toast.LENGTH_SHORT).show()
+        })
+        if (imgUrl != null) {
+            actions.add("Open Picture in Browser" to { openRemoteMediaInBrowser(imgUrl, "image_${System.currentTimeMillis()}.png", "image/png", mobileUa, targetUrl) })
+            actions.add("Download / Save Picture" to {
+                val fn = URLUtil.guessFileName(imgUrl, null, "image/jpeg")
+                startRealDownload(imgUrl, fn, "image/jpeg", null, currentTab()?.url ?: "")
+            })
+        } else {
+            actions.add("Download Link" to {
+                val fn = URLUtil.guessFileName(targetUrl, null, null)
+                startRealDownload(targetUrl, fn, "application/octet-stream", null, currentTab()?.url ?: "")
+            })
+        }
+        actions.add("Share Link" to {
+            val s = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, targetUrl) }
+            startActivity(Intent.createChooser(s, "Share Link"))
+        })
+
+        actions.forEach { (label, act) ->
+            val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
+            val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
+            val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
+            val titleTv = card.findViewById<TextView>(R.id.tvTabTitle)
+            val subTv = card.findViewById<TextView>(R.id.tvTabUrl)
+            val closeBtn = card.findViewById<ImageButton>(R.id.btnCloseThisTab)
+            root.setBackgroundResource(R.drawable.bg_tab_card)
+            badge.setImageResource(R.drawable.ic_search)
+            badge.setColorFilter(ContextCompat.getColor(this, R.color.accent_orange))
+            titleTv.text = label
+            subTv.visibility = View.GONE
+            closeBtn.visibility = View.GONE
+            root.setOnClickListener {
+                dialog.dismiss()
+                act()
+            }
+            container.addView(card)
+        }
+        dialog.show()
+    }
+
     private fun showImageOptionsDialog(imgUrl: String) {
         val options = arrayOf("Download / Save Picture", "Open Picture in New Tab")
         AlertDialog.Builder(this)
@@ -730,14 +807,32 @@ class MainActivity : AppCompatActivity() {
 
                 btnOpen.setOnClickListener {
                     if (rec.uriString.isNotBlank()) {
-                        try {
-                            val openIntent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(Uri.parse(rec.uriString), "*/*")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        val lower = rec.title.lowercase()
+                        val mLower = rec.mimeType.lowercase()
+                        when {
+                            mLower.startsWith("video/") || lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".mov") || lower.endsWith(".avi") -> {
+                                dialog.dismiss()
+                                val vp = Intent(this@MainActivity, VideoPlayerActivity::class.java).apply {
+                                    putExtra("video_uri", rec.uriString)
+                                    putExtra("video_title", rec.title)
+                                }
+                                startActivity(vp)
                             }
-                            startActivity(Intent.createChooser(openIntent, "Open File"))
-                        } catch (_: Exception) {
-                            startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                            mLower.contains("pdf") || lower.endsWith(".pdf") || mLower.startsWith("image/") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") -> {
+                                dialog.dismiss()
+                                openLocalMediaUri(Uri.parse(rec.uriString), rec.mimeType, rec.title)
+                            }
+                            else -> {
+                                try {
+                                    val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(Uri.parse(rec.uriString), "*/*")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    startActivity(Intent.createChooser(openIntent, "Open File"))
+                                } catch (_: Exception) {
+                                    startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                                }
+                            }
                         }
                     } else {
                         startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
@@ -1043,14 +1138,12 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     else -> {
-                        val ext = lowerName.substringAfterLast(".", "mp4").take(5)
-                        val vidFile = java.io.File(viewDir, "vid_$ts.$ext")
-                        contentResolver.openInputStream(uri)?.use { inp ->
-                            java.io.FileOutputStream(vidFile).use { fos -> inp.copyTo(fos) }
-                        }
-                        val html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1'><style>body{margin:0;background:#000;display:flex;flex-direction:column;justify-content:center;align-items:center;min-height:100vh;color:#fff;font-family:sans-serif;}video{width:100%;max-height:88vh;}</style></head><body><video controls autoplay playsinline src='${vidFile.name}'></video></body></html>"
                         runOnUiThread {
-                            tab.webView.loadDataWithBaseURL("file://${viewDir.absolutePath}/", html, "text/html", "UTF-8", null)
+                            val vp = Intent(this, VideoPlayerActivity::class.java).apply {
+                                putExtra("video_uri", uri.toString())
+                                putExtra("video_title", name)
+                            }
+                            startActivity(vp)
                         }
                     }
                 }
@@ -1343,6 +1436,25 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             localFileOpenLauncher.launch(arrayOf("application/pdf", "image/*", "video/*"))
         }
+        view.findViewById<View>(R.id.menuRowSavePage).setOnClickListener {
+            dialog.dismiss()
+            if (tab != null && !tab.isHome) {
+                val safeName = tab.title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(32).ifBlank { "SavedPage" }
+                val outDir = java.io.File(getExternalFilesDir(null) ?: cacheDir, "saved_pages").apply { mkdirs() }
+                val outFile = java.io.File(outDir, "${safeName}_${System.currentTimeMillis()}.mht")
+                tab.webView.saveWebArchive(outFile.absolutePath, false) { savedPath ->
+                    runOnUiThread {
+                        if (!savedPath.isNullOrBlank()) {
+                            Toast.makeText(this, "Page saved offline!", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "Could not save page", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            } else {
+                Toast.makeText(this, "Open a webpage first", Toast.LENGTH_SHORT).show()
+            }
+        }
         view.findViewById<View>(R.id.menuRowHistory).setOnClickListener {
             dialog.dismiss()
             showHistoryBottomSheet()
@@ -1460,18 +1572,54 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "No browsing history yet", Toast.LENGTH_SHORT).show()
             return
         }
-        val items = list.map { "${it.first}\n${it.second}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Browsing History (${list.size})")
-            .setItems(items) { _, which ->
-                loadInput(list[which].second)
-            }
-            .setNeutralButton("Clear History") { _, _ ->
+        val dialog = BottomSheetDialog(this)
+        val view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_search_engine, null)
+        dialog.setContentView(view)
+
+        val container = view.findViewById<LinearLayout>(R.id.seContainer)
+        val parent = container.parent as? LinearLayout
+        parent?.let { p ->
+            val headerRow = p.getChildAt(1) as? LinearLayout
+            val titleCol = headerRow?.getChildAt(1) as? LinearLayout
+            (titleCol?.getChildAt(0) as? TextView)?.text = "Browsing History (${list.size})"
+            (titleCol?.getChildAt(1) as? TextView)?.text = "Tap any site to open"
+            (headerRow?.getChildAt(0) as? ImageView)?.setImageResource(R.drawable.ic_tabs)
+        }
+
+        val clearBtn = Button(this).apply {
+            text = "Clear All History"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.danger_red))
+            setOnClickListener {
                 prefs.clearHistory()
-                Toast.makeText(this, "History cleared", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+                Toast.makeText(this@MainActivity, "History cleared", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Close", null)
-            .show()
+        }
+        container.addView(clearBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, 0, 0, 16) })
+
+        list.forEach { (hTitle, hUrl) ->
+            val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
+            val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
+            val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
+            val titleTv = card.findViewById<TextView>(R.id.tvTabTitle)
+            val subTv = card.findViewById<TextView>(R.id.tvTabUrl)
+            val closeBtn = card.findViewById<ImageButton>(R.id.btnCloseThisTab)
+            root.setBackgroundResource(R.drawable.bg_tab_card)
+            badge.setImageResource(R.drawable.ic_lock)
+            badge.setColorFilter(ContextCompat.getColor(this, R.color.shield_green))
+            titleTv.text = hTitle.ifBlank { hUrl }
+            subTv.text = hUrl
+            closeBtn.visibility = View.GONE
+            root.setOnClickListener {
+                dialog.dismiss()
+                loadInput(hUrl)
+            }
+            container.addView(card)
+        }
+        dialog.show()
     }
 
     private fun showBookmarksDialog() {
