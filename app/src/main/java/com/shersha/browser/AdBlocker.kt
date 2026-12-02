@@ -71,7 +71,7 @@ object AdBlocker {
         "if(!document.getElementById('__shershaAdStyle')){" +
         "  var st=document.createElement('style');" +
         "  st.id='__shershaAdStyle';" +
-        "  st.textContent='[id*=google_ads],[class*=adsbygoogle],ins.adsbygoogle,[id^=ad_],[id^=ad-],[class*=-ad-],div[data-ad],[class*=ad-banner],[id*=taboola],[id*=outbrain],iframe[src*=doubleclick],iframe[src*=googlesyndication],ytd-ad-slot-renderer,ytm-ad-slot-renderer,ytm-companion-slot-renderer,ytm-promoted-sparkles-web-renderer,ytd-promoted-sparkles-web-renderer,.ytp-ad-overlay-container{display:none!important;}';" +
+        "  st.textContent='[id*=google_ads],[class*=adsbygoogle],ins.adsbygoogle,[id^=ad_],[id^=ad-],[class*=-ad-],div[data-ad],[class*=ad-banner],[id*=taboola],[id*=outbrain],iframe[src*=doubleclick],iframe[src*=googlesyndication],ytd-ad-slot-renderer,ytm-ad-slot-renderer,ytm-companion-slot-renderer,ytm-promoted-sparkles-web-renderer,ytd-promoted-sparkles-web-renderer,.ytp-ad-overlay-container,ytm-mealbar-promo-renderer,ytm-open-app-dialog{display:none!important;}';" +
         "  (document.head||document.documentElement).appendChild(st);" +
         "}" +
         "if(!window.__shershaAdSkipper){" +

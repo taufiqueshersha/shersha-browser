@@ -10,5 +10,6 @@ data class BrowserTab(
     var isPrivate: Boolean = true,
     var isHome: Boolean = true,
     var blockedCount: Int = 0,
+    var isMediaPlaying: Boolean = false,
     val detectedVideos: MutableList<DetectedVideo> = mutableListOf()
 )

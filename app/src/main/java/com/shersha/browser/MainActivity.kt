@@ -278,6 +278,11 @@ class MainActivity : AppCompatActivity() {
 
     inner class ShershaVideoBridge(private val tabRef: BrowserTab) {
         @JavascriptInterface
+        fun onMediaStateChanged(playing: Boolean) {
+            tabRef.isMediaPlaying = playing
+        }
+
+        @JavascriptInterface
         fun onVideoFound(url: String, width: Int, height: Int) {
             if (url.isBlank() || url.startsWith("blob:")) return
             val cleaned = VideoDetector.cleanStreamUrl(url)
@@ -520,6 +525,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 tab.url = url ?: ""
+                tab.isMediaPlaying = false
                 tab.detectedVideos.clear()
                 if (currentTab() == tab) {
                     binding.etUrl.setText(tab.url)
@@ -1018,6 +1024,7 @@ class MainActivity : AppCompatActivity() {
     private fun showHomeForCurrentTab() {
         val tab = currentTab() ?: return
         tab.isHome = true
+        tab.isMediaPlaying = false
         binding.homeDashboard.visibility = View.VISIBLE
         binding.etUrl.setText("")
         updateVideoButtonUi()
@@ -1510,10 +1517,12 @@ class MainActivity : AppCompatActivity() {
         persistSession()
         super.onPause()
         val tab = currentTab()
-        if (prefs.backgroundPlayEnabled && tab != null && !tab.isHome) {
+        if (prefs.backgroundPlayEnabled && tab != null && !tab.isHome && tab.isMediaPlaying) {
             tab.webView.resumeTimers()
             tab.webView.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
             BackgroundPlayService.start(this, tab.title.ifBlank { "Playing in background" })
+        } else {
+            BackgroundPlayService.stop(this)
         }
     }
 
@@ -1546,7 +1555,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         persistSession()
         val tab = currentTab()
-        val keepPlaying = prefs.backgroundPlayEnabled && tab != null && !tab.isHome
+        val keepPlaying = prefs.backgroundPlayEnabled && tab != null && !tab.isHome && tab.isMediaPlaying
         if (keepPlaying) {
             tabs.forEach { (it.webView.context as? MutableContextWrapper)?.baseContext = applicationContext }
             binding.webViewContainer.removeAllViews()
