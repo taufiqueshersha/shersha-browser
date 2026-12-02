@@ -85,6 +85,12 @@ class VideoPlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val ctrl = WindowInsetsControllerCompat(window, window.decorView)
         ctrl.hide(WindowInsetsCompat.Type.systemBars())
@@ -99,6 +105,7 @@ class VideoPlayerActivity : AppCompatActivity() {
 
         playerView = PlayerView(this).apply {
             useController = false
+            keepScreenOn = true
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         root.addView(playerView, FrameLayout.LayoutParams(
@@ -136,11 +143,13 @@ class VideoPlayerActivity : AppCompatActivity() {
             player?.playbackParameters = PlaybackParameters(s)
             btnSpeed.text = "${s}x"
         }
-        val btnRotate = makeChipButton("Rotate") {
-            requestedOrientation = if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
+        val btnRotate = makeChipButton("Full / Rotate") {
+            requestedOrientation = if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE ||
+                requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            ) {
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             } else {
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
         }
         topBar.addView(btnBack)

@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: PrivacyPrefs
     private var lastStatsUiMs = 0L
+    private var pendingSnapYtUrl: String? = null
     private val tabs = MediaKeepAlive.activeTabs
     private var currentTabIndex: Int
         get() = MediaKeepAlive.activeIndex
@@ -194,8 +195,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val uri = intent.data
         val url = intent.dataString
-        if (!url.isNullOrBlank()) {
+        if (uri != null && (uri.scheme == "content" || uri.scheme == "file")) {
+            if (tabs.isEmpty()) createNewTab(isPrivate = true, initialUrl = null)
+            openLocalMediaUri(uri, intent.type)
+        } else if (!url.isNullOrBlank()) {
             createNewTab(isPrivate = true, initialUrl = url)
         }
     }
@@ -366,9 +371,14 @@ class MainActivity : AppCompatActivity() {
             val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
             val lowerMime = mimetype.lowercase()
             val lowerName = filename.lowercase()
-            val isViewableMedia = lowerMime.contains("pdf") || lowerName.endsWith(".pdf") ||
+            val isDirectAttachment = url.contains("snapyt.app", true) ||
+                url.contains("admin-ajax.php", true) ||
+                (contentDisposition?.contains("attachment", true) == true)
+            val isViewableMedia = !isDirectAttachment && (
+                lowerMime.contains("pdf") || lowerName.endsWith(".pdf") ||
                 lowerMime.startsWith("image/") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") ||
                 lowerMime.startsWith("video/") || lowerName.endsWith(".mp4") || lowerName.endsWith(".webm") || lowerName.endsWith(".mkv")
+            )
             if (isViewableMedia) {
                 AlertDialog.Builder(this)
                     .setTitle(filename)
@@ -592,6 +602,13 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 binding.swipeRefresh.isRefreshing = false
                 if (!url.isNullOrBlank() && !tab.isHome) prefs.addHistory(tab.title, url)
+                if (url?.contains("snapyt.app", ignoreCase = true) == true && !pendingSnapYtUrl.isNullOrBlank()) {
+                    val ytTarget = pendingSnapYtUrl!!
+                    pendingSnapYtUrl = null
+                    val escaped = ytTarget.replace("'", "\'")
+                    val js = "(function(){var inp=document.querySelector('input[type=text],input[type=url],input');if(inp){inp.value='$escaped';inp.dispatchEvent(new Event('input',{bubbles:true}));var btn=document.querySelector('button[type=submit],button');if(btn){setTimeout(function(){btn.click();},350);}}})();"
+                    view?.postDelayed({ view.evaluateJavascript(js, null) }, 700)
+                }
                 if (prefs.shieldsEnabled) {
                     view?.evaluateJavascript(AdBlocker.COSMETIC_HIDE_JS, null)
                 }
@@ -902,7 +919,7 @@ class MainActivity : AppCompatActivity() {
                                 .setTitle("YouTube Video Download")
                                 .setMessage("Direct stream protected hai. Kya aap Shersha Web Downloader mein khol kar download karna chahenge?")
                                 .setPositiveButton("Open Downloader") { _, _ ->
-                                    loadInput("https://cobalt.tools/?u=${Uri.encode(tab.url)}")
+                                    openInSnapYt(tab.url)
                                 }
                                 .setNegativeButton("Cancel", null)
                                 .show()
@@ -947,6 +964,26 @@ class MainActivity : AppCompatActivity() {
             (titleCol?.getChildAt(0) as? TextView)?.text = "Download Video / Audio"
             (titleCol?.getChildAt(1) as? TextView)?.text = pageTitle.take(48)
             (headerRow?.getChildAt(0) as? ImageView)?.setImageResource(R.drawable.ic_download)
+        }
+
+        if (VideoDetector.isYouTubeWatchUrl(referer)) {
+            val snapCard = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
+            val sRoot = snapCard.findViewById<LinearLayout>(R.id.tabCardRoot)
+            val sBadge = snapCard.findViewById<ImageView>(R.id.ivTabBadge)
+            val sTitle = snapCard.findViewById<TextView>(R.id.tvTabTitle)
+            val sSub = snapCard.findViewById<TextView>(R.id.tvTabUrl)
+            val sClose = snapCard.findViewById<ImageButton>(R.id.btnCloseThisTab)
+            sRoot.setBackgroundResource(R.drawable.bg_tab_card)
+            sBadge.setImageResource(R.drawable.ic_download)
+            sBadge.setColorFilter(ContextCompat.getColor(this, R.color.accent_orange))
+            sTitle.text = "Fast 8K / 4K / MP3 via SnapYT (No 403)"
+            sSub.text = "Auto-opens SnapYT.app with this video link"
+            sClose.visibility = View.GONE
+            sRoot.setOnClickListener {
+                dialog.dismiss()
+                openInSnapYt(referer)
+            }
+            container.addView(snapCard)
         }
 
         options.forEach { chosen ->
@@ -1076,12 +1113,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openLocalMediaUri(uri: Uri, forcedMime: String? = null, titleHint: String? = null) {
-        val tab = currentTab() ?: return
-        tab.isHome = false
-        binding.homeDashboard.visibility = View.GONE
         val mime = (forcedMime ?: contentResolver.getType(uri) ?: "").lowercase()
         val name = titleHint ?: uri.lastPathSegment?.substringAfterLast("/") ?: "File"
         val lowerName = name.lowercase()
+        val isVideo = mime.startsWith("video/") || lowerName.endsWith(".mp4") || lowerName.endsWith(".mkv") ||
+            lowerName.endsWith(".webm") || lowerName.endsWith(".mov") || lowerName.endsWith(".avi") ||
+            lowerName.endsWith(".3gp") || uri.toString().contains("/video", ignoreCase = true)
+        if (isVideo) {
+            val vp = Intent(this, VideoPlayerActivity::class.java).apply {
+                putExtra("video_uri", uri.toString())
+                putExtra("video_title", name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(vp)
+            return
+        }
+        val tab = currentTab() ?: return
+        tab.isHome = false
+        binding.homeDashboard.visibility = View.GONE
 
         tab.title = name
         tab.url = name
@@ -1155,6 +1204,14 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    private fun openInSnapYt(ytUrl: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("YouTube URL", ytUrl))
+        pendingSnapYtUrl = ytUrl
+        Toast.makeText(this, "Opening SnapYT Downloader…", Toast.LENGTH_SHORT).show()
+        createNewTab(isPrivate = true, initialUrl = "https://www.snapyt.app/")
+    }
+
     private fun showHomeForCurrentTab() {
         val tab = currentTab() ?: return
         tab.isHome = true
@@ -1170,6 +1227,10 @@ class MainActivity : AppCompatActivity() {
         val tab = currentTab() ?: return
         if (raw.isBlank()) return
         hideKeyboard()
+        if (raw.startsWith("content://") || raw.startsWith("file://")) {
+            openLocalMediaUri(Uri.parse(raw))
+            return
+        }
 
         var url = if (raw.contains(".") && !raw.contains(" ")) {
             if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
