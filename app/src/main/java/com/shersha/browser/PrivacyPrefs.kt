@@ -110,6 +110,36 @@ class PrivacyPrefs(context: Context) {
     }
 
     @Synchronized
+    fun addHistory(title: String, url: String) {
+        if (url.isBlank() || !url.startsWith("http")) return
+        val list = getHistory()
+        list.removeAll { it.second == url }
+        list.add(0, title.ifBlank { url } to url)
+        val arr = JSONArray()
+        list.take(60).forEach { (t, u) ->
+            arr.put(JSONObject().apply {
+                put("title", t)
+                put("url", u)
+            })
+        }
+        prefs.edit().putString("history_json", arr.toString()).apply()
+    }
+
+    fun getHistory(): MutableList<Pair<String, String>> {
+        val raw = prefs.getString("history_json", "[]") ?: "[]"
+        val out = mutableListOf<Pair<String, String>>()
+        val arr = JSONArray(raw)
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out.add(o.optString("title", "Page") to o.optString("url", ""))
+        }
+        return out
+    }
+
+    fun clearHistory() {
+        prefs.edit().remove("history_json").apply()
+    }
+
     fun saveSessionTabs(items: List<Pair<String, Boolean>>, activeIndex: Int) {
         val arr = JSONArray()
         items.forEach { (u, isHome) ->

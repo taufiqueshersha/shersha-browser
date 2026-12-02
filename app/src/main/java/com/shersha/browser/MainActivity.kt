@@ -252,7 +252,7 @@ class MainActivity : AppCompatActivity() {
         binding.swipeRefresh.isRefreshing = false
 
         binding.btnQuickBrave.setOnClickListener { loadInput("https://search.brave.com") }
-        binding.btnQuickDdg.setOnClickListener { loadInput("https://duckduckgo.com") }
+        binding.btnQuickDdg.setOnClickListener { loadInput("https://epos.bihar.gov.in/") }
         binding.btnQuickWiki.setOnClickListener { loadInput("https://br.smartpds.nic.in/") }
         binding.btnQuickYt.setOnClickListener { loadInput("https://m.youtube.com") }
         binding.btnQuickGoogle.setOnClickListener { loadInput("https://www.google.com") }
@@ -371,6 +371,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         wv.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message?
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val (_, newTab) = createConfiguredWebView(true)
+                newTab.isHome = false
+                tabs.add(newTab)
+                switchToTab(tabs.size - 1)
+                transport.webView = newTab.webView
+                resultMsg.sendToTarget()
+                return true
+            }
+
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (tabs.getOrNull(currentTabIndex)?.webView == view) {
                     binding.progressBar.progress = newProgress
@@ -489,6 +505,22 @@ class MainActivity : AppCompatActivity() {
                 return super.shouldInterceptRequest(view, request)
             }
 
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: android.webkit.SslErrorHandler?,
+                error: android.net.http.SslError?
+            ) {
+                val errUrl = error?.url ?: tab.url
+                runOnUiThread {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("SSL Certificate Notice")
+                        .setMessage("Is website ($errUrl) ka SSL certificate verify nahi ho paya. Kya aap phir bhi open karna chahte hain?")
+                        .setPositiveButton("Continue Anyway") { _, _ -> handler?.proceed() }
+                        .setNegativeButton("Cancel") { _, _ -> handler?.cancel() }
+                        .show()
+                }
+            }
+
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
@@ -544,6 +576,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 binding.swipeRefresh.isRefreshing = false
+                if (!url.isNullOrBlank() && !tab.isHome) prefs.addHistory(tab.title, url)
                 if (prefs.shieldsEnabled) {
                     view?.evaluateJavascript(AdBlocker.COSMETIC_HIDE_JS, null)
                 }
@@ -593,9 +626,9 @@ class MainActivity : AppCompatActivity() {
             displayZoomControls = false
             useWideViewPort = true
             loadWithOverviewMode = true
-            javaScriptCanOpenWindowsAutomatically = false
-            setSupportMultipleWindows(false)
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             userAgentString = if (prefs.desktopMode) desktopUa else mobileUa
             @Suppress("DEPRECATION")
             saveFormData = false
@@ -1310,6 +1343,20 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             localFileOpenLauncher.launch(arrayOf("application/pdf", "image/*", "video/*"))
         }
+        view.findViewById<View>(R.id.menuRowHistory).setOnClickListener {
+            dialog.dismiss()
+            showHistoryBottomSheet()
+        }
+        view.findViewById<View>(R.id.menuRowCopyLink).setOnClickListener {
+            dialog.dismiss()
+            if (tab != null && !tab.isHome && tab.url.isNotBlank()) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("URL", tab.url))
+                Toast.makeText(this, "Link copied!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Open a webpage first", Toast.LENGTH_SHORT).show()
+            }
+        }
         view.findViewById<View>(R.id.menuRowBookmarks).setOnClickListener {
             dialog.dismiss()
             showBookmarksDialog()
@@ -1407,6 +1454,27 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    private fun showHistoryBottomSheet() {
+        val list = prefs.getHistory()
+        if (list.isEmpty()) {
+            Toast.makeText(this, "No browsing history yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val items = list.map { "${it.first}
+${it.second}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Browsing History (${list.size})")
+            .setItems(items) { _, which ->
+                loadInput(list[which].second)
+            }
+            .setNeutralButton("Clear History") { _, _ ->
+                prefs.clearHistory()
+                Toast.makeText(this, "History cleared", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun showBookmarksDialog() {
         val list = prefs.getBookmarks()
         if (list.isEmpty()) {
@@ -1487,6 +1555,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun shredAllData() {
         prefs.clearSessionTabs()
+        prefs.clearHistory()
         CookieManager.getInstance().removeAllCookies(null)
         CookieManager.getInstance().flush()
         WebStorage.getInstance().deleteAllData()
