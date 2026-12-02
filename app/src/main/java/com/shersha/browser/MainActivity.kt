@@ -1460,8 +1460,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "No browsing history yet", Toast.LENGTH_SHORT).show()
             return
         }
-        val items = list.map { "${it.first}
-${it.second}" }.toTypedArray()
+        val items = list.map { "${it.first}\n${it.second}" }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Browsing History (${list.size})")
             .setItems(items) { _, which ->
