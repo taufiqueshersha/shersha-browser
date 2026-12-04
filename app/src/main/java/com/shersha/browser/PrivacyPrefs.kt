@@ -38,7 +38,7 @@ class PrivacyPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean("https_only", value).apply()
 
     var blockThirdPartyCookies: Boolean
-        get() = prefs.getBoolean("block_3p_cookies", true)
+        get() = prefs.getBoolean("block_3p_cookies", false)
         set(value) = prefs.edit().putBoolean("block_3p_cookies", value).apply()
 
     var clearOnExit: Boolean

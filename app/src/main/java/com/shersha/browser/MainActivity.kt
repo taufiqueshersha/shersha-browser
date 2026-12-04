@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
                 .start()
         }, 450)
 
-        mobileUa = WebSettings.getDefaultUserAgent(this)
+        mobileUa = WebSettings.getDefaultUserAgent(this).replace("; wv)", ")").replace("; wv", "")
         prefs = PrivacyPrefs(this)
         requestAppPermissions()
         setupListeners()
@@ -483,10 +483,12 @@ class MainActivity : AppCompatActivity() {
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 var targetUrl = request?.url?.toString() ?: return false
-                if (prefs.httpsOnly && targetUrl.startsWith("http://")) {
+                val isGet = (request?.method ?: "GET").equals("GET", ignoreCase = true)
+                val isGov = targetUrl.contains(".gov.in", true) || targetUrl.contains(".nic.in", true)
+                if (prefs.httpsOnly && isGet && !isGov && targetUrl.startsWith("http://")) {
                     targetUrl = targetUrl.replaceFirst("http://", "https://")
                     prefs.totalHttpsUpgrades++
-                    view?.loadUrl(targetUrl, mapOf("DNT" to "1"))
+                    view?.loadUrl(targetUrl)
                     return true
                 }
                 if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
@@ -500,7 +502,8 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 val reqUrl = request?.url?.toString()
-                if (prefs.shieldsEnabled && AdBlocker.isBlocked(reqUrl)) {
+                val isGovReq = reqUrl?.contains(".gov.in", true) == true || reqUrl?.contains(".nic.in", true) == true
+                if (prefs.shieldsEnabled && !isGovReq && AdBlocker.isBlocked(reqUrl)) {
                     prefs.totalAdsBlocked++
                     tab.blockedCount++
                     val nowMs = System.currentTimeMillis()
@@ -609,7 +612,9 @@ class MainActivity : AppCompatActivity() {
                     val js = "(function(){var inp=document.querySelector('input[type=text],input[type=url],input');if(inp){inp.value='$escaped';inp.dispatchEvent(new Event('input',{bubbles:true}));var btn=document.querySelector('button[type=submit],button');if(btn){setTimeout(function(){btn.click();},350);}}})();"
                     view?.postDelayed({ view.evaluateJavascript(js, null) }, 700)
                 }
-                if (prefs.shieldsEnabled) {
+                try { CookieManager.getInstance().flush() } catch (_: Exception) {}
+                val isGovSite = url?.contains(".gov.in", true) == true || url?.contains(".nic.in", true) == true
+                if (prefs.shieldsEnabled && !isGovSite) {
                     view?.evaluateJavascript(AdBlocker.COSMETIC_HIDE_JS, null)
                 }
                 if (prefs.backgroundPlayEnabled) {
@@ -711,7 +716,7 @@ class MainActivity : AppCompatActivity() {
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = !isPrivate
+            databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = true
             allowContentAccess = true
@@ -1102,6 +1107,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 conn.disconnect()
                 runOnUiThread {
+                    val lower = filename.lowercase()
+                    val mLower = mimeType.lowercase()
+                    val isVid = mLower.startsWith("video/") || lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm")
+                    if (!isVid) {
+                        createNewTab(isPrivate = false, initialUrl = null)
+                    }
                     openLocalMediaUri(Uri.fromFile(outFile), mimeType, filename)
                 }
             } catch (e: Exception) {
