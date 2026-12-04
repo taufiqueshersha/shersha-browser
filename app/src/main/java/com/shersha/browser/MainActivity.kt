@@ -593,6 +593,9 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 tab.url = url ?: ""
+                if (tab.url.contains("serviceonline.bihar.gov.in", ignoreCase = true)) {
+                    view?.settings?.userAgentString = desktopUa
+                }
                 tab.isMediaPlaying = false
                 tab.detectedVideos.clear()
                 if (currentTab() == tab) {
@@ -620,7 +623,7 @@ class MainActivity : AppCompatActivity() {
                 if (prefs.backgroundPlayEnabled) {
                     view?.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
                 }
-                if (prefs.desktopMode) {
+                if (prefs.desktopMode || url?.contains("serviceonline.bihar.gov.in", ignoreCase = true) == true) {
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
                 view?.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
@@ -1266,6 +1269,13 @@ class MainActivity : AppCompatActivity() {
         tab.isHome = false
         tab.url = url
         binding.homeDashboard.visibility = View.GONE
+        if (url.contains("serviceonline.bihar.gov.in", ignoreCase = true)) {
+            tab.webView.settings.userAgentString = desktopUa
+            tab.webView.setInitialScale(45)
+        } else {
+            tab.webView.settings.userAgentString = if (prefs.desktopMode) desktopUa else mobileUa
+            tab.webView.setInitialScale(if (prefs.desktopMode) 45 else 0)
+        }
         tab.webView.loadUrl(url, mapOf("DNT" to "1"))
     }
 
