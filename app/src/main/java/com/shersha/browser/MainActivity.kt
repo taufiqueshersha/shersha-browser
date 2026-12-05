@@ -402,13 +402,8 @@ class MainActivity : AppCompatActivity() {
                 isUserGesture: Boolean,
                 resultMsg: android.os.Message?
             ): Boolean {
-                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                val (_, newTab) = createConfiguredWebView(true)
-                newTab.isHome = false
-                tabs.add(newTab)
-                switchToTab(tabs.size - 1)
-                transport.webView = newTab.webView
-                resultMsg.sendToTarget()
+                resultMsg ?: return false
+                showPopupWebViewDialog(null, resultMsg)
                 return true
             }
 
@@ -651,6 +646,7 @@ class MainActivity : AppCompatActivity() {
 
         val targetUrl = linkUrl ?: imgUrl ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions.add("Open in Popup Window" to { showPopupWebViewDialog(targetUrl, null) })
         actions.add("Open in New Tab" to { createNewTab(isPrivate = true, initialUrl = targetUrl) })
         actions.add("Copy Link Address" to {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -1223,7 +1219,165 @@ class MainActivity : AppCompatActivity() {
         cm.setPrimaryClip(android.content.ClipData.newPlainText("YouTube URL", ytUrl))
         pendingSnapYtUrl = ytUrl
         Toast.makeText(this, "Opening SnapYT Downloader…", Toast.LENGTH_SHORT).show()
-        createNewTab(isPrivate = true, initialUrl = "https://www.snapyt.app/")
+        showPopupWebViewDialog("https://www.snapyt.app/", null)
+    }
+
+    private fun showPopupWebViewDialog(initialUrl: String?, resultMsg: android.os.Message?) {
+        val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val dm = resources.displayMetrics
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.bg_primary))
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(24, 20, 20, 20)
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.bg_surface))
+        }
+        val tvTitle = TextView(this).apply {
+            text = "Popup Tab"
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val btnReloadPop = TextView(this).apply {
+            text = "↻"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            setPadding(24, 8, 24, 8)
+        }
+        val btnFullTab = TextView(this).apply {
+            text = "Full Tab"
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_orange))
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(20, 10, 20, 10)
+        }
+        val btnClosePop = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(24, 8, 16, 8)
+        }
+        header.addView(tvTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(btnReloadPop)
+        header.addView(btnFullTab)
+        header.addView(btnClosePop)
+        root.addView(header)
+
+        val popWv = WebView(MutableContextWrapper(this))
+        applyWebViewModeSettings(popWv, false)
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(popWv, !prefs.blockThirdPartyCookies)
+
+        btnReloadPop.setOnClickListener { popWv.reload() }
+        btnClosePop.setOnClickListener {
+            try { popWv.destroy() } catch (_: Exception) {}
+            dlg.dismiss()
+        }
+        btnFullTab.setOnClickListener {
+            val u = popWv.url
+            try { popWv.destroy() } catch (_: Exception) {}
+            dlg.dismiss()
+            if (!u.isNullOrBlank()) createNewTab(isPrivate = false, initialUrl = u)
+        }
+
+        popWv.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (!url.isNullOrBlank()) {
+                    tvTitle.text = url
+                    if (url.contains("serviceonline.bihar.gov.in", true)) {
+                        view?.settings?.userAgentString = desktopUa
+                    }
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                try { CookieManager.getInstance().flush() } catch (_: Exception) {}
+                if (!view?.title.isNullOrBlank()) tvTitle.text = view?.title
+                if (prefs.desktopMode || url?.contains("serviceonline.bihar.gov.in", true) == true) {
+                    view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
+                }
+                if (url?.contains("snapyt.app", true) == true && !pendingSnapYtUrl.isNullOrBlank()) {
+                    val ytTarget = pendingSnapYtUrl!!
+                    pendingSnapYtUrl = null
+                    val escaped = ytTarget.replace("'", "\'")
+                    val js = "(function(){var inp=document.querySelector('input[type=text],input[type=url],input');if(inp){inp.value='$escaped';inp.dispatchEvent(new Event('input',{bubbles:true}));var btn=document.querySelector('button[type=submit],button');if(btn){setTimeout(function(){btn.click();},350);}}})();"
+                    view?.postDelayed({ view.evaluateJavascript(js, null) }, 700)
+                }
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: android.webkit.SslErrorHandler?,
+                error: android.net.http.SslError?
+            ) {
+                val errUrl = error?.url ?: ""
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("SSL Certificate Notice")
+                    .setMessage("Is website ($errUrl) ka SSL certificate verify nahi ho paya. Kya aap phir bhi open karna chahte hain?")
+                    .setPositiveButton("Continue Anyway") { _, _ -> handler?.proceed() }
+                    .setNegativeButton("Cancel") { _, _ -> handler?.cancel() }
+                    .show()
+            }
+        }
+
+        popWv.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView?) {
+                try { popWv.destroy() } catch (_: Exception) {}
+                dlg.dismiss()
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                childMsg: android.os.Message?
+            ): Boolean {
+                val t = childMsg?.obj as? WebView.WebViewTransport ?: return false
+                t.webView = popWv
+                childMsg.sendToTarget()
+                return true
+            }
+        }
+
+        popWv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
+            startRealDownload(url, filename, mimetype, userAgent, popWv.url ?: "")
+            if (popWv.url.isNullOrBlank() || popWv.url == "about:blank") {
+                try { popWv.destroy() } catch (_: Exception) {}
+                dlg.dismiss()
+            }
+        }
+
+        root.addView(popWv, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        dlg.setContentView(root)
+        dlg.window?.setLayout(
+            (dm.widthPixels * 0.94).toInt(),
+            (dm.heightPixels * 0.88).toInt()
+        )
+        dlg.setOnDismissListener {
+            try { popWv.destroy() } catch (_: Exception) {}
+        }
+        dlg.show()
+
+        if (resultMsg != null) {
+            val transport = resultMsg.obj as? WebView.WebViewTransport
+            if (transport != null) {
+                transport.webView = popWv
+                resultMsg.sendToTarget()
+            }
+        } else if (!initialUrl.isNullOrBlank()) {
+            popWv.loadUrl(initialUrl, mapOf("DNT" to "1"))
+        }
     }
 
     private fun showHomeForCurrentTab() {
