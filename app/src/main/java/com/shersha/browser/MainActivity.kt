@@ -418,7 +418,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
-                if (!title.isNullOrBlank()) tab.title = title
+                if (!title.isNullOrBlank() && title != "about:blank" && !title.startsWith("file://")) {
+                    tab.title = title
+                }
             }
 
             override fun onPermissionRequest(request: PermissionRequest?) {
@@ -587,6 +589,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                if (url?.startsWith("file://") == true || url == "about:blank") return
                 tab.url = url ?: ""
                 if (tab.url.contains("serviceonline.bihar.gov.in", ignoreCase = true)) {
                     view?.settings?.userAgentString = desktopUa
@@ -908,30 +911,8 @@ class MainActivity : AppCompatActivity() {
         tab.url = liveUrl
 
         if (VideoDetector.isYouTubeWatchUrl(liveUrl)) {
-            val ytId = VideoDetector.extractYouTubeId(liveUrl)
-            if (ytId != null) {
-                Toast.makeText(this, "Fetching YouTube qualities…", Toast.LENGTH_SHORT).show()
-                Thread {
-                    val ytCookies = try { CookieManager.getInstance().getCookie("https://www.youtube.com") } catch (_: Exception) { null }
-                    val ytStreams = VideoDetector.fetchYouTubeStreams(ytId, ytCookies)
-                    val combined = (ytStreams + tab.detectedVideos).distinctBy { it.url }
-                    runOnUiThread {
-                        if (combined.isNotEmpty()) {
-                            presentQualityPicker(tab.title, combined, tab.url)
-                        } else {
-                            AlertDialog.Builder(this)
-                                .setTitle("YouTube Video Download")
-                                .setMessage("Direct stream protected hai. Kya aap Shersha Web Downloader mein khol kar download karna chahenge?")
-                                .setPositiveButton("Open Downloader") { _, _ ->
-                                    openInSnapYt(tab.url)
-                                }
-                                .setNegativeButton("Cancel", null)
-                                .show()
-                        }
-                    }
-                }.start()
-                return
-            }
+            openInSnapYt(liveUrl)
+            return
         }
 
         val videos = tab.detectedVideos.toList()
