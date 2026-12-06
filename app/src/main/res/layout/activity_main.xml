@@ -326,6 +326,18 @@
                         android:text="GitHub"
                         android:textSize="12sp" />
                 </GridLayout>
+
+                <Button
+                    android:id="@+id/btnWatchGoogleAd"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="16dp"
+                    android:backgroundTint="#26FF5500"
+                    android:text="Watch Google Ad • Support Creator"
+                    android:textColor="@color/accent_orange"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
             </LinearLayout>
         </ScrollView>
     </FrameLayout>

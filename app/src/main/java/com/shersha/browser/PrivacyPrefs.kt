@@ -258,6 +258,14 @@ class PrivacyPrefs(context: Context) {
         prefs.edit().putString("downloads_v3_json", arr.toString()).apply()
     }
 
+    var admobRewardedId: String
+        get() = prefs.getString("admob_rewarded_id", "") ?: ""
+        set(value) = prefs.edit().putString("admob_rewarded_id", value.trim()).apply()
+
+    var admobInterstitialId: String
+        get() = prefs.getString("admob_interstitial_id", "") ?: ""
+        set(value) = prefs.edit().putString("admob_interstitial_id", value.trim()).apply()
+
     fun clearDownloads() {
         prefs.edit().putString("downloads_v3_json", "[]").apply()
     }

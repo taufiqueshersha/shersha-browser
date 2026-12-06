@@ -59,6 +59,15 @@ import androidx.core.content.FileProvider
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.gms.ads.AdError
+import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.FullScreenContentCallback
+import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.MobileAds
+import com.google.android.gms.ads.interstitial.InterstitialAd
+import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
+import com.google.android.gms.ads.rewarded.RewardedAd
+import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.shersha.browser.databinding.ActivityMainBinding
 import java.io.File
@@ -138,6 +147,7 @@ class MainActivity : AppCompatActivity() {
 
         mobileUa = WebSettings.getDefaultUserAgent(this).replace("; wv)", ")").replace("; wv", "")
         prefs = PrivacyPrefs(this)
+        try { MobileAds.initialize(this) {} } catch (_: Exception) {}
         requestAppPermissions()
         setupListeners()
         refreshStatsUi()
@@ -263,6 +273,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnQuickYt.setOnClickListener { loadInput("https://m.youtube.com") }
         binding.btnQuickGoogle.setOnClickListener { loadInput("https://www.google.com") }
         binding.btnQuickGithub.setOnClickListener { loadInput("https://github.com") }
+        binding.btnWatchGoogleAd.setOnClickListener { showOnDemandGoogleAd() }
     }
 
     private fun toggleVpnMode() {
@@ -1569,6 +1580,73 @@ class MainActivity : AppCompatActivity() {
         tab.webView.loadDataWithBaseURL("https://shersha.offline/", OfflineGame.buildHtml(retryUrl), "text/html", "UTF-8", null)
     }
 
+    private fun showOnDemandGoogleAd() {
+        val rewardedUnit = prefs.admobRewardedId.ifBlank { getString(R.string.admob_rewarded_id) }
+        val interUnit = prefs.admobInterstitialId.ifBlank { getString(R.string.admob_interstitial_id) }
+        Toast.makeText(this, "Loading Google Ad…", Toast.LENGTH_SHORT).show()
+
+        val req = AdRequest.Builder().build()
+        RewardedAd.load(this, rewardedUnit, req, object : RewardedAdLoadCallback() {
+            override fun onAdLoaded(ad: RewardedAd) {
+                ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+                    override fun onAdFailedToShowFullScreenContent(err: AdError) {
+                        Toast.makeText(this@MainActivity, "Ad error: ${err.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                ad.show(this@MainActivity) {
+                    Toast.makeText(this@MainActivity, "Thanks for supporting Shersha Browser!", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            override fun onAdFailedToLoad(err: LoadAdError) {
+                InterstitialAd.load(this@MainActivity, interUnit, AdRequest.Builder().build(), object : InterstitialAdLoadCallback() {
+                    override fun onAdLoaded(iAd: InterstitialAd) {
+                        iAd.show(this@MainActivity)
+                    }
+
+                    override fun onAdFailedToLoad(iErr: LoadAdError) {
+                        Toast.makeText(this@MainActivity, "Ad ready nahi hai: ${iErr.message}", Toast.LENGTH_SHORT).show()
+                    }
+                })
+            }
+        })
+    }
+
+    private fun showAdMobSettingsDialog() {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 28, 48, 12)
+        }
+        val tvNote = TextView(this).apply {
+            text = "Apna AdMob Rewarded aur Interstitial Ad Unit ID yahan daalein (khali chhodne par test ad chalega). App ID ke liye strings.xml update karein."
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            textSize = 12f
+            setPadding(0, 0, 0, 16)
+        }
+        val etRew = EditText(this).apply {
+            hint = "Rewarded Ad Unit ID (ca-app-pub-...)"
+            setText(prefs.admobRewardedId)
+        }
+        val etInt = EditText(this).apply {
+            hint = "Interstitial Ad Unit ID (ca-app-pub-...)"
+            setText(prefs.admobInterstitialId)
+        }
+        wrap.addView(tvNote)
+        wrap.addView(etRew)
+        wrap.addView(etInt)
+
+        AlertDialog.Builder(this)
+            .setTitle("AdMob Earning IDs")
+            .setView(wrap)
+            .setPositiveButton("Save") { _, _ ->
+                prefs.admobRewardedId = etRew.text.toString()
+                prefs.admobInterstitialId = etInt.text.toString()
+                Toast.makeText(this, "AdMob IDs saved!", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun showHomeForCurrentTab() {
         val tab = currentTab() ?: return
         tab.isHome = true
@@ -1860,6 +1938,14 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowOpenFile).setOnClickListener {
             dialog.dismiss()
             localFileOpenLauncher.launch(arrayOf("application/pdf", "image/*", "video/*"))
+        }
+        view.findViewById<View>(R.id.menuRowWatchAd).setOnClickListener {
+            dialog.dismiss()
+            showOnDemandGoogleAd()
+        }
+        view.findViewById<View>(R.id.menuRowAdSettings).setOnClickListener {
+            dialog.dismiss()
+            showAdMobSettingsDialog()
         }
         view.findViewById<View>(R.id.menuRowOfflineGame).setOnClickListener {
             dialog.dismiss()

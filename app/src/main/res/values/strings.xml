@@ -3,4 +3,8 @@
     <string name="search_hint">Search privately or enter URL…</string>
     <string name="shields_on">Shersha Shields: ON</string>
     <string name="shields_off">Shersha Shields: OFF</string>
+    <!-- Replace with your live AdMob App ID & Ad Unit IDs from admob.google.com -->
+    <string name="admob_app_id">ca-app-pub-3940256099942544~3347511713</string>
+    <string name="admob_rewarded_id">ca-app-pub-3940256099942544/5224354917</string>
+    <string name="admob_interstitial_id">ca-app-pub-3940256099942544/1033173712</string>
 </resources>
