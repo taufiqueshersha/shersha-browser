@@ -2,7 +2,7 @@ package com.shersha.browser
 
 object OfflineGame {
     fun buildHtml(retryUrl: String): String {
-        val safeUrl = retryUrl.replace("'", "").replace(""", "").replace("<", "").replace(">", "")
+        val safeUrl = retryUrl.replace("'", "").replace(34.toChar().toString(), "").replace("<", "").replace(">", "")
         return "" +
             "<!DOCTYPE html><html><head><meta charset='utf-8'>" +
             "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>" +
@@ -25,7 +25,7 @@ object OfflineGame {
             "</style></head><body>" +
             "<div class='hdr'><div><div class='brand'>SHERSHA LION RUNNER</div><div class='sub'>No Internet • Offline Arcade</div></div>" +
             "<div><button class='btn2' id='sndBtn'>Sound: ON</button>" +
-            (if (safeUrl.startsWith("http")) "<button class='btn' onclick="location.href='$safeUrl'">Retry</button>" else "") +
+            (if (safeUrl.startsWith("http")) "<button class='btn' onclick='location.href=\'$safeUrl\''>Retry</button>" else "") +
             "</div></div>" +
             "<div class='hud'><span>SCORE: <b id='sc'>0</b></span><span>BEST: <b id='hi'>0</b></span><span>SPEED: <b id='sp'>1.0x</b></span></div>" +
             "<div id='wrap'><canvas id='c'></canvas>" +
