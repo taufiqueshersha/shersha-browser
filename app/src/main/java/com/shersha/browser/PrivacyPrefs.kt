@@ -234,6 +234,31 @@ class PrivacyPrefs(context: Context) {
     }
 
     @Synchronized
+    @Synchronized
+    fun removeDownload(id: String) {
+        val list = getDownloads().filterNot { it.id == id }
+        val arr = JSONArray()
+        list.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("id", r.id)
+                put("title", r.title)
+                put("url", r.url)
+                put("mime", r.mimeType)
+                put("uri", r.uriString)
+                put("status", r.status)
+                put("progress", r.progress)
+                put("bytes", r.bytesDownloaded)
+                put("total", r.totalBytes)
+                put("paused", r.isPaused)
+                put("done", r.isDone)
+                put("ts", r.timestamp)
+                put("pageUrl", r.pageUrl)
+                put("audioUrl", r.audioUrl)
+            })
+        }
+        prefs.edit().putString("downloads_v3_json", arr.toString()).apply()
+    }
+
     fun clearDownloads() {
         prefs.edit().putString("downloads_v3_json", "[]").apply()
     }

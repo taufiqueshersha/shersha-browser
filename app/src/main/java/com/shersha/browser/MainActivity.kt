@@ -862,6 +862,103 @@ class MainActivity : AppCompatActivity() {
                         startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
                     }
                 }
+                val actionRow = card.findViewById<View>(R.id.dlActionRow)
+                val btnShareDl = card.findViewById<Button>(R.id.btnShareDl)
+                val btnRenameDl = card.findViewById<Button>(R.id.btnRenameDl)
+                val btnDeleteDl = card.findViewById<Button>(R.id.btnDeleteDl)
+
+                actionRow.visibility = if (rec.isDone || rec.isPaused) View.VISIBLE else View.GONE
+                btnShareDl.visibility = if (rec.isDone && rec.uriString.isNotBlank()) View.VISIBLE else View.GONE
+                btnRenameDl.visibility = if (rec.isDone && rec.uriString.isNotBlank()) View.VISIBLE else View.GONE
+
+                btnShareDl.setOnClickListener {
+                    try {
+                        val fileUri = Uri.parse(rec.uriString)
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = rec.mimeType.ifBlank { "*/*" }
+                            putExtra(Intent.EXTRA_STREAM, fileUri)
+                            putExtra(Intent.EXTRA_SUBJECT, rec.title)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(shareIntent, "Share ${rec.title}"))
+                    } catch (e: Exception) {
+                        Toast.makeText(this@MainActivity, "Share failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                btnRenameDl.setOnClickListener {
+                    val input = EditText(this@MainActivity).apply {
+                        setText(rec.title)
+                        setSelection(rec.title.length)
+                        setPadding(40, 28, 40, 28)
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Rename File")
+                        .setView(input)
+                        .setPositiveButton("Rename") { _, _ ->
+                            val rawNew = input.text.toString().trim().replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+                            if (rawNew.isBlank()) return@setPositiveButton
+                            val oldExt = rec.title.substringAfterLast(".", "")
+                            val finalNewName = if (!rawNew.contains(".") && oldExt.isNotBlank()) "$rawNew.$oldExt" else rawNew
+                            var updatedUriStr = rec.uriString
+                            var renamedOk = false
+                            try {
+                                val u = Uri.parse(rec.uriString)
+                                if (u.scheme == "content" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    val cv = android.content.ContentValues().apply {
+                                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, finalNewName)
+                                    }
+                                    val rows = contentResolver.update(u, cv, null, null)
+                                    renamedOk = rows > 0
+                                } else if (u.scheme == "file" && u.path != null) {
+                                    val oldF = java.io.File(u.path!!)
+                                    val newF = java.io.File(oldF.parentFile, finalNewName)
+                                    if (oldF.renameTo(newF)) {
+                                        updatedUriStr = Uri.fromFile(newF).toString()
+                                        renamedOk = true
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                Toast.makeText(this@MainActivity, "Rename error: ${e.message}", Toast.LENGTH_SHORT).show()
+                            }
+                            if (renamedOk) {
+                                prefs.upsertDownload(rec.copy(title = finalNewName, uriString = updatedUriStr))
+                                Toast.makeText(this@MainActivity, "Renamed to $finalNewName", Toast.LENGTH_SHORT).show()
+                                renderList()
+                            } else {
+                                Toast.makeText(this@MainActivity, "Could not rename file", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+
+                btnDeleteDl.setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Permanent Delete?")
+                        .setMessage("Kya aap '${rec.title}' ko phone storage se hamesha ke liye delete karna chahte hain?")
+                        .setPositiveButton("Delete Permanently") { _, _ ->
+                            FileDownloader.pauseDownload(prefs, rec.id)
+                            if (rec.uriString.isNotBlank()) {
+                                try {
+                                    val u = Uri.parse(rec.uriString)
+                                    if (u.scheme == "content") {
+                                        contentResolver.delete(u, null, null)
+                                    } else if (u.scheme == "file" && u.path != null) {
+                                        java.io.File(u.path!!).delete()
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                            try { java.io.File(cacheDir, "hls_parts/${rec.id}").deleteRecursively() } catch (_: Exception) {}
+                            try { java.io.File(cacheDir, "dash_parts/${rec.id}").deleteRecursively() } catch (_: Exception) {}
+                            prefs.removeDownload(rec.id)
+                            Toast.makeText(this@MainActivity, "File permanently deleted", Toast.LENGTH_SHORT).show()
+                            renderList()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+
                 container.addView(card)
             }
         }

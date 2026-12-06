@@ -74,4 +74,47 @@
         android:max="100"
         android:progressTint="@color/accent_orange"
         android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/dlActionRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnShareDl"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:paddingHorizontal="8dp"
+            android:text="Share"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnRenameDl"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:paddingHorizontal="8dp"
+            android:text="Rename"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnDeleteDl"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_weight="1"
+            android:backgroundTint="#33EF4444"
+            android:paddingHorizontal="8dp"
+            android:text="Delete"
+            android:textColor="@color/danger_red"
+            android:textSize="11sp" />
+    </LinearLayout>
 </LinearLayout>
