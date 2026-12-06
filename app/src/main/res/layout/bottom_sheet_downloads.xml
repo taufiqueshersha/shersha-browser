@@ -31,12 +31,53 @@
             android:textStyle="bold" />
 
         <Button
+            android:id="@+id/btnSelectAllDl"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Select All"
+            android:textColor="@color/accent_orange" />
+
+        <Button
             android:id="@+id/btnClearDownloads"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Clear List"
             android:textColor="@color/danger_red" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/dlMultiBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/bg_stat_card"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="8dp"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btnShareSelectedDl"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:text="Share (0)"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnDeleteSelectedDl"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:backgroundTint="#33EF4444"
+            android:text="Delete (0)"
+            android:textColor="@color/danger_red"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <ScrollView

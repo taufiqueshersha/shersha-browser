@@ -43,6 +43,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -765,8 +766,20 @@ class MainActivity : AppCompatActivity() {
 
         val titleTv = sheetView.findViewById<TextView>(R.id.tvDownloadsTitle)
         val container = sheetView.findViewById<LinearLayout>(R.id.downloadsListContainer)
+        val btnSelectAll = sheetView.findViewById<Button>(R.id.btnSelectAllDl)
         val btnClear = sheetView.findViewById<Button>(R.id.btnClearDownloads)
         val btnFolder = sheetView.findViewById<Button>(R.id.btnOpenSystemDownloads)
+        val multiBar = sheetView.findViewById<View>(R.id.dlMultiBar)
+        val btnShareSel = sheetView.findViewById<Button>(R.id.btnShareSelectedDl)
+        val btnDeleteSel = sheetView.findViewById<Button>(R.id.btnDeleteSelectedDl)
+        val selectedIds = mutableSetOf<String>()
+
+        fun updateMultiBar() {
+            val count = selectedIds.size
+            multiBar.visibility = if (count > 0) View.VISIBLE else View.GONE
+            btnShareSel.text = "Share ($count)"
+            btnDeleteSel.text = "Delete ($count)"
+        }
 
         val handler = Handler(Looper.getMainLooper())
 
@@ -862,6 +875,13 @@ class MainActivity : AppCompatActivity() {
                         startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
                     }
                 }
+                val cbSelect = card.findViewById<CheckBox>(R.id.cbDlSelect)
+                cbSelect.setOnCheckedChangeListener(null)
+                cbSelect.isChecked = selectedIds.contains(rec.id)
+                cbSelect.setOnCheckedChangeListener { _, isChecked ->
+                    if (isChecked) selectedIds.add(rec.id) else selectedIds.remove(rec.id)
+                    updateMultiBar()
+                }
                 val actionRow = card.findViewById<View>(R.id.dlActionRow)
                 val btnShareDl = card.findViewById<Button>(R.id.btnShareDl)
                 val btnRenameDl = card.findViewById<Button>(R.id.btnRenameDl)
@@ -912,7 +932,7 @@ class MainActivity : AppCompatActivity() {
                                     renamedOk = rows > 0
                                 } else if (u.scheme == "file" && u.path != null) {
                                     val oldF = java.io.File(u.path!!)
-                                    val newF = java.io.File(oldF.parentFile, finalNewName)
+                                    val newF = java.io.File(oldF.parentFile!!, finalNewName)
                                     if (oldF.renameTo(newF)) {
                                         updatedUriStr = Uri.fromFile(newF).toString()
                                         renamedOk = true
@@ -970,6 +990,69 @@ class MainActivity : AppCompatActivity() {
                     handler.postDelayed(this, 1000)
                 }
             }
+        }
+
+        btnSelectAll.setOnClickListener {
+            val all = prefs.getDownloads()
+            if (selectedIds.size == all.size && all.isNotEmpty()) {
+                selectedIds.clear()
+                btnSelectAll.text = "Select All"
+            } else {
+                selectedIds.clear()
+                all.forEach { selectedIds.add(it.id) }
+                btnSelectAll.text = "Unselect"
+            }
+            updateMultiBar()
+            renderList()
+        }
+
+        btnShareSel.setOnClickListener {
+            val uris = ArrayList<Uri>()
+            prefs.getDownloads().filter { selectedIds.contains(it.id) && it.isDone && it.uriString.isNotBlank() }
+                .forEach { uris.add(Uri.parse(it.uriString)) }
+            if (uris.isEmpty()) {
+                Toast.makeText(this, "Select completed files to share", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            try {
+                val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "*/*"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(shareIntent, "Share ${uris.size} Files"))
+            } catch (e: Exception) {
+                Toast.makeText(this, "Share failed: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnDeleteSel.setOnClickListener {
+            val targets = prefs.getDownloads().filter { selectedIds.contains(it.id) }
+            if (targets.isEmpty()) return@setOnClickListener
+            AlertDialog.Builder(this)
+                .setTitle("Permanent Delete (${targets.size} files)?")
+                .setMessage("Kya aap selected ${targets.size} files ko phone storage se hamesha ke liye delete karna chahte hain?")
+                .setPositiveButton("Delete All") { _, _ ->
+                    targets.forEach { rec ->
+                        FileDownloader.pauseDownload(prefs, rec.id)
+                        if (rec.uriString.isNotBlank()) {
+                            try {
+                                val u = Uri.parse(rec.uriString)
+                                if (u.scheme == "content") contentResolver.delete(u, null, null)
+                                else if (u.scheme == "file" && u.path != null) java.io.File(u.path!!).delete()
+                            } catch (_: Exception) {}
+                        }
+                        try { java.io.File(cacheDir, "hls_parts/${rec.id}").deleteRecursively() } catch (_: Exception) {}
+                        try { java.io.File(cacheDir, "dash_parts/${rec.id}").deleteRecursively() } catch (_: Exception) {}
+                        prefs.removeDownload(rec.id)
+                    }
+                    selectedIds.clear()
+                    updateMultiBar()
+                    renderList()
+                    Toast.makeText(this, "Selected files permanently deleted", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         }
 
         btnClear.setOnClickListener {
