@@ -557,8 +557,16 @@ class MainActivity : AppCompatActivity() {
                     val desc = error?.description?.toString() ?: ""
                     if (code == -1 || desc.contains("ERR_ABORTED", ignoreCase = true)) return
                     val failedUrl = request.url?.toString() ?: tab.url
+                    val isOffline = !isNetworkConnected() ||
+                        desc.contains("ERR_INTERNET_DISCONNECTED", ignoreCase = true) ||
+                        desc.contains("ERR_ADDRESS_UNREACHABLE", ignoreCase = true) ||
+                        desc.contains("ERR_NETWORK_CHANGED", ignoreCase = true)
                     runOnUiThread {
                         binding.swipeRefresh.isRefreshing = false
+                        if (isOffline) {
+                            launchOfflineGame(failedUrl)
+                            return@runOnUiThread
+                        }
                         AlertDialog.Builder(this@MainActivity)
                             .setTitle("Website Open Nahi Ho Rahi")
                             .setMessage("$failedUrl load nahi ho payi. Kya aap Shersha VPN / Proxy se kholna chahte hain?")
@@ -1541,6 +1549,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isNetworkConnected(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun launchOfflineGame(retryUrl: String) {
+        val tab = currentTab() ?: return
+        tab.isHome = false
+        binding.homeDashboard.visibility = View.GONE
+        tab.title = "Shersha Lion Runner"
+        binding.etUrl.setText(if (retryUrl.isNotBlank()) retryUrl else "Shersha Offline Game")
+        tab.webView.loadDataWithBaseURL("https://shersha.offline/", OfflineGame.buildHtml(retryUrl), "text/html", "UTF-8", null)
+    }
+
     private fun showHomeForCurrentTab() {
         val tab = currentTab() ?: return
         tab.isHome = true
@@ -1832,6 +1860,10 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowOpenFile).setOnClickListener {
             dialog.dismiss()
             localFileOpenLauncher.launch(arrayOf("application/pdf", "image/*", "video/*"))
+        }
+        view.findViewById<View>(R.id.menuRowOfflineGame).setOnClickListener {
+            dialog.dismiss()
+            launchOfflineGame("")
         }
         view.findViewById<View>(R.id.menuRowSavePage).setOnClickListener {
             dialog.dismiss()
