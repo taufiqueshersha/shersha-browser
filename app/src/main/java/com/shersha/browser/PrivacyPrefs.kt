@@ -234,7 +234,6 @@ class PrivacyPrefs(context: Context) {
     }
 
     @Synchronized
-    @Synchronized
     fun removeDownload(id: String) {
         val list = getDownloads().filterNot { it.id == id }
         val arr = JSONArray()
