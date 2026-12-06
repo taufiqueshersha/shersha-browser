@@ -35,6 +35,10 @@ object AdBlocker {
         "analytics.js", "gtag/js", "fbevents.js", "pagead/viewthroughconversion"
     )
 
+    private val whitelistedHosts = hashSetOf(
+        "admob.google.com", "apps.admob.com", "adssettings.google.com"
+    )
+
     fun isBlocked(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val lower = url.lowercase()
@@ -45,6 +49,7 @@ object AdBlocker {
         }
 
         if (host.isNotEmpty()) {
+            if (whitelistedHosts.contains(host)) return false
             if (blockedHosts.contains(host)) return true
             val parts = host.split(".")
             for (i in 1 until parts.size - 1) {

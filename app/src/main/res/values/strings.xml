@@ -5,6 +5,6 @@
     <string name="shields_off">Shersha Shields: OFF</string>
     <!-- Replace with your live AdMob App ID & Ad Unit IDs from admob.google.com -->
     <string name="admob_app_id">ca-app-pub-1468065579951478~4791859224</string>
-    <string name="admob_rewarded_id">ca-app-pub-1468065579951478/9911102770</string>
+    <string name="admob_rewarded_id">ca-app-pub-1468065579951478/2832744441</string>
     <string name="admob_interstitial_id">ca-app-pub-1468065579951478/9911102770</string>
 </resources>
