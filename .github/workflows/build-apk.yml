@@ -33,26 +33,25 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
-      - name: Decode Release Keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+      - name: Build Signed Release APK (if Keystore Secret set)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          echo "$KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
-
-      - name: Build Signed Release APK
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
-        env:
           KEYSTORE_PATH: release-keystore.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease --no-daemon
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
+            if [ -s app/release-keystore.jks ]; then
+              gradle assembleRelease --no-daemon
+            fi
+          fi
 
       - name: Upload Shersha Browser Release APK
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: Shersha-Browser-Release-APK
           path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: ignore
           retention-days: 30
