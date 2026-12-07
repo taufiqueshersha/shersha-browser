@@ -45,6 +45,10 @@ class PrivacyPrefs(context: Context) {
         get() = prefs.getBoolean("had_active_adblock_pass", false)
         set(value) = prefs.edit().putBoolean("had_active_adblock_pass", value).apply()
 
+    var lastCrashLog: String
+        get() = prefs.getString("last_crash_log", "") ?: ""
+        set(value) = prefs.edit().putString("last_crash_log", value).apply()
+
     var httpsOnly: Boolean
         get() = prefs.getBoolean("https_only", true)
         set(value) = prefs.edit().putBoolean("https_only", value).apply()

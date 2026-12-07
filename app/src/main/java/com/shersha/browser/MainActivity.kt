@@ -178,6 +178,26 @@ class MainActivity : AppCompatActivity() {
 
         mobileUa = WebSettings.getDefaultUserAgent(this).replace("; wv)", ")").replace("; wv", "")
         prefs = PrivacyPrefs(this)
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                prefs.lastCrashLog = android.util.Log.getStackTraceString(e).take(3500)
+            } catch (_: Exception) {}
+            prevHandler?.uncaughtException(t, e)
+        }
+        val crashLog = prefs.lastCrashLog
+        if (crashLog.isNotBlank()) {
+            prefs.lastCrashLog = ""
+            AlertDialog.Builder(this)
+                .setTitle("Last Crash Report")
+                .setMessage(crashLog.take(1200))
+                .setPositiveButton("Copy") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Crash", crashLog))
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        }
         try { MobileAds.initialize(this) {} } catch (_: Exception) {}
         requestAppPermissions()
         setupListeners()
@@ -585,7 +605,15 @@ class MainActivity : AppCompatActivity() {
                 error: android.net.http.SslError?
             ) {
                 val errUrl = error?.url ?: tab.url
+                if (errUrl.contains(".gov.in", true) || errUrl.contains(".nic.in", true)) {
+                    handler?.proceed()
+                    return
+                }
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        handler?.cancel()
+                        return@runOnUiThread
+                    }
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("SSL Certificate Notice")
                         .setMessage("Is website ($errUrl) ka SSL certificate verify nahi ho paya. Kya aap phir bhi open karna chahte hain?")
@@ -593,6 +621,17 @@ class MainActivity : AppCompatActivity() {
                         .setNegativeButton("Cancel") { _, _ -> handler?.cancel() }
                         .show()
                 }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, "Page reloaded safely", Toast.LENGTH_SHORT).show()
+                    showHomeForCurrentTab()
+                }
+                return true
             }
 
             override fun onReceivedError(
@@ -648,9 +687,6 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (url?.startsWith("file://") == true || url == "about:blank") return
                 tab.url = url ?: ""
-                if (isAutoDesktopSite(tab.url)) {
-                    view?.settings?.userAgentString = desktopUa
-                }
                 tab.isMediaPlaying = false
                 tab.detectedVideos.clear()
                 if (currentTab() == tab) {
@@ -792,7 +828,7 @@ class MainActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             saveFormData = false
         }
-        wv.setInitialScale(if (prefs.desktopMode) 45 else 0)
+        wv.setInitialScale(0)
     }
 
     private fun startRealDownload(
@@ -2072,13 +2108,12 @@ class MainActivity : AppCompatActivity() {
         tab.isHome = false
         tab.url = url
         binding.homeDashboard.visibility = View.GONE
-        if (url.contains("serviceonline.bihar.gov.in", ignoreCase = true)) {
+        if (isAutoDesktopSite(url)) {
             tab.webView.settings.userAgentString = desktopUa
-            tab.webView.setInitialScale(45)
         } else {
             tab.webView.settings.userAgentString = if (prefs.desktopMode) desktopUa else mobileUa
-            tab.webView.setInitialScale(if (prefs.desktopMode) 45 else 0)
         }
+        tab.webView.setInitialScale(0)
         tab.webView.loadUrl(url, mapOf("DNT" to "1"))
     }
 
