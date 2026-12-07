@@ -89,6 +89,8 @@ class MainActivity : AppCompatActivity() {
     private var lastStatsUiMs = 0L
     private var pendingSnapYtUrl: String? = null
     private var isExpiryAdShowing = false
+    private var isActivityForeground = false
+    private var lastAutoAdShownMs = System.currentTimeMillis()
     private var appOpenShownThisSession = false
     private var bannerAdView: AdView? = null
     private var activeNativeAd: NativeAd? = null
@@ -96,6 +98,12 @@ class MainActivity : AppCompatActivity() {
     private val passTickerRunnable = object : Runnable {
         override fun run() {
             syncAdBlockPassState(triggerExpiryAd = true)
+            val now = System.currentTimeMillis()
+            val adBlockActive = prefs.shieldsEnabled && prefs.adBlockUnlockUntilMs > now
+            if (isActivityForeground && !adBlockActive && !isExpiryAdShowing && (now - lastAutoAdShownMs >= 60_000L)) {
+                lastAutoAdShownMs = now
+                showAutoMinuteInterstitialAd()
+            }
             passHandler.postDelayed(this, 15_000L)
         }
     }
@@ -1609,7 +1617,8 @@ class MainActivity : AppCompatActivity() {
     private fun grantAdBlockReward() {
         val now = System.currentTimeMillis()
         val nextCount = prefs.premiumAdCount + 1
-        if (nextCount >= 10) {
+        lastAutoAdShownMs = now
+        if (nextCount >= 240) {
             prefs.premiumAdCount = 0
             prefs.adBlockUnlockUntilMs = now + 24L * 60L * 60L * 1000L
             prefs.shieldsEnabled = true
@@ -1621,7 +1630,7 @@ class MainActivity : AppCompatActivity() {
             prefs.adBlockUnlockUntilMs = base + 5L * 60L * 1000L
             prefs.shieldsEnabled = true
             prefs.hadActivePass = true
-            Toast.makeText(this, "AdBlocker ON (5 Min) • Premium: $nextCount/10 Ads", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "AdBlocker ON (5 Min) • Premium: $nextCount/240 Ads", Toast.LENGTH_LONG).show()
         }
         refreshStatsUi()
         currentTab()?.let { if (!it.isHome) it.webView.reload() }
@@ -1755,9 +1764,24 @@ class MainActivity : AppCompatActivity() {
         binding.adNativeContainer.visibility = if (!passActive && binding.adNativeContainer.childCount > 0) View.VISIBLE else View.GONE
     }
 
+    private fun showAutoMinuteInterstitialAd() {
+        if (isExpiryAdShowing || !isActivityForeground) return
+        isExpiryAdShowing = true
+        val interUnits = rotatedPool(
+            listOf(
+                prefs.admobInterstitialId.ifBlank { getString(R.string.admob_interstitial_id) },
+                getString(R.string.admob_interstitial_id_2),
+                getString(R.string.admob_interstitial_id_3)
+            ),
+            (System.currentTimeMillis() / 60_000L).toInt()
+        )
+        tryInterstitialUnits(interUnits, 0, grantRewardOnDismiss = false, isExpiry = true, reloadOnDismiss = false)
+    }
+
     private fun showExpiryInterstitialAd() {
         if (isExpiryAdShowing) return
         isExpiryAdShowing = true
+        lastAutoAdShownMs = System.currentTimeMillis()
         val interUnits = rotatedPool(
             listOf(
                 prefs.admobInterstitialId.ifBlank { getString(R.string.admob_interstitial_id) },
@@ -1766,7 +1790,7 @@ class MainActivity : AppCompatActivity() {
             ),
             prefs.premiumAdCount
         )
-        tryInterstitialUnits(interUnits, 0, grantRewardOnDismiss = false, isExpiry = true)
+        tryInterstitialUnits(interUnits, 0, grantRewardOnDismiss = false, isExpiry = true, reloadOnDismiss = true)
     }
 
     private fun showOnDemandGoogleAd() {
@@ -1797,7 +1821,7 @@ class MainActivity : AppCompatActivity() {
         )
         tryRewardedUnits(rewardedUnits, 0) {
             tryRewardedInterstitialUnits(rewInterUnits, 0) {
-                tryInterstitialUnits(interUnits, 0, grantRewardOnDismiss = true, isExpiry = false)
+                tryInterstitialUnits(interUnits, 0, grantRewardOnDismiss = true, isExpiry = false, reloadOnDismiss = false)
             }
         }
     }
@@ -1853,7 +1877,13 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun tryInterstitialUnits(units: List<String>, idx: Int, grantRewardOnDismiss: Boolean, isExpiry: Boolean) {
+    private fun tryInterstitialUnits(
+        units: List<String>,
+        idx: Int,
+        grantRewardOnDismiss: Boolean,
+        isExpiry: Boolean,
+        reloadOnDismiss: Boolean
+    ) {
         if (idx >= units.size) {
             if (isExpiry) isExpiryAdShowing = false
             else Toast.makeText(this, "Ad abhi ready nahi hai, thodi der baad try karein", Toast.LENGTH_SHORT).show()
@@ -1863,9 +1893,10 @@ class MainActivity : AppCompatActivity() {
             override fun onAdLoaded(iAd: InterstitialAd) {
                 iAd.fullScreenContentCallback = object : FullScreenContentCallback() {
                     override fun onAdDismissedFullScreenContent() {
+                        lastAutoAdShownMs = System.currentTimeMillis()
                         if (isExpiry) {
                             isExpiryAdShowing = false
-                            currentTab()?.let { if (!it.isHome) it.webView.reload() }
+                            if (reloadOnDismiss) currentTab()?.let { if (!it.isHome) it.webView.reload() }
                         } else if (grantRewardOnDismiss) {
                             grantAdBlockReward()
                         }
@@ -1877,7 +1908,7 @@ class MainActivity : AppCompatActivity() {
                 iAd.show(this@MainActivity)
             }
             override fun onAdFailedToLoad(err: LoadAdError) {
-                tryInterstitialUnits(units, idx + 1, grantRewardOnDismiss, isExpiry)
+                tryInterstitialUnits(units, idx + 1, grantRewardOnDismiss, isExpiry, reloadOnDismiss)
             }
         })
     }
@@ -1992,12 +2023,12 @@ class MainActivity : AppCompatActivity() {
         binding.btnWatchGoogleAd.text = if (until > now && prefs.shieldsEnabled) {
             val remMin = ((until - now) / 60000L).coerceAtLeast(1L)
             if (remMin >= 60L) {
-                "AdBlock ON (${remMin / 60L}h ${remMin % 60L}m) • Premium ${prefs.premiumAdCount}/10"
+                "AdBlock ON (${remMin / 60L}h ${remMin % 60L}m) • Premium ${prefs.premiumAdCount}/240"
             } else {
-                "AdBlock ON (${remMin}m) • Watch Ad (${prefs.premiumAdCount}/10)"
+                "AdBlock ON (${remMin}m) • Watch Ad (${prefs.premiumAdCount}/240)"
             }
         } else {
-            "Watch Ad • 5m AdBlock | 10 Ads = 24h (${prefs.premiumAdCount}/10)"
+            "Watch Ad • 5m AdBlock | 240 Ads = 24h (${prefs.premiumAdCount}/240)"
         }
         refreshHomeAdContainersVisibility()
     }
@@ -2568,8 +2599,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityForeground = true
         BackgroundPlayService.stop(this)
         syncAdBlockPassState(triggerExpiryAd = true)
+    }
+
+    override fun onPause() {
+        isActivityForeground = false
+        super.onPause()
     }
 
     @Deprecated("Deprecated in Java")
