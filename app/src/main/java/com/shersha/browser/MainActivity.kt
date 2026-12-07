@@ -648,7 +648,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (url?.startsWith("file://") == true || url == "about:blank") return
                 tab.url = url ?: ""
-                if (tab.url.contains("serviceonline.bihar.gov.in", ignoreCase = true)) {
+                if (isAutoDesktopSite(tab.url)) {
                     view?.settings?.userAgentString = desktopUa
                 }
                 tab.isMediaPlaying = false
@@ -679,7 +679,7 @@ class MainActivity : AppCompatActivity() {
                 if (prefs.backgroundPlayEnabled) {
                     view?.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
                 }
-                if (prefs.desktopMode || url?.contains("serviceonline.bihar.gov.in", ignoreCase = true) == true) {
+                if (prefs.desktopMode || isAutoDesktopSite(url)) {
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
                 view?.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
@@ -1509,7 +1509,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (!url.isNullOrBlank()) {
                     tvTitle.text = url
-                    if (url.contains("serviceonline.bihar.gov.in", true)) {
+                    if (isAutoDesktopSite(url)) {
                         view?.settings?.userAgentString = desktopUa
                     }
                 }
@@ -1518,7 +1518,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 try { CookieManager.getInstance().flush() } catch (_: Exception) {}
                 if (!view?.title.isNullOrBlank()) tvTitle.text = view?.title
-                if (prefs.desktopMode || url?.contains("serviceonline.bihar.gov.in", true) == true) {
+                if (prefs.desktopMode || isAutoDesktopSite(url)) {
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
                 if (url?.contains("snapyt.app", true) == true && !pendingSnapYtUrl.isNullOrBlank()) {
@@ -1596,6 +1596,12 @@ class MainActivity : AppCompatActivity() {
         } else if (!initialUrl.isNullOrBlank()) {
             popWv.loadUrl(initialUrl, mapOf("DNT" to "1"))
         }
+    }
+
+    private fun isAutoDesktopSite(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return isAutoDesktopSite(url) ||
+            url.contains("smartpds.nic.in", ignoreCase = true)
     }
 
     private fun isNetworkConnected(): Boolean {
@@ -2041,7 +2047,7 @@ class MainActivity : AppCompatActivity() {
             prefs.getSearchUrl(raw)
         }
 
-        if (prefs.httpsOnly && url.startsWith("http://")) {
+        if (prefs.httpsOnly && url.startsWith("http://") && !url.contains(".gov.in", true) && !url.contains(".nic.in", true)) {
             url = url.replaceFirst("http://", "https://")
             prefs.totalHttpsUpgrades++
         }
