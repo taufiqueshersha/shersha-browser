@@ -30,8 +30,20 @@ class PrivacyPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("shersha_prefs", Context.MODE_PRIVATE)
 
     var shieldsEnabled: Boolean
-        get() = prefs.getBoolean("shields_enabled", true)
+        get() = prefs.getBoolean("shields_enabled", false)
         set(value) = prefs.edit().putBoolean("shields_enabled", value).apply()
+
+    var adBlockUnlockUntilMs: Long
+        get() = prefs.getLong("adblock_unlock_until_ms", 0L)
+        set(value) = prefs.edit().putLong("adblock_unlock_until_ms", value).apply()
+
+    var premiumAdCount: Int
+        get() = prefs.getInt("premium_ad_count", 0)
+        set(value) = prefs.edit().putInt("premium_ad_count", value).apply()
+
+    var hadActivePass: Boolean
+        get() = prefs.getBoolean("had_active_adblock_pass", false)
+        set(value) = prefs.edit().putBoolean("had_active_adblock_pass", value).apply()
 
     var httpsOnly: Boolean
         get() = prefs.getBoolean("https_only", true)

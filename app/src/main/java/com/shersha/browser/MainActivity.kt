@@ -78,6 +78,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: PrivacyPrefs
     private var lastStatsUiMs = 0L
     private var pendingSnapYtUrl: String? = null
+    private var isExpiryAdShowing = false
+    private val passHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val passTickerRunnable = object : Runnable {
+        override fun run() {
+            syncAdBlockPassState(triggerExpiryAd = true)
+            passHandler.postDelayed(this, 15_000L)
+        }
+    }
     private val tabs = MediaKeepAlive.activeTabs
     private var currentTabIndex: Int
         get() = MediaKeepAlive.activeIndex
@@ -150,7 +158,9 @@ class MainActivity : AppCompatActivity() {
         try { MobileAds.initialize(this) {} } catch (_: Exception) {}
         requestAppPermissions()
         setupListeners()
+        syncAdBlockPassState(triggerExpiryAd = false)
         refreshStatsUi()
+        passHandler.postDelayed(passTickerRunnable, 15_000L)
 
         val incomingUri = intent?.data
         val incomingUrl = intent?.dataString
@@ -625,6 +635,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 binding.swipeRefresh.isRefreshing = false
+                syncAdBlockPassState(triggerExpiryAd = true)
                 if (!url.isNullOrBlank() && !tab.isHome) prefs.addHistory(tab.title, url)
                 if (url?.contains("snapyt.app", ignoreCase = true) == true && !pendingSnapYtUrl.isNullOrBlank()) {
                     val ytTarget = pendingSnapYtUrl!!
@@ -1580,6 +1591,72 @@ class MainActivity : AppCompatActivity() {
         tab.webView.loadDataWithBaseURL("https://shersha.offline/", OfflineGame.buildHtml(retryUrl), "text/html", "UTF-8", null)
     }
 
+    private fun grantAdBlockReward() {
+        val now = System.currentTimeMillis()
+        val nextCount = prefs.premiumAdCount + 1
+        if (nextCount >= 10) {
+            prefs.premiumAdCount = 0
+            prefs.adBlockUnlockUntilMs = now + 24L * 60L * 60L * 1000L
+            prefs.shieldsEnabled = true
+            prefs.hadActivePass = true
+            Toast.makeText(this, "Premium Unlocked! 24 Hours ke liye AdBlocker ON!", Toast.LENGTH_LONG).show()
+        } else {
+            prefs.premiumAdCount = nextCount
+            val base = maxOf(now, prefs.adBlockUnlockUntilMs)
+            prefs.adBlockUnlockUntilMs = base + 5L * 60L * 1000L
+            prefs.shieldsEnabled = true
+            prefs.hadActivePass = true
+            Toast.makeText(this, "AdBlocker ON (5 Min) • Premium: $nextCount/10 Ads", Toast.LENGTH_LONG).show()
+        }
+        refreshStatsUi()
+        currentTab()?.let { if (!it.isHome) it.webView.reload() }
+    }
+
+    private fun syncAdBlockPassState(triggerExpiryAd: Boolean) {
+        val now = System.currentTimeMillis()
+        val until = prefs.adBlockUnlockUntilMs
+        if (until > now) {
+            if (!prefs.shieldsEnabled || !prefs.hadActivePass) {
+                prefs.shieldsEnabled = true
+                prefs.hadActivePass = true
+                refreshStatsUi()
+            }
+        } else if (prefs.hadActivePass || prefs.shieldsEnabled || until > 0L) {
+            val expiredNow = prefs.hadActivePass
+            prefs.hadActivePass = false
+            prefs.shieldsEnabled = false
+            prefs.adBlockUnlockUntilMs = 0L
+            refreshStatsUi()
+            if (expiredNow && triggerExpiryAd && !isExpiryAdShowing) {
+                Toast.makeText(this, "AdBlocker time khatam! Ads wapas chalu ho gaye.", Toast.LENGTH_LONG).show()
+                showExpiryInterstitialAd()
+            }
+        }
+    }
+
+    private fun showExpiryInterstitialAd() {
+        if (isExpiryAdShowing) return
+        isExpiryAdShowing = true
+        val interUnit = prefs.admobInterstitialId.ifBlank { getString(R.string.admob_interstitial_id) }
+        InterstitialAd.load(this, interUnit, AdRequest.Builder().build(), object : InterstitialAdLoadCallback() {
+            override fun onAdLoaded(iAd: InterstitialAd) {
+                iAd.fullScreenContentCallback = object : FullScreenContentCallback() {
+                    override fun onAdDismissedFullScreenContent() {
+                        isExpiryAdShowing = false
+                        currentTab()?.let { if (!it.isHome) it.webView.reload() }
+                    }
+                    override fun onAdFailedToShowFullScreenContent(err: AdError) {
+                        isExpiryAdShowing = false
+                    }
+                }
+                iAd.show(this@MainActivity)
+            }
+            override fun onAdFailedToLoad(err: LoadAdError) {
+                isExpiryAdShowing = false
+            }
+        })
+    }
+
     private fun showOnDemandGoogleAd() {
         val rewardedUnit = prefs.admobRewardedId.ifBlank { getString(R.string.admob_rewarded_id) }
         val interUnit = prefs.admobInterstitialId.ifBlank { getString(R.string.admob_interstitial_id) }
@@ -1588,19 +1665,29 @@ class MainActivity : AppCompatActivity() {
         val req = AdRequest.Builder().build()
         RewardedAd.load(this, rewardedUnit, req, object : RewardedAdLoadCallback() {
             override fun onAdLoaded(ad: RewardedAd) {
+                var rewarded = false
                 ad.fullScreenContentCallback = object : FullScreenContentCallback() {
                     override fun onAdFailedToShowFullScreenContent(err: AdError) {
                         Toast.makeText(this@MainActivity, "Ad error: ${err.message}", Toast.LENGTH_SHORT).show()
                     }
+                    override fun onAdDismissedFullScreenContent() {
+                        if (rewarded) refreshStatsUi()
+                    }
                 }
                 ad.show(this@MainActivity) {
-                    Toast.makeText(this@MainActivity, "Thanks for supporting Shersha Browser!", Toast.LENGTH_SHORT).show()
+                    rewarded = true
+                    grantAdBlockReward()
                 }
             }
 
             override fun onAdFailedToLoad(err: LoadAdError) {
                 InterstitialAd.load(this@MainActivity, interUnit, AdRequest.Builder().build(), object : InterstitialAdLoadCallback() {
                     override fun onAdLoaded(iAd: InterstitialAd) {
+                        iAd.fullScreenContentCallback = object : FullScreenContentCallback() {
+                            override fun onAdDismissedFullScreenContent() {
+                                grantAdBlockReward()
+                            }
+                        }
                         iAd.show(this@MainActivity)
                     }
 
@@ -1717,6 +1804,18 @@ class MainActivity : AppCompatActivity() {
         binding.btnShields.setColorFilter(ContextCompat.getColor(this, shieldTint))
         val vpnTint = if (prefs.vpnProxyMode) R.color.shield_green else R.color.text_secondary
         binding.btnVpnToggle.setColorFilter(ContextCompat.getColor(this, vpnTint))
+        val now = System.currentTimeMillis()
+        val until = prefs.adBlockUnlockUntilMs
+        binding.btnWatchGoogleAd.text = if (until > now && prefs.shieldsEnabled) {
+            val remMin = ((until - now) / 60000L).coerceAtLeast(1L)
+            if (remMin >= 60L) {
+                "AdBlock ON (${remMin / 60L}h ${remMin % 60L}m) • Premium ${prefs.premiumAdCount}/10"
+            } else {
+                "AdBlock ON (${remMin}m) • Watch Ad (${prefs.premiumAdCount}/10)"
+            }
+        } else {
+            "Watch Ad • 5m AdBlock | 10 Ads = 24h (${prefs.premiumAdCount}/10)"
+        }
     }
 
     private fun showShieldsBottomSheet() {
@@ -1741,6 +1840,15 @@ class MainActivity : AppCompatActivity() {
         swExit.isChecked = prefs.clearOnExit
 
         swAd.setOnCheckedChangeListener { _, checked ->
+            if (checked && prefs.adBlockUnlockUntilMs <= System.currentTimeMillis()) {
+                swAd.isChecked = false
+                prefs.shieldsEnabled = false
+                refreshStatsUi()
+                Toast.makeText(this, "AdBlocker ON karne ke liye 1 Rewarded Ad dekhen (5 Min)", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+                showOnDemandGoogleAd()
+                return@setOnCheckedChangeListener
+            }
             prefs.shieldsEnabled = checked
             refreshStatsUi()
             tab?.let { if (!it.isHome) it.webView.reload() }
@@ -2277,6 +2385,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         BackgroundPlayService.stop(this)
+        syncAdBlockPassState(triggerExpiryAd = true)
     }
 
     @Deprecated("Deprecated in Java")
@@ -2292,6 +2401,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        passHandler.removeCallbacks(passTickerRunnable)
         persistSession()
         val tab = currentTab()
         val keepPlaying = prefs.backgroundPlayEnabled && tab != null && !tab.isHome && tab.isMediaPlaying
