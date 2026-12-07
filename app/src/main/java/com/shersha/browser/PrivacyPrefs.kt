@@ -49,6 +49,10 @@ class PrivacyPrefs(context: Context) {
         get() = prefs.getString("last_crash_log", "") ?: ""
         set(value) = prefs.edit().putString("last_crash_log", value).apply()
 
+    var lastLaunchClean: Boolean
+        get() = prefs.getBoolean("last_launch_clean", true)
+        set(value) = prefs.edit().putBoolean("last_launch_clean", value).commit()
+
     var httpsOnly: Boolean
         get() = prefs.getBoolean("https_only", true)
         set(value) = prefs.edit().putBoolean("https_only", value).apply()

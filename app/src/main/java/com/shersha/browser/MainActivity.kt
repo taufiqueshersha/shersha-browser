@@ -185,27 +185,33 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {}
             prevHandler?.uncaughtException(t, e)
         }
+        val wasCleanLaunch = prefs.lastLaunchClean
+        prefs.lastLaunchClean = false
+        passHandler.postDelayed({ prefs.lastLaunchClean = true }, 3500L)
+
         val crashLog = prefs.lastCrashLog
         if (crashLog.isNotBlank()) {
             prefs.lastCrashLog = ""
-            AlertDialog.Builder(this)
-                .setTitle("Last Crash Report")
-                .setMessage(crashLog.take(1200))
-                .setPositiveButton("Copy") { _, _ ->
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Crash", crashLog))
-                }
-                .setNegativeButton("Close", null)
-                .show()
+            try {
+                AlertDialog.Builder(this)
+                    .setTitle("Last Crash Report")
+                    .setMessage(crashLog.take(1200))
+                    .setPositiveButton("Copy") { _, _ ->
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Crash", crashLog))
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            } catch (_: Throwable) {}
         }
-        try { MobileAds.initialize(this) {} } catch (_: Exception) {}
-        requestAppPermissions()
+        try { MobileAds.initialize(this) {} } catch (_: Throwable) {}
+        try { requestAppPermissions() } catch (_: Throwable) {}
         setupListeners()
-        syncAdBlockPassState(triggerExpiryAd = false)
+        try { syncAdBlockPassState(triggerExpiryAd = false) } catch (_: Throwable) {}
         wasNetworkConnected = isNetworkConnected()
-        registerNetworkMonitor()
-        setupHomeBannerAndNativeAds()
-        loadAndShowAppOpenAdIfEligible()
+        try { registerNetworkMonitor() } catch (_: Throwable) {}
+        try { setupHomeBannerAndNativeAds() } catch (_: Throwable) {}
+        try { loadAndShowAppOpenAdIfEligible() } catch (_: Throwable) {}
         refreshStatsUi()
         passHandler.postDelayed(passTickerRunnable, 15_000L)
 
@@ -223,7 +229,7 @@ class MainActivity : AppCompatActivity() {
         } else if (!incomingUrl.isNullOrBlank()) {
             createNewTab(isPrivate = true, initialUrl = incomingUrl)
         } else {
-            val savedTabs = if (!prefs.clearOnExit) prefs.getSessionTabs() else emptyList()
+            val savedTabs = if (!prefs.clearOnExit && wasCleanLaunch && crashLog.isBlank()) prefs.getSessionTabs() else emptyList()
             if (savedTabs.isNotEmpty()) {
                 val targetIdx = prefs.getSessionActiveIndex().coerceIn(0, savedTabs.size - 1)
                 savedTabs.forEach { (u, isHome) ->
@@ -382,7 +388,6 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(isPrivate: Boolean): Pair<WebView, BrowserTab> {
         val wv = WebView(MutableContextWrapper(this))
-        wv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         val tab = BrowserTab(
             webView = wv,
             title = if (isPrivate) "Private Tab" else "Standard Tab",
@@ -2114,7 +2119,11 @@ class MainActivity : AppCompatActivity() {
             tab.webView.settings.userAgentString = if (prefs.desktopMode) desktopUa else mobileUa
         }
         tab.webView.setInitialScale(0)
-        tab.webView.loadUrl(url, mapOf("DNT" to "1"))
+        if (url.contains(".gov.in", true) || url.contains(".nic.in", true)) {
+            tab.webView.loadUrl(url)
+        } else {
+            tab.webView.loadUrl(url, mapOf("DNT" to "1"))
+        }
     }
 
     private fun updateHttpsIcon(url: String) {
@@ -2693,6 +2702,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         isActivityForeground = false
+        prefs.lastLaunchClean = true
         persistSession()
         super.onPause()
         val tab = currentTab()
