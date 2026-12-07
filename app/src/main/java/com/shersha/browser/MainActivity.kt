@@ -2576,6 +2576,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        isActivityForeground = false
         persistSession()
         super.onPause()
         val tab = currentTab()
@@ -2602,11 +2603,6 @@ class MainActivity : AppCompatActivity() {
         isActivityForeground = true
         BackgroundPlayService.stop(this)
         syncAdBlockPassState(triggerExpiryAd = true)
-    }
-
-    override fun onPause() {
-        isActivityForeground = false
-        super.onPause()
     }
 
     @Deprecated("Deprecated in Java")
