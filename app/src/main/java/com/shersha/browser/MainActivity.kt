@@ -60,14 +60,24 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.gms.ads.AdError
+import com.google.android.gms.ads.AdListener
+import com.google.android.gms.ads.AdLoader
 import com.google.android.gms.ads.AdRequest
+import com.google.android.gms.ads.AdSize
+import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
 import com.google.android.gms.ads.MobileAds
+import com.google.android.gms.ads.appopen.AppOpenAd
 import com.google.android.gms.ads.interstitial.InterstitialAd
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
+import com.google.android.gms.ads.nativead.MediaView
+import com.google.android.gms.ads.nativead.NativeAd
+import com.google.android.gms.ads.nativead.NativeAdView
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
+import com.google.android.gms.ads.rewardedinterstitial.RewardedInterstitialAd
+import com.google.android.gms.ads.rewardedinterstitial.RewardedInterstitialAdLoadCallback
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.shersha.browser.databinding.ActivityMainBinding
 import java.io.File
@@ -79,6 +89,9 @@ class MainActivity : AppCompatActivity() {
     private var lastStatsUiMs = 0L
     private var pendingSnapYtUrl: String? = null
     private var isExpiryAdShowing = false
+    private var appOpenShownThisSession = false
+    private var bannerAdView: AdView? = null
+    private var activeNativeAd: NativeAd? = null
     private val passHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val passTickerRunnable = object : Runnable {
         override fun run() {
@@ -159,6 +172,8 @@ class MainActivity : AppCompatActivity() {
         requestAppPermissions()
         setupListeners()
         syncAdBlockPassState(triggerExpiryAd = false)
+        setupHomeBannerAndNativeAds()
+        loadAndShowAppOpenAdIfEligible()
         refreshStatsUi()
         passHandler.postDelayed(passTickerRunnable, 15_000L)
 
@@ -1634,11 +1649,91 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun loadAndShowAppOpenAdIfEligible() {
+        if (appOpenShownThisSession) return
+        if (prefs.shieldsEnabled && prefs.adBlockUnlockUntilMs > System.currentTimeMillis()) return
+        val appOpenUnit = getString(R.string.admob_app_open_id)
+        AppOpenAd.load(this, appOpenUnit, AdRequest.Builder().build(), object : AppOpenAd.AppOpenAdLoadCallback() {
+            override fun onAdLoaded(ad: AppOpenAd) {
+                if (appOpenShownThisSession || isFinishing || isDestroyed) return
+                if (prefs.shieldsEnabled && prefs.adBlockUnlockUntilMs > System.currentTimeMillis()) return
+                appOpenShownThisSession = true
+                ad.show(this@MainActivity)
+            }
+            override fun onAdFailedToLoad(err: LoadAdError) {}
+        })
+    }
+
+    private fun setupHomeBannerAndNativeAds() {
+        try {
+            val adView = AdView(this).apply {
+                adUnitId = getString(R.string.admob_banner_id)
+                setAdSize(AdSize.BANNER)
+            }
+            bannerAdView = adView
+            binding.adBannerContainer.removeAllViews()
+            binding.adBannerContainer.addView(adView)
+            adView.loadAd(AdRequest.Builder().build())
+        } catch (_: Exception) {}
+
+        try {
+            val nativeUnit = getString(R.string.admob_native_id)
+            val adLoader = AdLoader.Builder(this, nativeUnit)
+                .forNativeAd { nativeAd ->
+                    if (isDestroyed) {
+                        nativeAd.destroy()
+                        return@forNativeAd
+                    }
+                    activeNativeAd?.destroy()
+                    activeNativeAd = nativeAd
+                    val adView = LayoutInflater.from(this@MainActivity)
+                        .inflate(R.layout.native_ad_card, binding.adNativeContainer, false) as NativeAdView
+                    val headline = adView.findViewById<TextView>(R.id.ad_headline)
+                    val body = adView.findViewById<TextView>(R.id.ad_body)
+                    val cta = adView.findViewById<Button>(R.id.ad_call_to_action)
+                    val icon = adView.findViewById<ImageView>(R.id.ad_app_icon)
+                    val media = adView.findViewById<MediaView>(R.id.ad_media)
+
+                    headline.text = nativeAd.headline ?: ""
+                    body.text = nativeAd.body ?: ""
+                    cta.text = nativeAd.callToAction ?: "Open"
+                    if (nativeAd.icon != null) {
+                        icon.setImageDrawable(nativeAd.icon?.drawable)
+                        icon.visibility = View.VISIBLE
+                    } else {
+                        icon.visibility = View.GONE
+                    }
+                    adView.headlineView = headline
+                    adView.bodyView = body
+                    adView.callToActionView = cta
+                    adView.iconView = icon
+                    adView.mediaView = media
+                    adView.setNativeAd(nativeAd)
+
+                    binding.adNativeContainer.removeAllViews()
+                    binding.adNativeContainer.addView(adView)
+                    refreshHomeAdContainersVisibility()
+                }
+                .withAdListener(object : AdListener() {
+                    override fun onAdFailedToLoad(err: LoadAdError) {}
+                })
+                .build()
+            adLoader.loadAd(AdRequest.Builder().build())
+        } catch (_: Exception) {}
+    }
+
+    private fun refreshHomeAdContainersVisibility() {
+        val passActive = prefs.shieldsEnabled && prefs.adBlockUnlockUntilMs > System.currentTimeMillis()
+        binding.adBannerContainer.visibility = if (!passActive && binding.adBannerContainer.childCount > 0) View.VISIBLE else View.GONE
+        binding.adNativeContainer.visibility = if (!passActive && binding.adNativeContainer.childCount > 0) View.VISIBLE else View.GONE
+    }
+
     private fun showExpiryInterstitialAd() {
         if (isExpiryAdShowing) return
         isExpiryAdShowing = true
-        val interUnit = prefs.admobInterstitialId.ifBlank { getString(R.string.admob_interstitial_id) }
-        InterstitialAd.load(this, interUnit, AdRequest.Builder().build(), object : InterstitialAdLoadCallback() {
+        val interUnit1 = prefs.admobInterstitialId.ifBlank { getString(R.string.admob_interstitial_id) }
+        val interUnit2 = getString(R.string.admob_interstitial_id_2)
+        InterstitialAd.load(this, interUnit1, AdRequest.Builder().build(), object : InterstitialAdLoadCallback() {
             override fun onAdLoaded(iAd: InterstitialAd) {
                 iAd.fullScreenContentCallback = object : FullScreenContentCallback() {
                     override fun onAdDismissedFullScreenContent() {
@@ -1652,14 +1747,32 @@ class MainActivity : AppCompatActivity() {
                 iAd.show(this@MainActivity)
             }
             override fun onAdFailedToLoad(err: LoadAdError) {
-                isExpiryAdShowing = false
+                InterstitialAd.load(this@MainActivity, interUnit2, AdRequest.Builder().build(), object : InterstitialAdLoadCallback() {
+                    override fun onAdLoaded(iAd2: InterstitialAd) {
+                        iAd2.fullScreenContentCallback = object : FullScreenContentCallback() {
+                            override fun onAdDismissedFullScreenContent() {
+                                isExpiryAdShowing = false
+                                currentTab()?.let { if (!it.isHome) it.webView.reload() }
+                            }
+                            override fun onAdFailedToShowFullScreenContent(err2: AdError) {
+                                isExpiryAdShowing = false
+                            }
+                        }
+                        iAd2.show(this@MainActivity)
+                    }
+                    override fun onAdFailedToLoad(err2: LoadAdError) {
+                        isExpiryAdShowing = false
+                    }
+                })
             }
         })
     }
 
     private fun showOnDemandGoogleAd() {
         val rewardedUnit = prefs.admobRewardedId.ifBlank { getString(R.string.admob_rewarded_id) }
-        val interUnit = prefs.admobInterstitialId.ifBlank { getString(R.string.admob_interstitial_id) }
+        val rewardedInterUnit = getString(R.string.admob_rewarded_interstitial_id)
+        val interUnit1 = prefs.admobInterstitialId.ifBlank { getString(R.string.admob_interstitial_id) }
+        val interUnit2 = getString(R.string.admob_interstitial_id_2)
         Toast.makeText(this, "Loading Google Ad…", Toast.LENGTH_SHORT).show()
 
         val req = AdRequest.Builder().build()
@@ -1681,18 +1794,47 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onAdFailedToLoad(err: LoadAdError) {
-                InterstitialAd.load(this@MainActivity, interUnit, AdRequest.Builder().build(), object : InterstitialAdLoadCallback() {
-                    override fun onAdLoaded(iAd: InterstitialAd) {
-                        iAd.fullScreenContentCallback = object : FullScreenContentCallback() {
+                RewardedInterstitialAd.load(this@MainActivity, rewardedInterUnit, AdRequest.Builder().build(), object : RewardedInterstitialAdLoadCallback() {
+                    override fun onAdLoaded(riAd: RewardedInterstitialAd) {
+                        var rewarded = false
+                        riAd.fullScreenContentCallback = object : FullScreenContentCallback() {
                             override fun onAdDismissedFullScreenContent() {
-                                grantAdBlockReward()
+                                if (rewarded) refreshStatsUi()
                             }
                         }
-                        iAd.show(this@MainActivity)
+                        riAd.show(this@MainActivity) {
+                            rewarded = true
+                            grantAdBlockReward()
+                        }
                     }
 
-                    override fun onAdFailedToLoad(iErr: LoadAdError) {
-                        Toast.makeText(this@MainActivity, "Ad ready nahi hai: ${iErr.message}", Toast.LENGTH_SHORT).show()
+                    override fun onAdFailedToLoad(riErr: LoadAdError) {
+                        InterstitialAd.load(this@MainActivity, interUnit1, AdRequest.Builder().build(), object : InterstitialAdLoadCallback() {
+                            override fun onAdLoaded(iAd: InterstitialAd) {
+                                iAd.fullScreenContentCallback = object : FullScreenContentCallback() {
+                                    override fun onAdDismissedFullScreenContent() {
+                                        grantAdBlockReward()
+                                    }
+                                }
+                                iAd.show(this@MainActivity)
+                            }
+
+                            override fun onAdFailedToLoad(iErr: LoadAdError) {
+                                InterstitialAd.load(this@MainActivity, interUnit2, AdRequest.Builder().build(), object : InterstitialAdLoadCallback() {
+                                    override fun onAdLoaded(iAd2: InterstitialAd) {
+                                        iAd2.fullScreenContentCallback = object : FullScreenContentCallback() {
+                                            override fun onAdDismissedFullScreenContent() {
+                                                grantAdBlockReward()
+                                            }
+                                        }
+                                        iAd2.show(this@MainActivity)
+                                    }
+                                    override fun onAdFailedToLoad(iErr2: LoadAdError) {
+                                        Toast.makeText(this@MainActivity, "Ad ready nahi hai: ${iErr2.message}", Toast.LENGTH_SHORT).show()
+                                    }
+                                })
+                            }
+                        })
                     }
                 })
             }
@@ -1816,6 +1958,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             "Watch Ad • 5m AdBlock | 10 Ads = 24h (${prefs.premiumAdCount}/10)"
         }
+        refreshHomeAdContainersVisibility()
     }
 
     private fun showShieldsBottomSheet() {
@@ -2402,6 +2545,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         passHandler.removeCallbacks(passTickerRunnable)
+        try { bannerAdView?.destroy() } catch (_: Exception) {}
+        try { activeNativeAd?.destroy() } catch (_: Exception) {}
         persistSession()
         val tab = currentTab()
         val keepPlaying = prefs.backgroundPlayEnabled && tab != null && !tab.isHome && tab.isMediaPlaying

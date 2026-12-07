@@ -7,4 +7,9 @@
     <string name="admob_app_id">ca-app-pub-1468065579951478~4791859224</string>
     <string name="admob_rewarded_id">ca-app-pub-1468065579951478/2832744441</string>
     <string name="admob_interstitial_id">ca-app-pub-1468065579951478/9911102770</string>
+    <string name="admob_rewarded_interstitial_id">ca-app-pub-1468065579951478/3487972689</string>
+    <string name="admob_interstitial_id_2">ca-app-pub-1468065579951478/1391971587</string>
+    <string name="admob_native_id">ca-app-pub-1468065579951478/2505742702</string>
+    <string name="admob_app_open_id">ca-app-pub-1468065579951478/1544335622</string>
+    <string name="admob_banner_id">ca-app-pub-1468065579951478/1352763931</string>
 </resources>

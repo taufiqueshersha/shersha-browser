@@ -338,6 +338,21 @@
                     android:textColor="@color/accent_orange"
                     android:textSize="13sp"
                     android:textStyle="bold" />
+
+                <FrameLayout
+                    android:id="@+id/adBannerContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:gravity="center"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/adNativeContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:visibility="gone" />
             </LinearLayout>
         </ScrollView>
     </FrameLayout>
