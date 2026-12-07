@@ -51,7 +51,7 @@ class PrivacyPrefs(context: Context) {
 
     var lastLaunchClean: Boolean
         get() = prefs.getBoolean("last_launch_clean", true)
-        set(value) = prefs.edit().putBoolean("last_launch_clean", value).commit()
+        set(value) { prefs.edit().putBoolean("last_launch_clean", value).commit() }
 
     var httpsOnly: Boolean
         get() = prefs.getBoolean("https_only", true)
