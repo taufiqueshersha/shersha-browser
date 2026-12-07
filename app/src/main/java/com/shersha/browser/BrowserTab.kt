@@ -9,6 +9,9 @@ data class BrowserTab(
     var url: String = "",
     var isPrivate: Boolean = true,
     var isHome: Boolean = true,
+    var isOfflineGame: Boolean = false,
+    var autoOfflineTriggered: Boolean = false,
+    var lastOnlineUrl: String = "",
     var blockedCount: Int = 0,
     var isMediaPlaying: Boolean = false,
     val detectedVideos: MutableList<DetectedVideo> = mutableListOf()

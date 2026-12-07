@@ -90,6 +90,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingSnapYtUrl: String? = null
     private var isExpiryAdShowing = false
     private var isActivityForeground = false
+    private var wasNetworkConnected = true
+    private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private var lastAutoAdShownMs = System.currentTimeMillis()
     private var appOpenShownThisSession = false
     private var bannerAdView: AdView? = null
@@ -180,6 +182,8 @@ class MainActivity : AppCompatActivity() {
         requestAppPermissions()
         setupListeners()
         syncAdBlockPassState(triggerExpiryAd = false)
+        wasNetworkConnected = isNetworkConnected()
+        registerNetworkMonitor()
         setupHomeBannerAndNativeAds()
         loadAndShowAppOpenAdIfEligible()
         refreshStatsUi()
@@ -608,7 +612,7 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread {
                         binding.swipeRefresh.isRefreshing = false
                         if (isOffline) {
-                            launchOfflineGame(failedUrl)
+                            launchOfflineGame(failedUrl, autoTriggered = true)
                             return@runOnUiThread
                         }
                         AlertDialog.Builder(this@MainActivity)
@@ -1605,9 +1609,70 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun launchOfflineGame(retryUrl: String) {
+    private fun registerNetworkMonitor() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    passHandler.postDelayed({ restoreFromAutoOfflineIfNeeded() }, 900L)
+                }
+                override fun onCapabilitiesChanged(
+                    network: android.net.Network,
+                    caps: android.net.NetworkCapabilities
+                ) {
+                    if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        passHandler.postDelayed({ restoreFromAutoOfflineIfNeeded() }, 900L)
+                    }
+                }
+                override fun onLost(network: android.net.Network) {
+                    passHandler.postDelayed({ handleNetworkLostIfNeeded() }, 600L)
+                }
+                override fun onUnavailable() {
+                    passHandler.postDelayed({ handleNetworkLostIfNeeded() }, 600L)
+                }
+            }
+            networkCallback = cb
+            cm.registerDefaultNetworkCallback(cb)
+        } catch (_: Exception) {}
+    }
+
+    private fun handleNetworkLostIfNeeded() {
+        if (isNetworkConnected()) return
+        wasNetworkConnected = false
+        val tab = currentTab() ?: return
+        if (!tab.isHome && !tab.isOfflineGame && isActivityForeground) {
+            val resumeUrl = tab.url.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: ""
+            launchOfflineGame(resumeUrl, autoTriggered = true)
+            Toast.makeText(this, "Internet band ho gaya — Shersha Lion Runner shuru!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun restoreFromAutoOfflineIfNeeded() {
+        if (!isNetworkConnected()) return
+        wasNetworkConnected = true
+        val tab = currentTab() ?: return
+        if (tab.isOfflineGame && tab.autoOfflineTriggered) {
+            tab.isOfflineGame = false
+            tab.autoOfflineTriggered = false
+            val target = tab.lastOnlineUrl
+            tab.lastOnlineUrl = ""
+            if (target.isNotBlank()) {
+                Toast.makeText(this, "Internet wapas aa gaya! Browser resume ho raha hai…", Toast.LENGTH_SHORT).show()
+                loadInput(target)
+            } else {
+                showHomeForCurrentTab()
+            }
+        }
+    }
+
+    private fun launchOfflineGame(retryUrl: String, autoTriggered: Boolean = false) {
         val tab = currentTab() ?: return
         tab.isHome = false
+        tab.isOfflineGame = true
+        tab.autoOfflineTriggered = autoTriggered
+        if (retryUrl.startsWith("http://") || retryUrl.startsWith("https://")) {
+            tab.lastOnlineUrl = retryUrl
+        }
         binding.homeDashboard.visibility = View.GONE
         tab.title = "Shersha Lion Runner"
         binding.etUrl.setText(if (retryUrl.isNotBlank()) retryUrl else "Shersha Offline Game")
@@ -1951,6 +2016,8 @@ class MainActivity : AppCompatActivity() {
     private fun showHomeForCurrentTab() {
         val tab = currentTab() ?: return
         tab.isHome = true
+        tab.isOfflineGame = false
+        tab.autoOfflineTriggered = false
         tab.isMediaPlaying = false
         binding.homeDashboard.visibility = View.VISIBLE
         binding.etUrl.setText("")
@@ -1981,6 +2048,14 @@ class MainActivity : AppCompatActivity() {
 
         if (prefs.desktopMode && url.contains("://m.")) {
             url = url.replace("://m.", "://www.")
+        }
+
+        tab.isOfflineGame = false
+        tab.autoOfflineTriggered = false
+
+        if (!isNetworkConnected()) {
+            launchOfflineGame(url, autoTriggered = true)
+            return
         }
 
         if (prefs.vpnProxyMode && url.startsWith("http")) {
@@ -2603,6 +2678,7 @@ class MainActivity : AppCompatActivity() {
         isActivityForeground = true
         BackgroundPlayService.stop(this)
         syncAdBlockPassState(triggerExpiryAd = true)
+        restoreFromAutoOfflineIfNeeded()
     }
 
     @Deprecated("Deprecated in Java")
@@ -2619,6 +2695,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         passHandler.removeCallbacks(passTickerRunnable)
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            networkCallback?.let { cm.unregisterNetworkCallback(it) }
+        } catch (_: Exception) {}
         try { bannerAdView?.destroy() } catch (_: Exception) {}
         try { activeNativeAd?.destroy() } catch (_: Exception) {}
         persistSession()
