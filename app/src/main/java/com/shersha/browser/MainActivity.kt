@@ -744,7 +744,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
                 view?.setBackgroundColor(if (isGovPage) Color.WHITE else Color.TRANSPARENT)
-                if (prefs.desktopMode || isAutoDesktopSite(tab.url)) {
+                if (!isGovPage && (prefs.desktopMode || isAutoDesktopSite(tab.url))) {
                     view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
                 }
                 tab.isMediaPlaying = false
@@ -772,14 +772,18 @@ class MainActivity : AppCompatActivity() {
                 if (prefs.shieldsEnabled && !isGovSite) {
                     view?.evaluateJavascript(AdBlocker.COSMETIC_HIDE_JS, null)
                 }
-                if (prefs.backgroundPlayEnabled) {
+                if (!isGovSite && prefs.backgroundPlayEnabled) {
                     view?.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
                 }
                 if (prefs.desktopMode || isAutoDesktopSite(url)) {
-                    view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
+                    if (!isGovSite) {
+                        view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
+                    }
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
-                view?.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
+                if (!isGovSite) {
+                    view?.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
+                }
                 if (currentTab() == tab) updateVideoButtonUi()
             }
         }
