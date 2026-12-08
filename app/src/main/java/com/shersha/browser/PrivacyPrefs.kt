@@ -53,6 +53,10 @@ class PrivacyPrefs(context: Context) {
         get() = prefs.getBoolean("last_launch_clean", true)
         set(value) { prefs.edit().putBoolean("last_launch_clean", value).commit() }
 
+    var couponRedeemed: String
+        get() = prefs.getString("coupon_redeemed", "") ?: ""
+        set(value) = prefs.edit().putString("coupon_redeemed", value).apply()
+
     var httpsOnly: Boolean
         get() = prefs.getBoolean("https_only", true)
         set(value) = prefs.edit().putBoolean("https_only", value).apply()

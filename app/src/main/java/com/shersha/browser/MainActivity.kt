@@ -692,6 +692,14 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (url?.startsWith("file://") == true || url == "about:blank") return
                 tab.url = url ?: ""
+                val isGovPage = tab.url.contains(".gov.in", true) || tab.url.contains(".nic.in", true)
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                    WebSettingsCompat.setAlgorithmicDarkeningAllowed(
+                        view?.settings ?: tab.webView.settings,
+                        if (isGovPage) false else prefs.forceDarkPages
+                    )
+                }
+                view?.setBackgroundColor(if (isGovPage) Color.WHITE else Color.TRANSPARENT)
                 tab.isMediaPlaying = false
                 tab.detectedVideos.clear()
                 if (currentTab() == tab) {
@@ -2025,6 +2033,50 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun showCouponRedeemDialog() {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 28, 48, 12)
+        }
+        val tvNote = TextView(this).apply {
+            text = if (prefs.couponRedeemed.isNotBlank() && prefs.adBlockUnlockUntilMs > System.currentTimeMillis()) {
+                "Active VIP Coupon: ${prefs.couponRedeemed} (All Ads Blocked)"
+            } else {
+                "Coupon Code daalein — verify hone par 1 Year ke liye sabhi Ads (Banner, Native, Interstitial, Web Ads) block ho jayenge."
+            }
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            textSize = 12f
+            setPadding(0, 0, 0, 16)
+        }
+        val etCoupon = EditText(this).apply {
+            hint = "Enter Coupon Code"
+        }
+        wrap.addView(tvNote)
+        wrap.addView(etCoupon)
+
+        AlertDialog.Builder(this)
+            .setTitle("Redeem Coupon Code")
+            .setView(wrap)
+            .setPositiveButton("Verify & Activate") { _, _ ->
+                val code = etCoupon.text.toString().trim()
+                if (code.equals("Taufique Shersha 2027", ignoreCase = true)) {
+                    val now = System.currentTimeMillis()
+                    prefs.couponRedeemed = "Taufique Shersha 2027"
+                    prefs.adBlockUnlockUntilMs = now + 365L * 24L * 60L * 60L * 1000L
+                    prefs.shieldsEnabled = true
+                    prefs.hadActivePass = true
+                    lastAutoAdShownMs = now
+                    refreshStatsUi()
+                    currentTab()?.let { if (!it.isHome) it.webView.reload() }
+                    Toast.makeText(this, "Coupon Verified! 1 Year ke liye sabhi Ads Block ho gaye!", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Invalid Coupon Code!", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun showAdMobSettingsDialog() {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2119,7 +2171,15 @@ class MainActivity : AppCompatActivity() {
             tab.webView.settings.userAgentString = if (prefs.desktopMode) desktopUa else mobileUa
         }
         tab.webView.setInitialScale(0)
-        if (url.contains(".gov.in", true) || url.contains(".nic.in", true)) {
+        val isGovLoad = url.contains(".gov.in", true) || url.contains(".nic.in", true)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(
+                tab.webView.settings,
+                if (isGovLoad) false else prefs.forceDarkPages
+            )
+        }
+        tab.webView.setBackgroundColor(if (isGovLoad) Color.WHITE else Color.TRANSPARENT)
+        if (isGovLoad) {
             tab.webView.loadUrl(url)
         } else {
             tab.webView.loadUrl(url, mapOf("DNT" to "1"))
@@ -2147,7 +2207,10 @@ class MainActivity : AppCompatActivity() {
         val until = prefs.adBlockUnlockUntilMs
         binding.btnWatchGoogleAd.text = if (until > now && prefs.shieldsEnabled) {
             val remMin = ((until - now) / 60000L).coerceAtLeast(1L)
-            if (remMin >= 60L) {
+            if (remMin >= 60L * 24L) {
+                val days = (remMin / (60L * 24L)).coerceAtLeast(1L)
+                "AdBlock ON (${days}d) • 1 Year VIP Pass Active"
+            } else if (remMin >= 60L) {
                 "AdBlock ON (${remMin / 60L}h ${remMin % 60L}m) • Premium ${prefs.premiumAdCount}/240"
             } else {
                 "AdBlock ON (${remMin}m) • Watch Ad (${prefs.premiumAdCount}/240)"
@@ -2394,6 +2457,10 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowAdSettings).setOnClickListener {
             dialog.dismiss()
             showAdMobSettingsDialog()
+        }
+        view.findViewById<View>(R.id.menuRowCoupon).setOnClickListener {
+            dialog.dismiss()
+            showCouponRedeemDialog()
         }
         view.findViewById<View>(R.id.menuRowOfflineGame).setOnClickListener {
             dialog.dismiss()
