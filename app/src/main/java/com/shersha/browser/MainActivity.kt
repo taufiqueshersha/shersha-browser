@@ -765,6 +765,19 @@ class MainActivity : AppCompatActivity() {
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
                 view?.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
+                if (url?.contains("smartpds.nic.in", true) == true && currentTab() == tab) {
+                    view?.postDelayed({
+                        if (currentTab() == tab && !tab.isHome && tab.url.contains("smartpds.nic.in", true)) {
+                            view.evaluateJavascript("(function(){return document.body?document.body.innerText.trim().length:0;})()") { res ->
+                                val len = res?.trim()?.toIntOrNull() ?: 1
+                                if (len == 0) {
+                                    Toast.makeText(this@MainActivity, "Opening SmartPDS in Chrome Engine…", Toast.LENGTH_SHORT).show()
+                                    openInCustomTab(tab.url)
+                                }
+                            }
+                        }
+                    }, 2500L)
+                }
                 if (currentTab() == tab) updateVideoButtonUi()
             }
         }
@@ -1692,6 +1705,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openInCustomTab(url: String) {
+        try {
+            val params = androidx.browser.customtabs.CustomTabColorSchemeParams.Builder()
+                .setToolbarColor(ContextCompat.getColor(this, R.color.bg_surface))
+                .build()
+            val cti = androidx.browser.customtabs.CustomTabsIntent.Builder()
+                .setDefaultColorSchemeParams(params)
+                .setShowTitle(true)
+                .build()
+            cti.launchUrl(this, Uri.parse(url))
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Browser nahi mila", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun isAutoDesktopSite(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         return url.contains("serviceonline.bihar.gov.in", ignoreCase = true) ||
@@ -2514,11 +2546,7 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowChromeEngine).setOnClickListener {
             dialog.dismiss()
             if (tab != null && !tab.isHome && tab.url.startsWith("http")) {
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(tab.url)))
-                } catch (_: Exception) {
-                    Toast.makeText(this, "External browser nahi mila", Toast.LENGTH_SHORT).show()
-                }
+                openInCustomTab(tab.url)
             } else {
                 Toast.makeText(this, "Pehle koi website open karein", Toast.LENGTH_SHORT).show()
             }
