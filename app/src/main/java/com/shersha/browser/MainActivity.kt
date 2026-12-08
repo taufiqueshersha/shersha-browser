@@ -1641,7 +1641,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun isAutoDesktopSite(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
-        return isAutoDesktopSite(url) ||
+        return url.contains("serviceonline.bihar.gov.in", ignoreCase = true) ||
             url.contains("smartpds.nic.in", ignoreCase = true)
     }
 
