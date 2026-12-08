@@ -116,7 +116,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var mobileUa: String
     private val desktopUa =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var cameraPhotoUri: Uri? = null
@@ -435,6 +435,9 @@ class MainActivity : AppCompatActivity() {
 
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, prefs.forceDarkPages)
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet())
         }
 
         val cm = CookieManager.getInstance()
@@ -1336,10 +1339,11 @@ class MainActivity : AppCompatActivity() {
 
         val topBg = if (tab.isPrivate) R.color.private_bg else R.color.bg_surface
         binding.topBar.setBackgroundColor(ContextCompat.getColor(this, topBg))
+        val desktopTag = if (!tab.isHome && (prefs.desktopMode || isAutoDesktopSite(tab.url))) " • Desktop" else ""
         binding.tvModeBadge.text = if (tab.isPrivate) {
-            "Private Tab • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"} • BG Play"
+            "Private$desktopTag • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
         } else {
-            "Standard Tab • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"} • BG Play"
+            "Standard$desktopTag • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
         }
         updateHttpsIcon(tab.url)
         updateVideoButtonUi()
@@ -2165,11 +2169,11 @@ class MainActivity : AppCompatActivity() {
         tab.isHome = false
         tab.url = url
         binding.homeDashboard.visibility = View.GONE
-        if (isAutoDesktopSite(url)) {
-            tab.webView.settings.userAgentString = desktopUa
-        } else {
-            tab.webView.settings.userAgentString = if (prefs.desktopMode) desktopUa else mobileUa
-        }
+        val useDesktop = isAutoDesktopSite(url) || prefs.desktopMode
+        tab.webView.settings.userAgentString = if (useDesktop) desktopUa else mobileUa
+        tab.webView.settings.useWideViewPort = true
+        tab.webView.settings.loadWithOverviewMode = true
+        tab.webView.settings.textZoom = 100
         tab.webView.setInitialScale(0)
         val isGovLoad = url.contains(".gov.in", true) || url.contains(".nic.in", true)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {

@@ -459,6 +459,6 @@ object VideoDetector {
         "if(document.querySelector('frameset')||!document.head)return;" +
         "var m=document.querySelector('meta[name=viewport]');" +
         "if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}" +
-        "m.content='width=1280, initial-scale=0.35, user-scalable=yes';" +
+        "m.content='width=1280, user-scalable=yes';" +
         "}catch(e){}})();"
 }
