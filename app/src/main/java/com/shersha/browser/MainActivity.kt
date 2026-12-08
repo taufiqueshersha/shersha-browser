@@ -858,7 +858,7 @@ class MainActivity : AppCompatActivity() {
             loadWithOverviewMode = true
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             userAgentString = if (prefs.desktopMode) desktopUa else mobileUa
             @Suppress("DEPRECATION")
             saveFormData = false
@@ -2488,6 +2488,18 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowOfflineGame).setOnClickListener {
             dialog.dismiss()
             launchOfflineGame("")
+        }
+        view.findViewById<View>(R.id.menuRowChromeEngine).setOnClickListener {
+            dialog.dismiss()
+            if (tab != null && !tab.isHome && tab.url.startsWith("http")) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(tab.url)))
+                } catch (_: Exception) {
+                    Toast.makeText(this, "External browser nahi mila", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Toast.makeText(this, "Pehle koi website open karein", Toast.LENGTH_SHORT).show()
+            }
         }
         view.findViewById<View>(R.id.menuRowSavePage).setOnClickListener {
             dialog.dismiss()
