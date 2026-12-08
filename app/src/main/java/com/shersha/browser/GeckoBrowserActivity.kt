@@ -78,7 +78,10 @@ class GeckoBrowserActivity : AppCompatActivity() {
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
             imeOptions = EditorInfo.IME_ACTION_GO
-            setBackgroundColor(ContextCompat.getColor(this@GeckoBrowserActivity, R.color.bg_card))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(ContextCompat.getColor(this@GeckoBrowserActivity, R.color.bg_card))
+                cornerRadius = 36f
+            }
             setPadding(24, 14, 24, 14)
             setOnEditorActionListener { _, actionId, event ->
                 if (actionId == EditorInfo.IME_ACTION_GO ||
@@ -106,6 +109,11 @@ class GeckoBrowserActivity : AppCompatActivity() {
                     GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
                 } else {
                     GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                }
+                session.settings.viewportMode = if (desktopMode) {
+                    GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                } else {
+                    GeckoSessionSettings.VIEWPORT_MODE_MOBILE
                 }
                 text = if (desktopMode) "PC" else "MOB"
                 Toast.makeText(
@@ -156,6 +164,7 @@ class GeckoBrowserActivity : AppCompatActivity() {
 
         val settings = GeckoSessionSettings.Builder()
             .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_DESKTOP)
+            .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_DESKTOP)
             .allowJavascript(true)
             .useTrackingProtection(false)
             .build()
