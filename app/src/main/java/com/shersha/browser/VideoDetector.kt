@@ -453,6 +453,15 @@ object VideoDetector {
 
     const val READER_MODE_JS = "(function(){try{if(document.getElementById('__shershaReader')){document.getElementById('__shershaReader').remove();return;}var title=document.title||'Reading Mode';var src=document.querySelector('article')||document.querySelector('main')||document.body;var paras=src.querySelectorAll('h1,h2,h3,p,li,blockquote');var wrap=document.createElement('div');wrap.id='__shershaReader';wrap.style.cssText='position:fixed;inset:0;z-index:999999;background:#0F111A;color:#E8ECF4;overflow-y:auto;padding:24px 20px 80px;font-family:Georgia,serif;font-size:18px;line-height:1.7;';var bar=document.createElement('div');bar.style.cssText='display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;padding-bottom:10px;border-bottom:1px solid #2C3147;font-family:sans-serif;font-size:13px;';var lbl=document.createElement('span');lbl.style.cssText='color:#FF5500;font-weight:bold;';lbl.textContent='Shersha Reading Mode';var btn=document.createElement('button');btn.textContent='Exit';btn.style.cssText='background:#222638;color:#fff;border:none;padding:6px 14px;border-radius:16px;';btn.onclick=function(){wrap.remove();};bar.appendChild(lbl);bar.appendChild(btn);wrap.appendChild(bar);var h1=document.createElement('h1');h1.style.cssText='color:#FF5500;font-size:24px;line-height:1.3;margin-bottom:16px;';h1.textContent=title;wrap.appendChild(h1);var count=0;for(var i=0;i<paras.length;i++){var t=(paras[i].innerText||'').trim();if(t.length>25){var p=document.createElement('p');p.style.marginBottom='14px';p.textContent=t;wrap.appendChild(p);count++;}}if(count===0){var p0=document.createElement('p');p0.textContent=src.innerText.slice(0,8000);wrap.appendChild(p0);}document.body.appendChild(wrap);}catch(e){}})();"
 
+    const val PC_CHROME_SHIM_JS = "" +
+        "(function(){" +
+        "try{" +
+        "if(!window.chrome){window.chrome={runtime:{}};}" +
+        "try{Object.defineProperty(navigator,'platform',{get:function(){return 'Win32';}});}catch(e){}" +
+        "try{Object.defineProperty(navigator,'maxTouchPoints',{get:function(){return 0;}});}catch(e){}" +
+        "try{Object.defineProperty(navigator,'webdriver',{get:function(){return false;}});}catch(e){}" +
+        "}catch(e){}})();"
+
     const val DESKTOP_VIEWPORT_JS = "" +
         "(function(){" +
         "try{" +

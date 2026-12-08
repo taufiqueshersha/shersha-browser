@@ -204,6 +204,13 @@ class MainActivity : AppCompatActivity() {
                     .show()
             } catch (_: Throwable) {}
         }
+        try {
+            val sw = android.webkit.ServiceWorkerController.getInstance().serviceWorkerWebSettings
+            sw.allowContentAccess = true
+            sw.allowFileAccess = true
+            sw.blockNetworkLoads = false
+            sw.cacheMode = WebSettings.LOAD_DEFAULT
+        } catch (_: Throwable) {}
         try { MobileAds.initialize(this) {} } catch (_: Throwable) {}
         try { requestAppPermissions() } catch (_: Throwable) {}
         setupListeners()
@@ -722,6 +729,9 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
                 view?.setBackgroundColor(if (isGovPage) Color.WHITE else Color.TRANSPARENT)
+                if (prefs.desktopMode || isAutoDesktopSite(tab.url)) {
+                    view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
+                }
                 tab.isMediaPlaying = false
                 tab.detectedVideos.clear()
                 if (currentTab() == tab) {
@@ -751,6 +761,7 @@ class MainActivity : AppCompatActivity() {
                     view?.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
                 }
                 if (prefs.desktopMode || isAutoDesktopSite(url)) {
+                    view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
                 view?.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
@@ -859,9 +870,20 @@ class MainActivity : AppCompatActivity() {
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            loadsImagesAutomatically = true
+            blockNetworkImage = false
+            blockNetworkLoads = false
+            cacheMode = WebSettings.LOAD_DEFAULT
+            textZoom = 100
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                offscreenPreRaster = true
+            }
             userAgentString = if (prefs.desktopMode) desktopUa else mobileUa
             @Suppress("DEPRECATION")
             saveFormData = false
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet())
         }
         wv.setInitialScale(0)
     }
