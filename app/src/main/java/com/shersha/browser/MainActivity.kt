@@ -765,19 +765,6 @@ class MainActivity : AppCompatActivity() {
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
                 view?.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
-                if (url?.contains("smartpds.nic.in", true) == true && currentTab() == tab) {
-                    view?.postDelayed({
-                        if (currentTab() == tab && !tab.isHome && tab.url.contains("smartpds.nic.in", true)) {
-                            view.evaluateJavascript("(function(){return document.body?document.body.innerText.trim().length:0;})()") { res ->
-                                val len = res?.trim()?.toIntOrNull() ?: 1
-                                if (len == 0) {
-                                    Toast.makeText(this@MainActivity, "Opening SmartPDS in Chrome Engine…", Toast.LENGTH_SHORT).show()
-                                    openInCustomTab(tab.url)
-                                }
-                            }
-                        }
-                    }, 2500L)
-                }
                 if (currentTab() == tab) updateVideoButtonUi()
             }
         }
@@ -1393,7 +1380,7 @@ class MainActivity : AppCompatActivity() {
 
         val topBg = if (tab.isPrivate) R.color.private_bg else R.color.bg_surface
         binding.topBar.setBackgroundColor(ContextCompat.getColor(this, topBg))
-        val desktopTag = if (!tab.isHome && (prefs.desktopMode || isAutoDesktopSite(tab.url))) " • Desktop" else ""
+        val desktopTag = if (prefs.desktopMode || isAutoDesktopSite(tab.url)) " • PC Mode" else ""
         binding.tvModeBadge.text = if (tab.isPrivate) {
             "Private$desktopTag • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
         } else {

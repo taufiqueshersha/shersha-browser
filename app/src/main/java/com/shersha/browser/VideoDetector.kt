@@ -460,6 +460,7 @@ object VideoDetector {
         "try{Object.defineProperty(navigator,'platform',{get:function(){return 'Win32';}});}catch(e){}" +
         "try{Object.defineProperty(navigator,'maxTouchPoints',{get:function(){return 0;}});}catch(e){}" +
         "try{Object.defineProperty(navigator,'webdriver',{get:function(){return false;}});}catch(e){}" +
+        "try{Object.defineProperty(navigator,'userAgentData',{get:function(){return {brands:[{brand:'Google Chrome',version:'131'},{brand:'Chromium',version:'131'},{brand:'Not_A Brand',version:'24'}],mobile:false,platform:'Windows',getHighEntropyValues:function(h){return Promise.resolve({platform:'Windows',platformVersion:'15.0.0',architecture:'x86',bitness:'64',model:'',mobile:false,uaFullVersion:'131.0.0.0'});}};}});}catch(e){}" +
         "}catch(e){}})();"
 
     const val DESKTOP_VIEWPORT_JS = "" +

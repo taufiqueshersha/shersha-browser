@@ -74,7 +74,7 @@ class PrivacyPrefs(context: Context) {
         set(value) = prefs.edit().putBoolean("force_dark", value).apply()
 
     var desktopMode: Boolean
-        get() = prefs.getBoolean("desktop_mode", false)
+        get() = prefs.getBoolean("desktop_mode", true)
         set(value) = prefs.edit().putBoolean("desktop_mode", value).apply()
 
     var backgroundPlayEnabled: Boolean
