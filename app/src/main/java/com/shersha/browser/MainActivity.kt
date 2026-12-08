@@ -484,12 +484,17 @@ class MainActivity : AppCompatActivity() {
                 if (cm != null && cm.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
                     val u = tab.url
                     if (u.contains("smartpds.nic.in", true)) {
+                        val src = cm.sourceId()?.substringAfterLast("/") ?: ""
+                        val msg = cm.message() ?: ""
                         runOnUiThread {
                             Toast.makeText(
                                 this@MainActivity,
-                                "JS Err: ${cm.message().take(90)}",
-                                Toast.LENGTH_LONG
+                                "Opening in Chrome Engine ($src:${cm.lineNumber()})…",
+                                Toast.LENGTH_SHORT
                             ).show()
+                            if (msg.contains("RangeError", true) || msg.contains("call stack", true)) {
+                                openInCustomTab(u)
+                            }
                         }
                     }
                 }
@@ -779,7 +784,9 @@ class MainActivity : AppCompatActivity() {
                     if (!isGovSite) {
                         view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
                     }
-                    view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
+                    if (url?.contains("smartpds.nic.in", true) != true) {
+                        view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
+                    }
                 }
                 if (!isGovSite) {
                     view?.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
