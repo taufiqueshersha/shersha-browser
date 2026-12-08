@@ -13,6 +13,9 @@ android {
         targetSdk = 34
         versionCode = 21
         versionName = "2.2.3"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -68,5 +71,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")
     implementation("androidx.browser:browser:1.8.0")
+    implementation("org.mozilla.geckoview:geckoview:140.0.20250707120347")
     implementation("com.google.android.gms:play-services-ads:23.3.0")
 }

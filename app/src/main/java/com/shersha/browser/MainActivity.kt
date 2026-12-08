@@ -1736,6 +1736,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openInGeckoEngine(url: String) {
+        val i = Intent(this, GeckoBrowserActivity::class.java).apply {
+            putExtra("url", url)
+        }
+        startActivity(i)
+    }
+
     private fun openInCustomTab(url: String) {
         try {
             val params = androidx.browser.customtabs.CustomTabColorSchemeParams.Builder()
@@ -2265,6 +2272,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        if (url.contains("smartpds.nic.in", true)) {
+            openInGeckoEngine(url)
+            return
+        }
+
         if (prefs.vpnProxyMode && url.startsWith("http")) {
             openViaVpnProxy(tab, url)
             return
@@ -2573,6 +2585,15 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowOfflineGame).setOnClickListener {
             dialog.dismiss()
             launchOfflineGame("")
+        }
+        view.findViewById<View>(R.id.menuRowFirefoxEngine).setOnClickListener {
+            dialog.dismiss()
+            val target = if (tab != null && !tab.isHome && tab.url.startsWith("http")) {
+                tab.url
+            } else {
+                "https://br.smartpds.nic.in/login"
+            }
+            openInGeckoEngine(target)
         }
         view.findViewById<View>(R.id.menuRowChromeEngine).setOnClickListener {
             dialog.dismiss()
