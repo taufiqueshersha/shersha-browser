@@ -481,23 +481,6 @@ class MainActivity : AppCompatActivity() {
 
         wv.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(cm: android.webkit.ConsoleMessage?): Boolean {
-                if (cm != null && cm.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
-                    val u = tab.url
-                    if (u.contains("smartpds.nic.in", true)) {
-                        val src = cm.sourceId()?.substringAfterLast("/") ?: ""
-                        val msg = cm.message() ?: ""
-                        runOnUiThread {
-                            Toast.makeText(
-                                this@MainActivity,
-                                "Opening in Chrome Engine ($src:${cm.lineNumber()})…",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            if (msg.contains("RangeError", true) || msg.contains("call stack", true)) {
-                                openInCustomTab(u)
-                            }
-                        }
-                    }
-                }
                 return super.onConsoleMessage(cm)
             }
 
@@ -751,6 +734,9 @@ class MainActivity : AppCompatActivity() {
                 view?.setBackgroundColor(if (isGovPage) Color.WHITE else Color.TRANSPARENT)
                 if (!isGovPage && (prefs.desktopMode || isAutoDesktopSite(tab.url))) {
                     view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
+                }
+                if (isAutoDesktopSite(tab.url) || prefs.desktopMode) {
+                    view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
                 tab.isMediaPlaying = false
                 tab.detectedVideos.clear()
