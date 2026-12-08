@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.shersha.browser"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.shersha.browser"
