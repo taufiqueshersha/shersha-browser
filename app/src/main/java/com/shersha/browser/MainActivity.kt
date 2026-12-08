@@ -588,6 +588,36 @@ class MainActivity : AppCompatActivity() {
             ): WebResourceResponse? {
                 val reqUrl = request?.url?.toString()
                 val isGovReq = reqUrl?.contains(".gov.in", true) == true || reqUrl?.contains(".nic.in", true) == true
+                if (request?.isForMainFrame == true && reqUrl != null && reqUrl.contains("smartpds.nic.in", true) && (request.method ?: "GET").equals("GET", true)) {
+                    try {
+                        val conn = (java.net.URL(reqUrl).openConnection() as java.net.HttpURLConnection).apply {
+                            connectTimeout = 8000
+                            readTimeout = 8000
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", desktopUa)
+                            CookieManager.getInstance().getCookie(reqUrl)?.let { setRequestProperty("Cookie", it) }
+                        }
+                        val code = conn.responseCode
+                        val ctype = conn.contentType ?: ""
+                        if (code in 200..299 && ctype.contains("text/html", true)) {
+                            conn.headerFields["Set-Cookie"]?.forEach { sc ->
+                                CookieManager.getInstance().setCookie(reqUrl, sc)
+                            }
+                            var html = conn.inputStream.bufferedReader().readText()
+                            html = html.replace(
+                                Regex("<meta[^>]*name=["']viewport["'][^>]*>", RegexOption.IGNORE_CASE),
+                                "<meta name="viewport" content="width=1280, user-scalable=yes">"
+                            )
+                            if (!html.contains("viewport", true)) {
+                                html = html.replaceFirst(
+                                    Regex("<head[^>]*>", RegexOption.IGNORE_CASE),
+                                    "<head><meta name="viewport" content="width=1280, user-scalable=yes">"
+                                )
+                            }
+                            return WebResourceResponse("text/html", "UTF-8", java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
+                        }
+                    } catch (_: Throwable) {}
+                }
                 if (prefs.shieldsEnabled && !isGovReq && AdBlocker.isBlocked(reqUrl)) {
                     prefs.totalAdsBlocked++
                     tab.blockedCount++
