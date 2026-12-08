@@ -604,14 +604,15 @@ class MainActivity : AppCompatActivity() {
                                 CookieManager.getInstance().setCookie(reqUrl, sc)
                             }
                             var html = conn.inputStream.bufferedReader().readText()
+                            val vpTag = "<meta name='viewport' content='width=1280, user-scalable=yes'>"
                             html = html.replace(
-                                Regex("<meta[^>]*name=["']viewport["'][^>]*>", RegexOption.IGNORE_CASE),
-                                "<meta name="viewport" content="width=1280, user-scalable=yes">"
+                                Regex("<meta[^>]*viewport[^>]*>", RegexOption.IGNORE_CASE),
+                                vpTag
                             )
-                            if (!html.contains("viewport", true)) {
+                            if (!html.contains("width=1280", true)) {
                                 html = html.replaceFirst(
                                     Regex("<head[^>]*>", RegexOption.IGNORE_CASE),
-                                    "<head><meta name="viewport" content="width=1280, user-scalable=yes">"
+                                    "<head>$vpTag"
                                 )
                             }
                             return WebResourceResponse("text/html", "UTF-8", java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
