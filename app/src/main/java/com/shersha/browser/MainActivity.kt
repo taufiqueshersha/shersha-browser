@@ -604,7 +604,8 @@ class MainActivity : AppCompatActivity() {
                                 CookieManager.getInstance().setCookie(reqUrl, sc)
                             }
                             var html = conn.inputStream.bufferedReader().readText()
-                            val vpTag = "<meta name='viewport' content='width=1280, user-scalable=yes'>"
+                            val pcHeadShim = "<script>(function(){try{Object.defineProperty(navigator,'platform',{get:function(){return 'Win32';}});Object.defineProperty(navigator,'maxTouchPoints',{get:function(){return 0;}});Object.defineProperty(screen,'width',{get:function(){return 1280;}});Object.defineProperty(screen,'availWidth',{get:function(){return 1280;}});Object.defineProperty(screen,'height',{get:function(){return 800;}});Object.defineProperty(screen,'availHeight',{get:function(){return 800;}});}catch(e){}})();</script>"
+                            val vpTag = "<meta name='viewport' content='width=1280, user-scalable=yes'>$pcHeadShim"
                             html = html.replace(
                                 Regex("<meta[^>]*viewport[^>]*>", RegexOption.IGNORE_CASE),
                                 vpTag
