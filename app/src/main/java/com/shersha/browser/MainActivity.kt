@@ -339,7 +339,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnQuickBrave.setOnClickListener { loadInput("https://search.brave.com") }
         binding.btnQuickDdg.setOnClickListener { loadInput("https://epos.bihar.gov.in/") }
-        binding.btnQuickWiki.setOnClickListener { loadInput("https://br.smartpds.nic.in/") }
+        binding.btnQuickWiki.setOnClickListener { loadInput("https://br.smartpds.nic.in/login") }
         binding.btnQuickYt.setOnClickListener { loadInput("https://m.youtube.com") }
         binding.btnQuickGoogle.setOnClickListener { loadInput("https://www.google.com") }
         binding.btnQuickGithub.setOnClickListener { loadInput("https://github.com") }
@@ -480,6 +480,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         wv.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(cm: android.webkit.ConsoleMessage?): Boolean {
+                if (cm != null && cm.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                    val u = tab.url
+                    if (u.contains("smartpds.nic.in", true)) {
+                        runOnUiThread {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "JS Err: ${cm.message().take(90)}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+                return super.onConsoleMessage(cm)
+            }
+
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -643,16 +659,15 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?,
                 errorResponse: WebResourceResponse?
             ) {
-                if (request?.isForMainFrame == true) {
-                    val code = errorResponse?.statusCode ?: 0
-                    if (code >= 400) {
-                        runOnUiThread {
-                            Toast.makeText(
-                                this@MainActivity,
-                                "Server HTTP $code: ${request.url}",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
+                val code = errorResponse?.statusCode ?: 0
+                val rUrl = request?.url?.toString() ?: ""
+                if (code >= 400 && (request?.isForMainFrame == true || rUrl.contains("smartpds.nic.in", true))) {
+                    runOnUiThread {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "HTTP $code: ${rUrl.take(80)}",
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
                 }
             }
