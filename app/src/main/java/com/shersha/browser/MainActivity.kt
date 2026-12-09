@@ -1445,6 +1445,7 @@ class MainActivity : AppCompatActivity() {
             tab.webView.visibility = View.GONE
             gv.visibility = View.VISIBLE
             gv.bringToFront()
+            tab.geckoSession?.setActive(true)
         } else {
             tab.geckoView?.visibility = View.GONE
             tab.webView.visibility = View.VISIBLE
@@ -1770,6 +1771,119 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun createGeckoPromptDelegate(): GeckoSession.PromptDelegate {
+        return object : GeckoSession.PromptDelegate {
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                runOnUiThread {
+                    val flat = mutableListOf<GeckoSession.PromptDelegate.ChoicePrompt.Choice>()
+                    fun collect(arr: Array<GeckoSession.PromptDelegate.ChoicePrompt.Choice>?) {
+                        arr?.forEach { c ->
+                            flat.add(c)
+                            collect(c.items)
+                        }
+                    }
+                    collect(prompt.choices)
+                    if (flat.isEmpty()) {
+                        res.complete(prompt.dismiss())
+                        return@runOnUiThread
+                    }
+                    val labels = flat.map { it.label ?: "" }.toTypedArray()
+                    val builder = AlertDialog.Builder(this@MainActivity)
+                    if (!prompt.title.isNullOrBlank()) builder.setTitle(prompt.title)
+                    else if (!prompt.message.isNullOrBlank()) builder.setTitle(prompt.message)
+
+                    if (prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE) {
+                        val checked = BooleanArray(flat.size) { flat[it].selected }
+                        builder.setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                            checked[which] = isChecked
+                        }
+                        builder.setPositiveButton("OK") { _, _ ->
+                            val picked = flat.filterIndexed { idx, _ -> checked[idx] }.toTypedArray()
+                            res.complete(prompt.confirm(picked))
+                        }
+                        builder.setNegativeButton("Cancel") { _, _ ->
+                            res.complete(prompt.dismiss())
+                        }
+                    } else {
+                        val preIdx = flat.indexOfFirst { it.selected }
+                        builder.setSingleChoiceItems(labels, preIdx) { dlg, which ->
+                            dlg.dismiss()
+                            res.complete(prompt.confirm(flat[which]))
+                        }
+                        builder.setNegativeButton("Cancel") { _, _ ->
+                            res.complete(prompt.dismiss())
+                        }
+                    }
+                    builder.setOnCancelListener { res.complete(prompt.dismiss()) }
+                    builder.show()
+                }
+                return res
+            }
+
+            override fun onAlertPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AlertPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                runOnUiThread {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(prompt.title ?: "Alert")
+                        .setMessage(prompt.message ?: "")
+                        .setPositiveButton("OK") { _, _ -> res.complete(prompt.dismiss()) }
+                        .setOnCancelListener { res.complete(prompt.dismiss()) }
+                        .show()
+                }
+                return res
+            }
+
+            override fun onButtonPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ButtonPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                runOnUiThread {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(prompt.title ?: "Confirm")
+                        .setMessage(prompt.message ?: "")
+                        .setPositiveButton("OK") { _, _ ->
+                            res.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE))
+                        }
+                        .setNegativeButton("Cancel") { _, _ ->
+                            res.complete(prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE))
+                        }
+                        .setOnCancelListener { res.complete(prompt.dismiss()) }
+                        .show()
+                }
+                return res
+            }
+
+            override fun onTextPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.TextPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                runOnUiThread {
+                    val input = EditText(this@MainActivity).apply {
+                        setText(prompt.defaultValue ?: "")
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle(prompt.title ?: "Input")
+                        .setMessage(prompt.message ?: "")
+                        .setView(input)
+                        .setPositiveButton("OK") { _, _ -> res.complete(prompt.confirm(input.text.toString())) }
+                        .setNegativeButton("Cancel") { _, _ -> res.complete(prompt.dismiss()) }
+                        .setOnCancelListener { res.complete(prompt.dismiss()) }
+                        .show()
+                }
+                return res
+            }
+        }
+    }
+
     private fun openInGeckoEngine(url: String) {
         val tab = currentTab() ?: return
         loadIntoGeckoTab(tab, url, makeVisible = true)
@@ -1847,7 +1961,10 @@ class MainActivity : AppCompatActivity() {
                     return null
                 }
             }
+            session.promptDelegate = createGeckoPromptDelegate()
+            gv.coverUntilFirstPaint(Color.WHITE)
             session.open(GeckoBrowserActivity.getRuntime(this))
+            session.setActive(true)
             gv.setSession(session)
             tab.geckoView = gv
             tab.geckoSession = session
@@ -3114,6 +3231,11 @@ class MainActivity : AppCompatActivity() {
         BackgroundPlayService.stop(this)
         syncAdBlockPassState(triggerExpiryAd = true)
         restoreFromAutoOfflineIfNeeded()
+        currentTab()?.let { t ->
+            if (t.isGeckoMode && !t.isHome) {
+                t.geckoSession?.setActive(true)
+            }
+        }
     }
 
     @Deprecated("Deprecated in Java")
