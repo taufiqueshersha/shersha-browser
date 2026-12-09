@@ -1730,9 +1730,8 @@ class MainActivity : AppCompatActivity() {
                 isUserGesture: Boolean,
                 childMsg: android.os.Message?
             ): Boolean {
-                val t = childMsg?.obj as? WebView.WebViewTransport ?: return false
-                t.webView = popWv
-                childMsg.sendToTarget()
+                childMsg ?: return false
+                showPopupWebViewDialog(null, childMsg)
                 return true
             }
         }
