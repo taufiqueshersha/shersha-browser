@@ -286,6 +286,10 @@ class PrivacyPrefs(context: Context) {
         get() = prefs.getString("admob_rewarded_id", "") ?: ""
         set(value) = prefs.edit().putString("admob_rewarded_id", value.trim()).apply()
 
+    var geckoEngineDefault: Boolean
+        get() = prefs.getBoolean("gecko_engine_default", false)
+        set(value) = prefs.edit().putBoolean("gecko_engine_default", value).apply()
+
     var admobInterstitialId: String
         get() = prefs.getString("admob_interstitial_id", "") ?: ""
         set(value) = prefs.edit().putString("admob_interstitial_id", value.trim()).apply()

@@ -74,7 +74,8 @@
 
         <activity
             android:name=".VideoPlayerActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
+            android:supportsPictureInPicture="true"
             android:exported="false"
             android:theme="@style/Theme.ShershaBrowser" />
 

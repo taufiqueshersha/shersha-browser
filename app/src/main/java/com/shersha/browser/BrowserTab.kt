@@ -1,6 +1,8 @@
 package com.shersha.browser
 
 import android.webkit.WebView
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoView
 
 data class BrowserTab(
     val id: Long = System.currentTimeMillis(),
@@ -14,5 +16,10 @@ data class BrowserTab(
     var lastOnlineUrl: String = "",
     var blockedCount: Int = 0,
     var isMediaPlaying: Boolean = false,
-    val detectedVideos: MutableList<DetectedVideo> = mutableListOf()
+    val detectedVideos: MutableList<DetectedVideo> = mutableListOf(),
+    var isGeckoMode: Boolean = false,
+    var geckoView: GeckoView? = null,
+    var geckoSession: GeckoSession? = null,
+    var geckoCanGoBack: Boolean = false,
+    var geckoCanGoForward: Boolean = false
 )

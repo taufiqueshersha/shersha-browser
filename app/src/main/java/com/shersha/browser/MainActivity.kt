@@ -58,6 +58,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdListener
@@ -245,7 +249,11 @@ class MainActivity : AppCompatActivity() {
                     t.url = u
                     tabs.add(t)
                     if (!t.isHome && u.isNotBlank()) {
-                        t.webView.loadUrl(u)
+                        if (u.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault) {
+                            loadIntoGeckoTab(t, u, makeVisible = false)
+                        } else {
+                            t.webView.loadUrl(u)
+                        }
                     }
                 }
                 switchToTab(targetIdx)
@@ -304,7 +312,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnReload.setOnClickListener {
             val tab = currentTab() ?: return@setOnClickListener
             if (!tab.isHome) {
-                tab.webView.reload()
+                if (tab.isGeckoMode) tab.geckoSession?.reload() else tab.webView.reload()
                 Toast.makeText(this, "Reloading page…", Toast.LENGTH_SHORT).show()
             } else {
                 refreshStatsUi()
@@ -314,7 +322,9 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnBack.setOnClickListener {
             val tab = currentTab() ?: return@setOnClickListener
-            if (!tab.isHome && tab.webView.canGoBack()) {
+            if (!tab.isHome && tab.isGeckoMode && tab.geckoCanGoBack) {
+                tab.geckoSession?.goBack()
+            } else if (!tab.isHome && !tab.isGeckoMode && tab.webView.canGoBack()) {
                 tab.webView.goBack()
             } else if (!tab.isHome) {
                 showHomeForCurrentTab()
@@ -323,7 +333,11 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnForward.setOnClickListener {
             val tab = currentTab() ?: return@setOnClickListener
-            if (tab.webView.canGoForward()) {
+            if (tab.isGeckoMode && tab.geckoCanGoForward) {
+                tab.isHome = false
+                binding.homeDashboard.visibility = View.GONE
+                tab.geckoSession?.goForward()
+            } else if (!tab.isGeckoMode && tab.webView.canGoForward()) {
                 tab.isHome = false
                 binding.homeDashboard.visibility = View.GONE
                 tab.webView.goForward()
@@ -1414,8 +1428,28 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         }
-        tab.webView.visibility = View.VISIBLE
-        tab.webView.bringToFront()
+        if (tab.isGeckoMode && tab.geckoView != null && !tab.isHome) {
+            val gv = tab.geckoView!!
+            if (gv.parent == null) {
+                binding.webViewContainer.addView(
+                    gv,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            } else if (gv.parent != binding.webViewContainer) {
+                (gv.parent as? ViewGroup)?.removeView(gv)
+                binding.webViewContainer.addView(
+                    gv,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            }
+            tab.webView.visibility = View.GONE
+            gv.visibility = View.VISIBLE
+            gv.bringToFront()
+        } else {
+            tab.geckoView?.visibility = View.GONE
+            tab.webView.visibility = View.VISIBLE
+            tab.webView.bringToFront()
+        }
 
         binding.homeDashboard.visibility = if (tab.isHome) View.VISIBLE else View.GONE
         binding.etUrl.setText(if (tab.isHome) "" else tab.url)
@@ -1425,10 +1459,11 @@ class MainActivity : AppCompatActivity() {
         val topBg = if (tab.isPrivate) R.color.private_bg else R.color.bg_surface
         binding.topBar.setBackgroundColor(ContextCompat.getColor(this, topBg))
         val desktopTag = if (prefs.desktopMode || isAutoDesktopSite(tab.url)) " • PC Mode" else ""
+        val engineTag = if (tab.isGeckoMode || prefs.geckoEngineDefault) " • Firefox Gecko" else ""
         binding.tvModeBadge.text = if (tab.isPrivate) {
-            "Private$desktopTag • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
+            "Private$desktopTag$engineTag • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
         } else {
-            "Standard$desktopTag • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
+            "Standard$desktopTag$engineTag • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
         }
         updateHttpsIcon(tab.url)
         updateVideoButtonUi()
@@ -1737,10 +1772,124 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openInGeckoEngine(url: String) {
-        val i = Intent(this, GeckoBrowserActivity::class.java).apply {
-            putExtra("url", url)
+        val tab = currentTab() ?: return
+        loadIntoGeckoTab(tab, url, makeVisible = true)
+    }
+
+    private fun loadIntoGeckoTab(tab: BrowserTab, url: String, makeVisible: Boolean = true) {
+        val useDesktop = isAutoDesktopSite(url) || prefs.desktopMode
+        tab.isGeckoMode = true
+        tab.isHome = false
+        tab.isOfflineGame = false
+        tab.autoOfflineTriggered = false
+        tab.url = url
+
+        if (tab.geckoView == null || tab.geckoSession == null) {
+            val gv = GeckoView(this)
+            val settings = GeckoSessionSettings.Builder()
+                .userAgentMode(
+                    if (useDesktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                    else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                )
+                .viewportMode(
+                    if (useDesktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                    else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                )
+                .allowJavascript(true)
+                .useTrackingProtection(prefs.shieldsEnabled)
+                .build()
+            val session = GeckoSession(settings)
+            session.progressDelegate = object : GeckoSession.ProgressDelegate {
+                override fun onPageStart(s: GeckoSession, pageUrl: String) {
+                    runOnUiThread {
+                        if (pageUrl.startsWith("http")) {
+                            tab.url = pageUrl
+                            if (currentTab() == tab) {
+                                binding.etUrl.setText(pageUrl)
+                                updateHttpsIcon(pageUrl)
+                            }
+                        }
+                        if (currentTab() == tab) binding.progressBar.visibility = View.VISIBLE
+                    }
+                }
+
+                override fun onProgressChange(s: GeckoSession, progress: Int) {
+                    runOnUiThread {
+                        if (currentTab() == tab) {
+                            binding.progressBar.progress = progress
+                            binding.progressBar.visibility = if (progress in 1..99) View.VISIBLE else View.GONE
+                        }
+                    }
+                }
+
+                override fun onPageStop(s: GeckoSession, success: Boolean) {
+                    runOnUiThread { persistSession() }
+                }
+            }
+            session.contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onTitleChange(s: GeckoSession, title: String?) {
+                    if (!title.isNullOrBlank()) {
+                        tab.title = title
+                        runOnUiThread { persistSession() }
+                    }
+                }
+            }
+            session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) {
+                    tab.geckoCanGoBack = canGoBack
+                }
+
+                override fun onCanGoForward(s: GeckoSession, canGoForward: Boolean) {
+                    tab.geckoCanGoForward = canGoForward
+                }
+
+                override fun onNewSession(s: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                    s.loadUri(uri)
+                    return null
+                }
+            }
+            session.open(GeckoBrowserActivity.getRuntime(this))
+            gv.setSession(session)
+            tab.geckoView = gv
+            tab.geckoSession = session
+        } else {
+            tab.geckoSession?.settings?.userAgentMode = if (useDesktop) {
+                GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+            } else {
+                GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+            }
+            tab.geckoSession?.settings?.viewportMode = if (useDesktop) {
+                GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+            } else {
+                GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+            }
         }
-        startActivity(i)
+
+        if (makeVisible && currentTab() == tab) {
+            val gv = tab.geckoView!!
+            if (gv.parent == null) {
+                binding.webViewContainer.addView(
+                    gv,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            } else if (gv.parent != binding.webViewContainer) {
+                (gv.parent as? ViewGroup)?.removeView(gv)
+                binding.webViewContainer.addView(
+                    gv,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            }
+            tab.webView.visibility = View.GONE
+            binding.homeDashboard.visibility = View.GONE
+            gv.visibility = View.VISIBLE
+            gv.bringToFront()
+            binding.etUrl.setText(url)
+            updateHttpsIcon(url)
+            val desktopTag = if (useDesktop) " • PC Mode" else ""
+            binding.tvModeBadge.text = "${if (tab.isPrivate) "Private" else "Standard"}$desktopTag • Firefox Gecko"
+        }
+
+        tab.geckoSession?.loadUri(url)
     }
 
     private fun openInCustomTab(url: String) {
@@ -2230,6 +2379,9 @@ class MainActivity : AppCompatActivity() {
     private fun showHomeForCurrentTab() {
         val tab = currentTab() ?: return
         tab.isHome = true
+        tab.isGeckoMode = false
+        tab.geckoView?.visibility = View.GONE
+        tab.webView.visibility = View.VISIBLE
         tab.isOfflineGame = false
         tab.autoOfflineTriggered = false
         tab.isMediaPlaying = false
@@ -2272,8 +2424,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (url.contains("smartpds.nic.in", true)) {
-            openInGeckoEngine(url)
+        if (url.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault || tab.isGeckoMode) {
+            loadIntoGeckoTab(tab, url, makeVisible = true)
             return
         }
 
@@ -2428,6 +2580,8 @@ class MainActivity : AppCompatActivity() {
             closeBtn.setOnClickListener {
                 if (tabs.size > 1) {
                     val removed = tabs.removeAt(idx)
+                    removed.geckoView?.let { binding.webViewContainer.removeView(it) }
+                    try { removed.geckoSession?.close() } catch (_: Exception) {}
                     binding.webViewContainer.removeView(removed.webView)
                     removed.webView.destroy()
                     if (currentTabIndex >= tabs.size) currentTabIndex = tabs.size - 1
@@ -2444,6 +2598,8 @@ class MainActivity : AppCompatActivity() {
         btnCloseAll.setOnClickListener {
             while (tabs.size > 1) {
                 val rem = tabs.removeAt(tabs.size - 1)
+                rem.geckoView?.let { binding.webViewContainer.removeView(it) }
+                try { rem.geckoSession?.close() } catch (_: Exception) {}
                 binding.webViewContainer.removeView(rem.webView)
                 rem.webView.destroy()
             }
@@ -2533,7 +2689,19 @@ class MainActivity : AppCompatActivity() {
         swDesktop.setOnCheckedChangeListener { _, checked ->
             prefs.desktopMode = checked
             tabs.forEach { t -> applyWebViewModeSettings(t.webView, t.isPrivate) }
-            if (tab != null && !tab.isHome) {
+            if (tab != null && !tab.isHome && tab.isGeckoMode) {
+                tab.geckoSession?.settings?.userAgentMode = if (checked) {
+                    GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                } else {
+                    GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                }
+                tab.geckoSession?.settings?.viewportMode = if (checked) {
+                    GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                } else {
+                    GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                }
+                tab.geckoSession?.reload()
+            } else if (tab != null && !tab.isHome) {
                 var u = tab.url
                 if (prefs.desktopMode && u.contains("://m.")) {
                     u = u.replace("://m.", "://www.")
@@ -2585,6 +2753,19 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowOfflineGame).setOnClickListener {
             dialog.dismiss()
             launchOfflineGame("")
+        }
+        val swGeckoDefault = view.findViewById<com.google.android.material.switchmaterial.SwitchMaterial>(R.id.swGeckoDefault)
+        swGeckoDefault.isChecked = prefs.geckoEngineDefault
+        swGeckoDefault.setOnCheckedChangeListener { _, checked ->
+            prefs.geckoEngineDefault = checked
+            Toast.makeText(
+                this,
+                if (checked) "Firefox Gecko Engine ON for all searches" else "Firefox Gecko Engine: Auto (SmartPDS)",
+                Toast.LENGTH_SHORT
+            ).show()
+            if (checked && tab != null && !tab.isHome && tab.url.startsWith("http") && !tab.isGeckoMode) {
+                loadIntoGeckoTab(tab, tab.url, makeVisible = true)
+            }
         }
         view.findViewById<View>(R.id.menuRowFirefoxEngine).setOnClickListener {
             dialog.dismiss()
@@ -2939,7 +3120,9 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         val tab = currentTab()
-        if (tab != null && !tab.isHome && tab.webView.canGoBack()) {
+        if (tab != null && !tab.isHome && tab.isGeckoMode && tab.geckoCanGoBack) {
+            tab.geckoSession?.goBack()
+        } else if (tab != null && !tab.isHome && !tab.isGeckoMode && tab.webView.canGoBack()) {
             tab.webView.goBack()
         } else if (tab != null && !tab.isHome) {
             showHomeForCurrentTab()
@@ -2969,7 +3152,10 @@ class MainActivity : AppCompatActivity() {
                 CookieManager.getInstance().removeAllCookies(null)
                 WebStorage.getInstance().deleteAllData()
             }
-            tabs.forEach { it.webView.destroy() }
+            tabs.forEach {
+                try { it.geckoSession?.close() } catch (_: Exception) {}
+                it.webView.destroy()
+            }
             tabs.clear()
             currentTabIndex = -1
         }
