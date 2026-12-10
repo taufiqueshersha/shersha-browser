@@ -1,0 +1,23 @@
+{
+  "manifest_version": 2,
+  "name": "Shersha Auto Captcha",
+  "version": "1.0",
+  "description": "Auto-detect and fill captcha codes",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "captcha@shersha.browser"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "permissions": [
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons"
+  ]
+}

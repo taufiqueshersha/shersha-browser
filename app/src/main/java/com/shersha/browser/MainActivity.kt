@@ -64,6 +64,7 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebResponse
+import org.mozilla.geckoview.WebExtension
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -415,7 +416,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun ocrCaptchaScreenFallback() {
-            runOnUiThread { triggerAutoCaptchaFill() }
+            runOnUiThread { triggerAutoCaptchaFill(silent = true) }
         }
 
         @JavascriptInterface
@@ -1981,7 +1982,7 @@ class MainActivity : AppCompatActivity() {
         floatingCaptchaBtn?.bringToFront()
     }
 
-    private val AUTO_CAPTCHA_JS = "(function(){ if(window.__shershaCaptchaHooked) return; window.__shershaCaptchaHooked=true; var lastCaptchaInput=null; function isCaptchaInput(el){ if(!el||el.tagName!=='INPUT') return false; var t=(el.type||'text').toLowerCase(); if(t==='hidden'||t==='submit'||t==='button'||t==='checkbox'||t==='radio'||t==='password') return false; var s=((el.id||'')+' '+(el.name||'')+' '+(el.placeholder||'')+' '+(el.className||'')+' '+(el.getAttribute('aria-label')||'')).toLowerCase(); return /captcha|sec_?code|verif|imgcode|txtcode|security/.test(s); } function findCaptchaMedia(nearEl){ var imgs=Array.prototype.slice.call(document.querySelectorAll('img, canvas')); var best=null, bestScore=-1; for(var i=0;i<imgs.length;i++){ var m=imgs[i]; var r=m.getBoundingClientRect(); var w=m.naturalWidth||m.width||r.width||0; var h=m.naturalHeight||m.height||r.height||0; if(w<20||h<12||w>500||h>250) continue; var s=((m.id||'')+' '+(m.name||'')+' '+(m.alt||'')+' '+(m.className||'')+' '+(m.src||'')).toLowerCase(); var score=0; if(/captcha|seccode|verif|code|rand|kaptcha/.test(s)) score+=100; if(m.tagName==='CANVAS') score+=15; if(nearEl){ var r1=nearEl.getBoundingClientRect(); var dist=Math.abs(r1.top-r.top)+Math.abs(r1.left-r.left); if(dist<400) score+=(400-dist)/10; } if(score>bestScore){ bestScore=score; best=m; } } return best; } function captureAndSend(nearEl){ var media=findCaptchaMedia(nearEl); if(!media) return false; try{ var w=media.naturalWidth||media.width||media.clientWidth||180; var h=media.naturalHeight||media.height||media.clientHeight||50; var c=document.createElement('canvas'); c.width=w*3; c.height=h*3; var ctx=c.getContext('2d'); ctx.fillStyle='#FFFFFF'; ctx.fillRect(0,0,c.width,c.height); ctx.drawImage(media,0,0,c.width,c.height); var dataUrl=c.toDataURL('image/png'); if(window.ShershaVideoBridge&&window.ShershaVideoBridge.ocrCaptchaAndFill){ window.ShershaVideoBridge.ocrCaptchaAndFill(dataUrl); return true; } }catch(e){ if(window.ShershaVideoBridge&&window.ShershaVideoBridge.ocrCaptchaScreenFallback){ window.ShershaVideoBridge.ocrCaptchaScreenFallback(); return true; } } return false; } window.__shershaFillCaptcha=function(code){ var target=lastCaptchaInput; if(!target){ var inputs=document.querySelectorAll('input'); for(var i=0;i<inputs.length;i++){ if(isCaptchaInput(inputs[i])){ target=inputs[i]; break; } } } if(!target) return false; var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; if(setter) setter.call(target,code); else target.value=code; target.dispatchEvent(new Event('input',{bubbles:true})); target.dispatchEvent(new Event('change',{bubbles:true})); return true; }; window.__shershaScanCaptcha=function(){ return captureAndSend(lastCaptchaInput); }; function handleTrigger(e){ if(isCaptchaInput(e.target)){ lastCaptchaInput=e.target; if(!e.target.value){ captureAndSend(e.target); } } } document.addEventListener('focusin', handleTrigger, true); document.addEventListener('click', handleTrigger, true); })();"
+    private val AUTO_CAPTCHA_JS = "(function(){ if(window.__shershaCaptchaHooked){ if(window.__shershaAutoScanCaptcha) window.__shershaAutoScanCaptcha(false); return; } window.__shershaCaptchaHooked=true; var lastCaptchaInput=null; function isVisible(el){ return !!(el && (el.offsetParent!==null || el.getClientRects().length>0)); } function labelHint(el){ try{ if(el.id){ var lb=document.querySelector('label[for="'+el.id+'"]'); if(lb) return lb.innerText||''; } if(el.parentElement) return (el.parentElement.innerText||'').slice(0,80); }catch(e){} return ''; } function isCaptchaInput(el){ if(!el||el.tagName!=='INPUT'||!isVisible(el)) return false; var t=(el.type||'text').toLowerCase(); if(t==='hidden'||t==='submit'||t==='button'||t==='checkbox'||t==='radio'||t==='password'||t==='file'||t==='email') return false; var s=((el.id||'')+' '+(el.name||'')+' '+(el.placeholder||'')+' '+(el.className||'')+' '+(el.getAttribute('aria-label')||'')+' '+labelHint(el)).toLowerCase(); return /captcha|sec_?code|verif|imgcode|txtcode|security|kaptcha|chapcha/.test(s); } function findFirstCaptchaInput(){ var inputs=document.querySelectorAll('input'); for(var i=0;i<inputs.length;i++){ if(isCaptchaInput(inputs[i])) return inputs[i]; } return null; } function findCaptchaMedia(nearEl){ var imgs=Array.prototype.slice.call(document.querySelectorAll('img, canvas')); var best=null, bestScore=-1; for(var i=0;i<imgs.length;i++){ var m=imgs[i]; if(!isVisible(m)) continue; var r=m.getBoundingClientRect(); var w=m.naturalWidth||m.width||r.width||0; var h=m.naturalHeight||m.height||r.height||0; if(w<20||h<12||w>500||h>250) continue; var s=((m.id||'')+' '+(m.name||'')+' '+(m.alt||'')+' '+(m.className||'')+' '+(m.src||'')).toLowerCase(); var score=0; if(/captcha|seccode|verif|code|rand|kaptcha|ashx|jcaptcha|chapcha/.test(s)) score+=100; if(m.tagName==='CANVAS') score+=15; if(nearEl){ var r1=nearEl.getBoundingClientRect(); var dist=Math.abs(r1.top-r.top)+Math.abs(r1.left-r.left); if(dist<400) score+=(400-dist)/10; } if(score>bestScore){ bestScore=score; best=m; } } return bestScore>=15 ? best : null; } function captureAndSend(nearEl, force){ var target=nearEl||lastCaptchaInput||findFirstCaptchaInput(); if(!target) return false; lastCaptchaInput=target; var media=findCaptchaMedia(target); if(!media) return false; if(media.tagName==='IMG' && (!media.complete || !media.naturalWidth)){ media.addEventListener('load', function(){ captureAndSend(target, force); }, {once:true}); return true; } var sig=(media.src||'canvas')+'|'+(media.naturalWidth||media.width||0); if(!force && target.dataset.shershaLastSig===sig && target.value) return false; target.dataset.shershaLastSig=sig; try{ var w=media.naturalWidth||media.width||media.clientWidth||180; var h=media.naturalHeight||media.height||media.clientHeight||50; var c=document.createElement('canvas'); c.width=w*3; c.height=h*3; var ctx=c.getContext('2d'); ctx.fillStyle='#FFFFFF'; ctx.fillRect(0,0,c.width,c.height); ctx.drawImage(media,0,0,c.width,c.height); var dataUrl=c.toDataURL('image/png'); if(window.ShershaVideoBridge&&window.ShershaVideoBridge.ocrCaptchaAndFill){ window.ShershaVideoBridge.ocrCaptchaAndFill(dataUrl); return true; } }catch(e){ if(window.ShershaVideoBridge&&window.ShershaVideoBridge.ocrCaptchaScreenFallback){ window.ShershaVideoBridge.ocrCaptchaScreenFallback(); return true; } } return false; } window.__shershaFillCaptcha=function(code){ var target=lastCaptchaInput||findFirstCaptchaInput(); if(!target) return false; var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; if(setter) setter.call(target,code); else target.value=code; target.dataset.shershaAutoFilled='1'; target.dispatchEvent(new Event('input',{bubbles:true})); target.dispatchEvent(new Event('change',{bubbles:true})); return true; }; window.__shershaScanCaptcha=function(){ return captureAndSend(lastCaptchaInput, true); }; window.__shershaAutoScanCaptcha=function(force){ var t=findFirstCaptchaInput(); if(!t) return false; if(!force && t.value && t.value.trim().length>0) return false; return captureAndSend(t, force); }; function handleTrigger(e){ if(isCaptchaInput(e.target)){ lastCaptchaInput=e.target; if(!e.target.value){ captureAndSend(e.target, true); } } } document.addEventListener('focusin', handleTrigger, true); document.addEventListener('click', handleTrigger, true); document.addEventListener('load', function(e){ var m=e.target; if(m && m.tagName==='IMG'){ var t=lastCaptchaInput||findFirstCaptchaInput(); if(t && (!t.value || t.dataset.shershaAutoFilled==='1')){ var curMedia=findCaptchaMedia(t); if(curMedia===m){ t.value=''; captureAndSend(t, true); } } } }, true); window.__shershaAutoScanCaptcha(false); setTimeout(function(){ window.__shershaAutoScanCaptcha(false); }, 600); setTimeout(function(){ window.__shershaAutoScanCaptcha(false); }, 1600); })();"
 
     private fun preprocessCaptchaBitmap(src: Bitmap, invert: Boolean): Bitmap {
         val scaled = if (src.width < 360) {
@@ -2012,33 +2013,144 @@ class MainActivity : AppCompatActivity() {
         return out
     }
 
+    private var geckoCaptchaExtension: WebExtension? = null
+
+    private val geckoCaptchaMessageDelegate = object : WebExtension.MessageDelegate {
+        override fun onMessage(
+            nativeApp: String,
+            message: Any,
+            sender: WebExtension.MessageSender
+        ): GeckoResult<Any>? {
+            if (nativeApp != "shershaCaptcha") return null
+            val json = message as? org.json.JSONObject ?: return null
+            val type = json.optString("type", "")
+            val result = GeckoResult<Any>()
+            if (type == "OCR") {
+                val dataUrl = json.optString("dataUrl", "")
+                val cleanB64 = dataUrl.substringAfter("base64,", dataUrl)
+                val bytes = try { android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT) } catch (_: Exception) { null }
+                val bmp = if (bytes != null) BitmapFactory.decodeByteArray(bytes, 0, bytes.size) else null
+                if (bmp == null) {
+                    result.complete(org.json.JSONObject())
+                    return result
+                }
+                recognizeCroppedCaptchaBitmap(bmp) { code ->
+                    val resp = org.json.JSONObject()
+                    if (!code.isNullOrBlank()) {
+                        resp.put("code", code)
+                        runOnUiThread {
+                            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
+                            Toast.makeText(this@MainActivity, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    result.complete(resp)
+                }
+                return result
+            } else if (type == "FALLBACK") {
+                runOnUiThread {
+                    val gv = sharedGeckoView
+                    if (gv == null) {
+                        result.complete(org.json.JSONObject())
+                    } else {
+                        gv.capturePixels().then(GeckoResult.OnValueListener<Bitmap, Void> { bmp ->
+                            if (bmp == null) {
+                                result.complete(org.json.JSONObject())
+                            } else {
+                                scanBitmapForCaptchaCandidates(bmp) { candidates ->
+                                    val resp = org.json.JSONObject()
+                                    val code = candidates.firstOrNull()
+                                    if (!code.isNullOrBlank()) {
+                                        resp.put("code", code)
+                                        runOnUiThread {
+                                            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                            cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
+                                            Toast.makeText(this@MainActivity, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    result.complete(resp)
+                                }
+                            }
+                            null
+                        })
+                    }
+                }
+                return result
+            }
+            return null
+        }
+    }
+
+    private fun ensureGeckoCaptchaExtension() {
+        geckoCaptchaExtension?.let { ext ->
+            tabs.forEach { t ->
+                t.geckoSession?.webExtensionController?.setMessageDelegate(ext, geckoCaptchaMessageDelegate, "shershaCaptcha")
+            }
+            return
+        }
+        val runtime = GeckoBrowserActivity.getRuntime(this)
+        runtime.webExtensionController
+            .ensureBuiltIn("resource://android/assets/gecko_captcha/", "captcha@shersha.browser")
+            .then(GeckoResult.OnValueListener<WebExtension?, Void> { ext ->
+                if (ext != null) {
+                    geckoCaptchaExtension = ext
+                    runOnUiThread {
+                        tabs.forEach { t ->
+                            t.geckoSession?.webExtensionController?.setMessageDelegate(ext, geckoCaptchaMessageDelegate, "shershaCaptcha")
+                        }
+                    }
+                }
+                null
+            })
+    }
+
+    private fun recognizeCroppedCaptchaBitmap(bmp: Bitmap, onDone: (String?) -> Unit) {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val invertedBmp = preprocessCaptchaBitmap(bmp, invert = true)
+        val normalBmp = preprocessCaptchaBitmap(bmp, invert = false)
+
+        recognizer.process(InputImage.fromBitmap(invertedBmp, 0))
+            .addOnSuccessListener { invRes ->
+                val invCode = invRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+                recognizer.process(InputImage.fromBitmap(normalBmp, 0))
+                    .addOnSuccessListener { normRes ->
+                        val normCode = normRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+                        val best = when {
+                            invCode.length in 4..8 && normCode.length !in 4..8 -> invCode
+                            normCode.length in 4..8 && invCode.length !in 4..8 -> normCode
+                            invCode.length in 4..8 && invCode.any { it.isDigit() } && invCode.any { it.isLetter() } -> invCode
+                            normCode.length in 4..8 && normCode.any { it.isDigit() } && normCode.any { it.isLetter() } -> normCode
+                            invCode.length >= normCode.length && invCode.length >= 3 -> invCode
+                            normCode.length >= 3 -> normCode
+                            invCode.isNotBlank() -> invCode
+                            else -> normCode
+                        }
+                        onDone(best.ifBlank { null })
+                    }
+                    .addOnFailureListener {
+                        onDone(invCode.ifBlank { null })
+                    }
+            }
+            .addOnFailureListener {
+                recognizer.process(InputImage.fromBitmap(normalBmp, 0))
+                    .addOnSuccessListener { normRes ->
+                        val normCode = normRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+                        onDone(normCode.ifBlank { null })
+                    }
+                    .addOnFailureListener { onDone(null) }
+            }
+    }
+
     private fun recognizeCaptchaFromBase64(dataUrl: String) {
         try {
             val cleanB64 = dataUrl.substringAfter("base64,", dataUrl)
             val bytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT)
             val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            val invertedBmp = preprocessCaptchaBitmap(bmp, invert = true)
-            val normalBmp = preprocessCaptchaBitmap(bmp, invert = false)
-
-            recognizer.process(InputImage.fromBitmap(invertedBmp, 0))
-                .addOnSuccessListener { invRes ->
-                    val invCode = invRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
-                    if (invCode.length in 3..10) {
-                        applyRecognizedWebViewCaptcha(invCode)
-                    } else {
-                        recognizer.process(InputImage.fromBitmap(normalBmp, 0))
-                            .addOnSuccessListener { normRes ->
-                                val normCode = normRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
-                                val best = if (normCode.isNotBlank()) normCode else invCode
-                                if (best.isNotBlank()) {
-                                    applyRecognizedWebViewCaptcha(best)
-                                } else {
-                                    Toast.makeText(this, "Captcha clear nahi mila, dobara tap karein", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                    }
+            recognizeCroppedCaptchaBitmap(bmp) { best ->
+                if (!best.isNullOrBlank()) {
+                    applyRecognizedWebViewCaptcha(best)
                 }
+            }
         } catch (_: Exception) {}
     }
 
@@ -2094,10 +2206,10 @@ class MainActivity : AppCompatActivity() {
             }
     }
 
-    private fun triggerAutoCaptchaFill() {
+    private fun triggerAutoCaptchaFill(silent: Boolean = false) {
         val tab = currentTab() ?: return
         if (tab.isHome) {
-            Toast.makeText(this, "Pehle koi website open karein", Toast.LENGTH_SHORT).show()
+            if (!silent) Toast.makeText(this, "Pehle koi website open karein", Toast.LENGTH_SHORT).show()
             return
         }
         if (tab.isGeckoMode && sharedGeckoView != null) {
@@ -2107,8 +2219,8 @@ class MainActivity : AppCompatActivity() {
                     scanBitmapForCaptchaCandidates(bmp) { candidates ->
                         runOnUiThread {
                             if (candidates.isEmpty()) {
-                                Toast.makeText(this, "Screen par captcha code detect nahi hua", Toast.LENGTH_SHORT).show()
-                            } else if (candidates.size == 1) {
+                                if (!silent) Toast.makeText(this, "Screen par captcha code detect nahi hua", Toast.LENGTH_SHORT).show()
+                            } else if (candidates.size == 1 || silent) {
                                 typeTextIntoGeckoView(gv, candidates[0])
                             } else {
                                 AlertDialog.Builder(this)
@@ -2135,8 +2247,8 @@ class MainActivity : AppCompatActivity() {
                             scanBitmapForCaptchaCandidates(bmp) { candidates ->
                                 runOnUiThread {
                                     if (candidates.isEmpty()) {
-                                        Toast.makeText(this, "Captcha code screen par nahi mila", Toast.LENGTH_SHORT).show()
-                                    } else if (candidates.size == 1) {
+                                        if (!silent) Toast.makeText(this, "Captcha code screen par nahi mila", Toast.LENGTH_SHORT).show()
+                                    } else if (candidates.size == 1 || silent) {
                                         applyRecognizedWebViewCaptcha(candidates[0])
                                     } else {
                                         AlertDialog.Builder(this)
@@ -2260,6 +2372,7 @@ class MainActivity : AppCompatActivity() {
             }
             session.promptDelegate = createGeckoPromptDelegate()
             session.open(GeckoBrowserActivity.getRuntime(this))
+            ensureGeckoCaptchaExtension()
             session.setActive(makeVisible && currentTab() == tab)
             tab.geckoSession = session
         } else {
