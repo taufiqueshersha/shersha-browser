@@ -9,6 +9,7 @@ import android.content.MutableContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -1984,8 +1985,8 @@ private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptch
             return
         }
         if (tab.isGeckoMode && tab.geckoView != null) {
-            tab.geckoView!!.capturePixels().accept({ bmp ->
-                if (bmp == null) return@accept
+            tab.geckoView!!.capturePixels().accept(GeckoResult.OnValueListener { bmp ->
+                if (bmp == null) return@OnValueListener
                 val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                 recognizer.process(InputImage.fromBitmap(bmp, 0))
                     .addOnSuccessListener { result ->
@@ -2015,7 +2016,7 @@ private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptch
                             }
                         }
                     }
-            }, { _ -> })
+            })
         } else {
             tab.webView.evaluateJavascript(AUTO_CAPTCHA_JS, null)
             tab.webView.evaluateJavascript("window.__shershaScanCaptcha();") { res ->
