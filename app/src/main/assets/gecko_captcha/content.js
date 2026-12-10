@@ -80,8 +80,21 @@
 
     var media = findCaptchaMedia(target);
     var payload = null;
+    function rectPayload(el, hasM) {
+      var r = el.getBoundingClientRect();
+      var vw = window.innerWidth || document.documentElement.clientWidth || 1;
+      var vh = window.innerHeight || document.documentElement.clientHeight || 1;
+      return {
+        type: 'FALLBACK',
+        rx: Math.max(0, r.left / vw),
+        ry: Math.max(0, r.top / vh),
+        rw: Math.max(0.05, r.width / vw),
+        rh: Math.max(0.03, r.height / vh),
+        hasMedia: hasM
+      };
+    }
     if (!media) {
-      payload = { type: 'FALLBACK' };
+      payload = rectPayload(target, false);
     } else {
       if (media.tagName === 'IMG' && (!media.complete || !media.naturalWidth)) {
         media.addEventListener('load', function() { scanAndSend(target, force); }, { once: true });
@@ -102,7 +115,7 @@
         ctx.drawImage(media, 0, 0, c.width, c.height);
         payload = { type: 'OCR', dataUrl: c.toDataURL('image/png') };
       } catch (e) {
-        payload = { type: 'FALLBACK' };
+        payload = rectPayload(media, true);
       }
     }
 

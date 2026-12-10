@@ -1483,6 +1483,10 @@ class MainActivity : AppCompatActivity() {
         }
         try { CookieManager.getInstance().flush() } catch (_: Exception) {}
 
+        if (tab.isGeckoMode && tab.geckoSession == null && !tab.isHome && tab.url.startsWith("http")) {
+            loadIntoGeckoTab(tab, tab.url, makeVisible = true)
+            return
+        }
         if (tab.isGeckoMode && tab.geckoSession != null && !tab.isHome) {
             val gv = getOrCreateSharedGeckoView()
             if (gv.session != tab.geckoSession) {
@@ -1938,6 +1942,7 @@ class MainActivity : AppCompatActivity() {
     private fun getOrCreateSharedGeckoView(): GeckoView {
         sharedGeckoView?.let { return it }
         val gv = GeckoView(this).apply {
+            setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
             setBackgroundColor(Color.WHITE)
             coverUntilFirstPaint(Color.WHITE)
         }
@@ -2049,6 +2054,11 @@ class MainActivity : AppCompatActivity() {
                 }
                 return result
             } else if (type == "FALLBACK") {
+                val rx = json.optDouble("rx", -1.0)
+                val ry = json.optDouble("ry", -1.0)
+                val rw = json.optDouble("rw", -1.0)
+                val rh = json.optDouble("rh", -1.0)
+                val hasMedia = json.optBoolean("hasMedia", false)
                 runOnUiThread {
                     val gv = sharedGeckoView
                     if (gv == null) {
@@ -2057,6 +2067,42 @@ class MainActivity : AppCompatActivity() {
                         gv.capturePixels().then(GeckoResult.OnValueListener<Bitmap, Void> { bmp ->
                             if (bmp == null) {
                                 result.complete(org.json.JSONObject())
+                            } else if (rx >= 0.0 && ry >= 0.0 && rw > 0.0 && rh > 0.0) {
+                                val padX = if (hasMedia) 12 else (bmp.width * 0.25).toInt()
+                                val padY = if (hasMedia) 12 else (bmp.height * 0.08).toInt()
+                                val x1 = ((rx * bmp.width).toInt() - padX).coerceIn(0, bmp.width - 1)
+                                val y1 = ((ry * bmp.height).toInt() - padY).coerceIn(0, bmp.height - 1)
+                                val x2 = (((rx + rw) * bmp.width).toInt() + padX).coerceIn(x1 + 1, bmp.width)
+                                val y2 = (((ry + rh) * bmp.height).toInt() + padY).coerceIn(y1 + 1, bmp.height)
+                                val cropped = Bitmap.createBitmap(bmp, x1, y1, x2 - x1, y2 - y1)
+                                if (hasMedia) {
+                                    recognizeCroppedCaptchaBitmap(cropped) { code ->
+                                        val resp = org.json.JSONObject()
+                                        if (!code.isNullOrBlank()) {
+                                            resp.put("code", code)
+                                            runOnUiThread {
+                                                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
+                                                Toast.makeText(this@MainActivity, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                        result.complete(resp)
+                                    }
+                                } else {
+                                    scanBitmapForCaptchaCandidates(cropped) { candidates ->
+                                        val resp = org.json.JSONObject()
+                                        val code = candidates.firstOrNull()
+                                        if (!code.isNullOrBlank()) {
+                                            resp.put("code", code)
+                                            runOnUiThread {
+                                                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
+                                                Toast.makeText(this@MainActivity, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                        result.complete(resp)
+                                    }
+                                }
                             } else {
                                 scanBitmapForCaptchaCandidates(bmp) { candidates ->
                                     val resp = org.json.JSONObject()
@@ -2107,8 +2153,64 @@ class MainActivity : AppCompatActivity() {
             })
     }
 
+    private fun cleanWhiteOnBlackCaptchaBitmap(src: Bitmap): Bitmap? {
+        val scaled = if (src.width < 360) {
+            Bitmap.createScaledBitmap(src, (src.width * 3).coerceAtLeast(360), (src.height * 3).coerceAtLeast(100), true)
+        } else src
+        val w = scaled.width
+        val h = scaled.height
+        val pixels = IntArray(w * h)
+        scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+        var darkCount = 0
+        for (i in pixels.indices step 4) {
+            val c = pixels[i]
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            if (r < 70 && g < 70 && b < 70) darkCount++
+        }
+        val sampled = (pixels.size + 3) / 4
+        if (sampled == 0 || darkCount.toFloat() / sampled < 0.30f) return null
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            val maxC = maxOf(r, g, b)
+            val minC = minOf(r, g, b)
+            val isBrightWhite = r > 150 && g > 150 && b > 150 && (maxC - minC) < 60
+            pixels[i] = if (isBrightWhite) Color.BLACK else Color.WHITE
+        }
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    }
+
     private fun recognizeCroppedCaptchaBitmap(bmp: Bitmap, onDone: (String?) -> Unit) {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val cleanDarkBmp = cleanWhiteOnBlackCaptchaBitmap(bmp)
+        if (cleanDarkBmp != null) {
+            recognizer.process(InputImage.fromBitmap(cleanDarkBmp, 0))
+                .addOnSuccessListener { cleanRes ->
+                    val cleanCode = cleanRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+                    if (cleanCode.length in 4..8) {
+                        onDone(cleanCode)
+                    } else {
+                        recognizeCroppedDualPass(recognizer, bmp, cleanCode, onDone)
+                    }
+                }
+                .addOnFailureListener {
+                    recognizeCroppedDualPass(recognizer, bmp, "", onDone)
+                }
+        } else {
+            recognizeCroppedDualPass(recognizer, bmp, "", onDone)
+        }
+    }
+
+    private fun recognizeCroppedDualPass(
+        recognizer: com.google.mlkit.vision.text.TextRecognizer,
+        bmp: Bitmap,
+        cleanHint: String,
+        onDone: (String?) -> Unit
+    ) {
         val invertedBmp = preprocessCaptchaBitmap(bmp, invert = true)
         val normalBmp = preprocessCaptchaBitmap(bmp, invert = false)
 
@@ -2123,6 +2225,7 @@ class MainActivity : AppCompatActivity() {
                             normCode.length in 4..8 && invCode.length !in 4..8 -> normCode
                             invCode.length in 4..8 && invCode.any { it.isDigit() } && invCode.any { it.isLetter() } -> invCode
                             normCode.length in 4..8 && normCode.any { it.isDigit() } && normCode.any { it.isLetter() } -> normCode
+                            cleanHint.length >= 3 -> cleanHint
                             invCode.length >= normCode.length && invCode.length >= 3 -> invCode
                             normCode.length >= 3 -> normCode
                             invCode.isNotBlank() -> invCode
@@ -2201,7 +2304,8 @@ class MainActivity : AppCompatActivity() {
         "epos", "smart", "pds", "govt", "india", "beneficiary", "distribution", "food",
         "civil", "supplies", "department", "sitemap", "national", "hosted", "designed",
         "developed", "fields", "marked", "with", "required", "must", "registered", "your",
-        "account", "signin", "sign", "close", "tabs", "open", "standard", "private"
+        "account", "signin", "sign", "close", "tabs", "open", "standard", "private",
+        "aboutus", "ushelp", "kalyan", "loginid", "fback", "uidaiv", "repe", "smartpds"
     )
 
     private fun isValidCaptchaCandidate(s: String): Boolean {
@@ -3694,7 +3798,10 @@ class MainActivity : AppCompatActivity() {
         restoreFromAutoOfflineIfNeeded()
         currentTab()?.let { t ->
             if (t.isGeckoMode && !t.isHome) {
+                sharedGeckoView?.visibility = View.VISIBLE
+                sharedGeckoView?.bringToFront()
                 t.geckoSession?.setActive(true)
+                updateFloatingCaptchaVisibility(t)
             }
         }
     }
