@@ -69,6 +69,7 @@
     target.dataset.shershaAutoFilled = '1';
     target.dispatchEvent(new Event('input', { bubbles: true }));
     target.dispatchEvent(new Event('change', { bubbles: true }));
+    target.dispatchEvent(new Event('blur', { bubbles: true }));
   }
 
   function scanAndSend(nearEl, force) {
@@ -78,30 +79,31 @@
     if (!force && target.value && target.value.trim().length > 0) return;
 
     var media = findCaptchaMedia(target);
-    if (!media) return;
-    if (media.tagName === 'IMG' && (!media.complete || !media.naturalWidth)) {
-      media.addEventListener('load', function() { scanAndSend(target, force); }, { once: true });
-      return;
-    }
-
-    var sig = (media.src || 'canvas') + '|' + (media.naturalWidth || media.width || 0);
-    if (!force && target.dataset.shershaLastSig === sig && target.value) return;
-    target.dataset.shershaLastSig = sig;
-
     var payload = null;
-    try {
-      var w = media.naturalWidth || media.width || media.clientWidth || 180;
-      var h = media.naturalHeight || media.height || media.clientHeight || 50;
-      var c = document.createElement('canvas');
-      c.width = w * 3;
-      c.height = h * 3;
-      var ctx = c.getContext('2d');
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, c.width, c.height);
-      ctx.drawImage(media, 0, 0, c.width, c.height);
-      payload = { type: 'OCR', dataUrl: c.toDataURL('image/png') };
-    } catch (e) {
+    if (!media) {
       payload = { type: 'FALLBACK' };
+    } else {
+      if (media.tagName === 'IMG' && (!media.complete || !media.naturalWidth)) {
+        media.addEventListener('load', function() { scanAndSend(target, force); }, { once: true });
+        return;
+      }
+      var sig = (media.src || 'canvas') + '|' + (media.naturalWidth || media.width || 0);
+      if (!force && target.dataset.shershaLastSig === sig && target.value) return;
+      target.dataset.shershaLastSig = sig;
+      try {
+        var w = media.naturalWidth || media.width || media.clientWidth || 180;
+        var h = media.naturalHeight || media.height || media.clientHeight || 50;
+        var c = document.createElement('canvas');
+        c.width = w * 3;
+        c.height = h * 3;
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(media, 0, 0, c.width, c.height);
+        payload = { type: 'OCR', dataUrl: c.toDataURL('image/png') };
+      } catch (e) {
+        payload = { type: 'FALLBACK' };
+      }
     }
 
     try {
@@ -109,8 +111,12 @@
         if (resp && resp.code) {
           fillInput(target, resp.code);
         }
-      }).catch(function() {});
-    } catch (e) {}
+      }).catch(function() {
+        target.dataset.shershaLastSig = '';
+      });
+    } catch (e) {
+      target.dataset.shershaLastSig = '';
+    }
   }
 
   document.addEventListener('load', function(e) {
@@ -134,7 +140,16 @@
     }
   }, true);
 
+  var obsTimer = null;
+  if (typeof MutationObserver !== 'undefined' && document.body) {
+    new MutationObserver(function() {
+      clearTimeout(obsTimer);
+      obsTimer = setTimeout(function() { scanAndSend(null, false); }, 450);
+    }).observe(document.body, { childList: true, subtree: true });
+  }
+
   scanAndSend(null, false);
-  setTimeout(function() { scanAndSend(null, false); }, 600);
-  setTimeout(function() { scanAndSend(null, false); }, 1600);
+  setTimeout(function() { scanAndSend(null, false); }, 400);
+  setTimeout(function() { scanAndSend(null, false); }, 1200);
+  setTimeout(function() { scanAndSend(null, false); }, 2500);
 })();

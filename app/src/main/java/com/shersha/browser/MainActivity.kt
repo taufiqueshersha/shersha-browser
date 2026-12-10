@@ -354,6 +354,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnTabs.setOnClickListener { showTabsBottomSheet() }
         binding.btnMenu.setOnClickListener { showMainMenuBottomSheet() }
         setupFloatingCaptchaPill()
+        ensureGeckoCaptchaExtension()
 
         binding.swipeRefresh.isEnabled = false
         binding.swipeRefresh.isRefreshing = false
@@ -2083,8 +2084,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun ensureGeckoCaptchaExtension() {
         geckoCaptchaExtension?.let { ext ->
+            try { ext.setMessageDelegate(geckoCaptchaMessageDelegate, "shershaCaptcha") } catch (_: Exception) {}
             tabs.forEach { t ->
-                t.geckoSession?.webExtensionController?.setMessageDelegate(ext, geckoCaptchaMessageDelegate, "shershaCaptcha")
+                try { t.geckoSession?.webExtensionController?.setMessageDelegate(ext, geckoCaptchaMessageDelegate, "shershaCaptcha") } catch (_: Exception) {}
             }
             return
         }
@@ -2095,8 +2097,9 @@ class MainActivity : AppCompatActivity() {
                 if (ext != null) {
                     geckoCaptchaExtension = ext
                     runOnUiThread {
+                        try { ext.setMessageDelegate(geckoCaptchaMessageDelegate, "shershaCaptcha") } catch (_: Exception) {}
                         tabs.forEach { t ->
-                            t.geckoSession?.webExtensionController?.setMessageDelegate(ext, geckoCaptchaMessageDelegate, "shershaCaptcha")
+                            try { t.geckoSession?.webExtensionController?.setMessageDelegate(ext, geckoCaptchaMessageDelegate, "shershaCaptcha") } catch (_: Exception) {}
                         }
                     }
                 }
@@ -2166,6 +2169,11 @@ class MainActivity : AppCompatActivity() {
         val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
         gv.requestFocus()
+        val tNow = android.os.SystemClock.uptimeMillis()
+        gv.dispatchKeyEvent(KeyEvent(tNow, tNow, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, KeyEvent.META_CTRL_ON))
+        gv.dispatchKeyEvent(KeyEvent(tNow, tNow, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 0, KeyEvent.META_CTRL_ON))
+        gv.dispatchKeyEvent(KeyEvent(tNow, tNow, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL, 0, 0))
+        gv.dispatchKeyEvent(KeyEvent(tNow, tNow, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL, 0, 0))
         code.forEach { ch ->
             val keyCode = when {
                 ch in 'a'..'z' -> KeyEvent.KEYCODE_A + (ch - 'a')
@@ -2183,6 +2191,28 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "⚡ Captcha Filled & Copied: $code", Toast.LENGTH_LONG).show()
     }
 
+    private val CAPTCHA_UI_STOPWORDS = setOf(
+        "login", "password", "captcha", "enter", "submit", "search", "forgot", "audio",
+        "play", "home", "help", "about", "bihar", "portal", "month", "year", "back",
+        "print", "allotment", "details", "report", "select", "december", "november",
+        "october", "january", "february", "march", "april", "june", "july", "august",
+        "september", "ration", "card", "number", "status", "active", "total", "cards",
+        "portability", "today", "impds", "rcno", "userid", "aadhaar", "uidai", "annavitran",
+        "epos", "smart", "pds", "govt", "india", "beneficiary", "distribution", "food",
+        "civil", "supplies", "department", "sitemap", "national", "hosted", "designed",
+        "developed", "fields", "marked", "with", "required", "must", "registered", "your",
+        "account", "signin", "sign", "close", "tabs", "open", "standard", "private"
+    )
+
+    private fun isValidCaptchaCandidate(s: String): Boolean {
+        if (s.length !in 4..8) return false
+        val low = s.lowercase()
+        if (low in CAPTCHA_UI_STOPWORDS) return false
+        if (low.endsWith("cr") || low.startsWith("202") || low.startsWith("199")) return false
+        if (s.all { it.isDigit() }) return false
+        return true
+    }
+
     private fun scanBitmapForCaptchaCandidates(bmp: Bitmap, onResult: (List<String>) -> Unit) {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         val inverted = preprocessCaptchaBitmap(bmp, invert = true)
@@ -2190,16 +2220,23 @@ class MainActivity : AppCompatActivity() {
             .addOnSuccessListener { normRes ->
                 recognizer.process(InputImage.fromBitmap(inverted, 0))
                     .addOnSuccessListener { invRes ->
-                        val allLines = (normRes.textBlocks.flatMap { it.lines } + invRes.textBlocks.flatMap { it.lines })
-                            .map { it.text.replace(Regex("[^A-Za-z0-9]"), "") }
-                            .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } && !it.endsWith("Cr", ignoreCase = true) }
+                        val normCandidates = (normRes.textBlocks.flatMap { it.lines }.map { it.text } + normRes.textBlocks.map { it.text })
+                            .map { it.replace(Regex("[^A-Za-z0-9]"), "") }
+                            .filter { isValidCaptchaCandidate(it) }
                             .distinct()
-                        onResult(allLines)
+                        val invCandidates = (invRes.textBlocks.flatMap { it.lines }.map { it.text } + invRes.textBlocks.map { it.text })
+                            .map { it.replace(Regex("[^A-Za-z0-9]"), "") }
+                            .filter { isValidCaptchaCandidate(it) }
+                            .distinct()
+                        val normSet = normCandidates.map { it.lowercase() }.toSet()
+                        val invOnly = invCandidates.filter { it.lowercase() !in normSet }
+                        val ranked = (invOnly + invCandidates + normCandidates).distinct()
+                        onResult(ranked)
                     }
                     .addOnFailureListener {
-                        val normLines = normRes.textBlocks.flatMap { it.lines }
-                            .map { it.text.replace(Regex("[^A-Za-z0-9]"), "") }
-                            .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } && !it.endsWith("Cr", ignoreCase = true) }
+                        val normLines = (normRes.textBlocks.flatMap { it.lines }.map { it.text } + normRes.textBlocks.map { it.text })
+                            .map { it.replace(Regex("[^A-Za-z0-9]"), "") }
+                            .filter { isValidCaptchaCandidate(it) }
                             .distinct()
                         onResult(normLines)
                     }
@@ -2318,7 +2355,12 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onPageStop(s: GeckoSession, success: Boolean) {
-                    runOnUiThread { persistSession() }
+                    runOnUiThread {
+                        if (success && tab.url.startsWith("http") && !tab.isHome) {
+                            prefs.addHistory(tab.title, tab.url)
+                        }
+                        persistSession()
+                    }
                 }
             }
             session.contentDelegate = object : GeckoSession.ContentDelegate {
@@ -2372,9 +2414,9 @@ class MainActivity : AppCompatActivity() {
             }
             session.promptDelegate = createGeckoPromptDelegate()
             session.open(GeckoBrowserActivity.getRuntime(this))
+            tab.geckoSession = session
             ensureGeckoCaptchaExtension()
             session.setActive(makeVisible && currentTab() == tab)
-            tab.geckoSession = session
         } else {
             tab.geckoSession?.settings?.userAgentMode = if (useDesktop) {
                 GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
@@ -2904,8 +2946,10 @@ class MainActivity : AppCompatActivity() {
         tab.autoOfflineTriggered = false
         tab.isMediaPlaying = false
         binding.homeDashboard.visibility = View.VISIBLE
-        updateFloatingCaptchaVisibility(tab)
         binding.etUrl.setText("")
+        val desktopTagH = if (prefs.desktopMode) " • PC Mode" else ""
+        val engineTagH = if (prefs.geckoEngineDefault) " • Firefox Gecko" else ""
+        binding.tvModeBadge.text = "${if (tab.isPrivate) "Private" else "Standard"}$desktopTagH$engineTagH • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
         updateFloatingCaptchaVisibility(tab)
         updateVideoButtonUi()
         refreshStatsUi()
@@ -2955,8 +2999,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         tab.isHome = false
+        tab.isGeckoMode = false
         tab.url = url
+        sharedGeckoView?.visibility = View.GONE
+        tab.webView.visibility = View.VISIBLE
+        tab.webView.bringToFront()
         binding.homeDashboard.visibility = View.GONE
+        binding.etUrl.setText(url)
+        updateHttpsIcon(url)
+        val desktopTag2 = if (isAutoDesktopSite(url) || prefs.desktopMode) " • PC Mode" else ""
+        binding.tvModeBadge.text = "${if (tab.isPrivate) "Private" else "Standard"}$desktopTag2 • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
         updateFloatingCaptchaVisibility(tab)
         val useDesktop = isAutoDesktopSite(url) || prefs.desktopMode
         tab.webView.settings.userAgentString = if (useDesktop) desktopUa else mobileUa
