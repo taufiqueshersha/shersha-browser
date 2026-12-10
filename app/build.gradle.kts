@@ -11,8 +11,8 @@ android {
         applicationId = "com.shersha.browser"
         minSdk = 24
         targetSdk = 34
-        versionCode = 25
-        versionName = "2.4.0"
+        versionCode = 26
+        versionName = "2.5.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -73,4 +73,5 @@ dependencies {
     implementation("androidx.browser:browser:1.8.0")
     implementation("org.mozilla.geckoview:geckoview:140.0.20250707120347")
     implementation("com.google.android.gms:play-services-ads:23.3.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }
