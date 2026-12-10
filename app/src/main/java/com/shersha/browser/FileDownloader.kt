@@ -36,9 +36,9 @@ import java.util.concurrent.atomic.AtomicLong
 object FileDownloader {
 
     private const val DL_CHANNEL_ID = "shersha_downloads"
-    private const val THREAD_COUNT = 8
-    private const val CHUNK_BUFFER_BYTES = 2 * 1024 * 1024 // 2 MB per thread (8x = 16MB)
-    private const val SINGLE_BUFFER_BYTES = 4 * 1024 * 1024 // 4 MB direct stream buffer
+    private const val THREAD_COUNT = 16
+    private const val CHUNK_BUFFER_BYTES = 4 * 1024 * 1024 // 4 MB per thread
+    private const val SINGLE_BUFFER_BYTES = 8 * 1024 * 1024 // 8 MB direct stream buffer
     private val pauseFlags = ConcurrentHashMap<String, Boolean>()
 
     fun pauseDownload(prefs: PrivacyPrefs, id: String) {
@@ -75,6 +75,146 @@ object FileDownloader {
         )
     }
 
+    fun saveStreamDownload(
+        context: Context,
+        prefs: PrivacyPrefs,
+        inputStream: java.io.InputStream,
+        filename: String,
+        mimeType: String,
+        totalBytes: Long = -1L,
+        pageUrl: String = ""
+    ) {
+        val cleanName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .ifBlank { "Shersha_${System.currentTimeMillis()}" }
+        val dlId = System.currentTimeMillis().toString()
+        prefs.upsertDownload(
+            DownloadRecord(
+                id = dlId,
+                title = cleanName,
+                url = pageUrl,
+                mimeType = mimeType,
+                uriString = "",
+                status = "Downloading (Ultra Stream)…",
+                progress = 0,
+                bytesDownloaded = 0L,
+                totalBytes = if (totalBytes > 0) totalBytes else 0L,
+                isPaused = false,
+                isDone = false,
+                timestamp = System.currentTimeMillis(),
+                pageUrl = pageUrl,
+                audioUrl = ""
+            )
+        )
+        Thread {
+            try {
+                val resolver = context.contentResolver
+                val destUri: Uri
+                val outStream: OutputStream
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+                        put(MediaStore.Downloads.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ShershaBrowser")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    destUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("MediaStore insert failed")
+                    outStream = resolver.openOutputStream(destUri)
+                        ?: throw IllegalStateException("OutputStream open failed")
+                } else {
+                    val dir = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        "ShershaBrowser"
+                    ).apply { mkdirs() }
+                    val f = File(dir, cleanName)
+                    destUri = Uri.fromFile(f)
+                    outStream = FileOutputStream(f)
+                }
+
+                var downloaded = 0L
+                val buf = ByteArray(256 * 1024)
+                var lastUpdate = 0L
+                outStream.use { os ->
+                    inputStream.use { inp ->
+                        while (true) {
+                            val r = inp.read(buf)
+                            if (r == -1) break
+                            os.write(buf, 0, r)
+                            downloaded += r
+                            val now = System.currentTimeMillis()
+                            if (now - lastUpdate > 300L) {
+                                lastUpdate = now
+                                val pct = if (totalBytes > 0) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99) else 50
+                                val mb = String.format("%.1f MB", downloaded / (1024.0 * 1024.0))
+                                prefs.upsertDownload(
+                                    DownloadRecord(
+                                        id = dlId,
+                                        title = cleanName,
+                                        url = pageUrl,
+                                        mimeType = mimeType,
+                                        uriString = destUri.toString(),
+                                        status = "Downloading ($mb)",
+                                        progress = pct,
+                                        bytesDownloaded = downloaded,
+                                        totalBytes = if (totalBytes > 0) totalBytes else downloaded,
+                                        isPaused = false,
+                                        isDone = false,
+                                        timestamp = System.currentTimeMillis(),
+                                        pageUrl = pageUrl,
+                                        audioUrl = ""
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val doneVals = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                    resolver.update(destUri, doneVals, null, null)
+                }
+                val finalMb = String.format("%.1f MB", downloaded / (1024.0 * 1024.0))
+                prefs.upsertDownload(
+                    DownloadRecord(
+                        id = dlId,
+                        title = cleanName,
+                        url = pageUrl,
+                        mimeType = mimeType,
+                        uriString = destUri.toString(),
+                        status = "Completed • $finalMb",
+                        progress = 100,
+                        bytesDownloaded = downloaded,
+                        totalBytes = downloaded,
+                        isPaused = false,
+                        isDone = true,
+                        timestamp = System.currentTimeMillis(),
+                        pageUrl = pageUrl,
+                        audioUrl = ""
+                    )
+                )
+            } catch (e: Exception) {
+                try { inputStream.close() } catch (_: Exception) {}
+                prefs.upsertDownload(
+                    DownloadRecord(
+                        id = dlId,
+                        title = cleanName,
+                        url = pageUrl,
+                        mimeType = mimeType,
+                        uriString = "",
+                        status = "Failed: ${e.message?.take(40) ?: "Error"}",
+                        progress = 0,
+                        bytesDownloaded = 0L,
+                        totalBytes = 0L,
+                        isPaused = false,
+                        isDone = false,
+                        timestamp = System.currentTimeMillis(),
+                        pageUrl = pageUrl,
+                        audioUrl = ""
+                    )
+                )
+            }
+        }.start()
+    }
+
     fun startDownload(
         context: Context,
         prefs: PrivacyPrefs,
@@ -98,7 +238,7 @@ object FileDownloader {
                 url = url,
                 mimeType = mimeType,
                 uriString = "",
-                status = "Connecting (8x Turbo)…",
+                status = "Connecting (16x Ultra Turbo)…",
                 progress = 0,
                 bytesDownloaded = 0L,
                 totalBytes = 0L,

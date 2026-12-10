@@ -62,6 +62,7 @@ import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebResponse
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdListener
@@ -392,6 +393,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun saveBase64File(base64Data: String, filename: String, mimeType: String) {
+            try {
+                val bytes = android.util.Base64.decode(base64Data, android.util.Base64.DEFAULT)
+                FileDownloader.saveStreamDownload(
+                    context = applicationContext,
+                    prefs = prefs,
+                    inputStream = java.io.ByteArrayInputStream(bytes),
+                    filename = filename,
+                    mimeType = mimeType,
+                    totalBytes = bytes.size.toLong(),
+                    pageUrl = currentTab()?.url ?: ""
+                )
+            } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
         fun onVideoFound(url: String, width: Int, height: Int) {
             if (url.isBlank() || url.startsWith("blob:")) return
             val cleaned = VideoDetector.cleanStreamUrl(url)
@@ -467,6 +484,14 @@ class MainActivity : AppCompatActivity() {
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
             val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
+            if (url.startsWith("blob:", ignoreCase = true)) {
+                val safeName = filename.replace("'", "")
+                val safeMime = mimetype.ifBlank { "application/octet-stream" }.replace("'", "")
+                val js = "(function(){fetch('" + url.replace("'", "") + "').then(function(r){return r.blob();}).then(function(b){var fr=new FileReader();fr.onloadend=function(){var b64=fr.result.split(',')[1]||'';if(window.ShershaVideoBridge&&window.ShershaVideoBridge.saveBase64File){window.ShershaVideoBridge.saveBase64File(b64,'$safeName','$safeMime');}};fr.readAsDataURL(b);});})();"
+                wv.evaluateJavascript(js, null)
+                Toast.makeText(this, "Saving $safeName…", Toast.LENGTH_SHORT).show()
+                return@setDownloadListener
+            }
             val lowerMime = mimetype.lowercase()
             val lowerName = filename.lowercase()
             val isDirectAttachment = url.contains("snapyt.app", true) ||
@@ -1428,6 +1453,17 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         }
+        tabs.forEach { other ->
+            if (other != tab) {
+                other.webView.visibility = View.GONE
+                other.geckoView?.visibility = View.GONE
+                if (other.isGeckoMode) {
+                    other.geckoSession?.setActive(false)
+                }
+            }
+        }
+        try { CookieManager.getInstance().flush() } catch (_: Exception) {}
+
         if (tab.isGeckoMode && tab.geckoView != null && !tab.isHome) {
             val gv = tab.geckoView!!
             if (gv.parent == null) {
@@ -1909,7 +1945,7 @@ class MainActivity : AppCompatActivity() {
                     else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
                 )
                 .allowJavascript(true)
-                .useTrackingProtection(prefs.shieldsEnabled)
+                .useTrackingProtection(false)
                 .build()
             val session = GeckoSession(settings)
             session.progressDelegate = object : GeckoSession.ProgressDelegate {
@@ -1944,6 +1980,33 @@ class MainActivity : AppCompatActivity() {
                     if (!title.isNullOrBlank()) {
                         tab.title = title
                         runOnUiThread { persistSession() }
+                    }
+                }
+
+                override fun onExternalResponse(s: GeckoSession, response: WebResponse) {
+                    val dlUrl = response.uri
+                    val cDisp = response.headers["Content-Disposition"] ?: response.headers["content-disposition"]
+                    val mime = response.headers["Content-Type"] ?: response.headers["content-type"] ?: "application/octet-stream"
+                    val cLen = (response.headers["Content-Length"] ?: response.headers["content-length"])?.toLongOrNull() ?: -1L
+                    val fname = URLUtil.guessFileName(dlUrl, cDisp, mime)
+                    val bodyStream = response.body
+                    if (bodyStream != null) {
+                        runOnUiThread {
+                            Toast.makeText(this@MainActivity, "16x Ultra Download: $fname", Toast.LENGTH_SHORT).show()
+                        }
+                        FileDownloader.saveStreamDownload(
+                            context = applicationContext,
+                            prefs = prefs,
+                            inputStream = bodyStream,
+                            filename = fname,
+                            mimeType = mime,
+                            totalBytes = cLen,
+                            pageUrl = tab.url
+                        )
+                    } else {
+                        runOnUiThread {
+                            startRealDownload(dlUrl, fname, mime, desktopUa, tab.url)
+                        }
                     }
                 }
             }
