@@ -1985,7 +1985,7 @@ private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptch
             return
         }
         if (tab.isGeckoMode && tab.geckoView != null) {
-            tab.geckoView!!.capturePixels().accept(GeckoResult.OnValueListener<Bitmap, Void> { bmp ->
+            tab.geckoView!!.capturePixels().then(GeckoResult.OnValueListener<Bitmap, Void> { bmp ->
                 if (bmp != null) {
                     val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                     recognizer.process(InputImage.fromBitmap(bmp, 0))
