@@ -352,6 +352,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnHome.setOnClickListener { showHomeForCurrentTab() }
         binding.btnTabs.setOnClickListener { showTabsBottomSheet() }
         binding.btnMenu.setOnClickListener { showMainMenuBottomSheet() }
+        setupFloatingCaptchaPill()
 
         binding.swipeRefresh.isEnabled = false
         binding.swipeRefresh.isRefreshing = false
@@ -410,6 +411,11 @@ class MainActivity : AppCompatActivity() {
                     pageUrl = currentTab()?.url ?: ""
                 )
             } catch (_: Exception) {}
+        }
+
+        @JavascriptInterface
+        fun ocrCaptchaScreenFallback() {
+            runOnUiThread { triggerAutoCaptchaFill() }
         }
 
         @JavascriptInterface
@@ -1515,6 +1521,7 @@ class MainActivity : AppCompatActivity() {
             "Standard$desktopTag$engineTag • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
         }
         updateHttpsIcon(tab.url)
+        updateFloatingCaptchaVisibility(tab)
         updateVideoButtonUi()
         refreshStatsUi()
     }
@@ -1932,17 +1939,61 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptchaHooked) return;           window.__shershaCaptchaHooked = true;           var lastCaptchaInput = null;           function isCaptchaInput(el){             if(!el || el.tagName !== 'INPUT') return false;             var t = (el.type || 'text').toLowerCase();             if(t === 'hidden' || t === 'submit' || t === 'button' || t === 'checkbox' || t === 'radio' || t === 'password') return false;             var s = ((el.id||'') + ' ' + (el.name||'') + ' ' + (el.placeholder||'') + ' ' + (el.className||'') + ' ' + (el.getAttribute('aria-label')||'')).toLowerCase();             return /captcha|sec_?code|verif|imgcode|txtcode|security/.test(s);           }           function findCaptchaMedia(nearEl){             var imgs = Array.prototype.slice.call(document.querySelectorAll('img, canvas'));             var best = null, bestScore = -1;             for(var i=0; i<imgs.length; i++){               var m = imgs[i];               var w = m.naturalWidth || m.width || m.clientWidth || 0;               var h = m.naturalHeight || m.height || m.clientHeight || 0;               if(w < 30 || h < 15 || w > 480 || h > 220) continue;               var s = ((m.id||'') + ' ' + (m.name||'') + ' ' + (m.alt||'') + ' ' + (m.className||'') + ' ' + (m.src||'')).toLowerCase();               var score = 0;               if(/captcha|seccode|verif|code|rand|kaptcha/.test(s)) score += 100;               if(m.tagName === 'CANVAS') score += 15;               if(nearEl){                 var r1 = nearEl.getBoundingClientRect(), r2 = m.getBoundingClientRect();                 var dist = Math.abs(r1.top - r2.top) + Math.abs(r1.left - r2.left);                 if(dist < 350) score += (350 - dist) / 10;               }               if(score > bestScore){ bestScore = score; best = m; }             }             return best;           }           function captureAndSend(nearEl){             var media = findCaptchaMedia(nearEl);             if(!media) return false;             try{               var w = media.naturalWidth || media.width || media.clientWidth || 160;               var h = media.naturalHeight || media.height || media.clientHeight || 50;               var c = document.createElement('canvas');               c.width = w * 3; c.height = h * 3;               var ctx = c.getContext('2d');               ctx.fillStyle = '#FFFFFF';               ctx.fillRect(0, 0, c.width, c.height);               ctx.drawImage(media, 0, 0, c.width, c.height);               var dataUrl = c.toDataURL('image/png');               if(window.ShershaVideoBridge && window.ShershaVideoBridge.ocrCaptchaAndFill){                 window.ShershaVideoBridge.ocrCaptchaAndFill(dataUrl);                 return true;               }             }catch(e){}             return false;           }           window.__shershaFillCaptcha = function(code){             var target = lastCaptchaInput;             if(!target){               var inputs = document.querySelectorAll('input');               for(var i=0; i<inputs.length; i++){                 if(isCaptchaInput(inputs[i])){ target = inputs[i]; break; }               }             }             if(!target) return false;             var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;             if(setter) setter.call(target, code); else target.value = code;             target.dispatchEvent(new Event('input', {bubbles:true}));             target.dispatchEvent(new Event('change', {bubbles:true}));             return true;           };           window.__shershaScanCaptcha = function(){             return captureAndSend(lastCaptchaInput);           };           document.addEventListener('focusin', function(e){             if(isCaptchaInput(e.target)){               lastCaptchaInput = e.target;               if(!e.target.value){ captureAndSend(e.target); }             }           }, true);         })();"
+    private var floatingCaptchaBtn: TextView? = null
 
-    private fun preprocessCaptchaBitmap(src: Bitmap): Bitmap {
-        val scaled = if (src.width < 320) {
-            Bitmap.createScaledBitmap(src, src.width * 2, src.height * 2, true)
+    private fun setupFloatingCaptchaPill() {
+        val pill = TextView(this).apply {
+            text = "⚡ Captcha"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#7C3AED"), Color.parseColor("#EC4899"))
+            ).apply {
+                cornerRadius = 40f
+                setStroke(2, Color.parseColor("#06B6D4"))
+            }
+            setPadding(26, 14, 26, 14)
+            elevation = 12f
+            visibility = View.GONE
+            setOnClickListener { triggerAutoCaptchaFill() }
+        }
+        val lp = android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.BOTTOM or android.view.Gravity.END
+        ).apply {
+            setMargins(0, 0, 24, 24)
+        }
+        binding.webViewContainer.addView(pill, lp)
+        floatingCaptchaBtn = pill
+    }
+
+    private fun updateFloatingCaptchaVisibility(tab: BrowserTab?) {
+        floatingCaptchaBtn?.visibility = if (tab != null && !tab.isHome) View.VISIBLE else View.GONE
+        floatingCaptchaBtn?.bringToFront()
+    }
+
+    private val AUTO_CAPTCHA_JS = "(function(){ if(window.__shershaCaptchaHooked) return; window.__shershaCaptchaHooked=true; var lastCaptchaInput=null; function isCaptchaInput(el){ if(!el||el.tagName!=='INPUT') return false; var t=(el.type||'text').toLowerCase(); if(t==='hidden'||t==='submit'||t==='button'||t==='checkbox'||t==='radio'||t==='password') return false; var s=((el.id||'')+' '+(el.name||'')+' '+(el.placeholder||'')+' '+(el.className||'')+' '+(el.getAttribute('aria-label')||'')).toLowerCase(); return /captcha|sec_?code|verif|imgcode|txtcode|security/.test(s); } function findCaptchaMedia(nearEl){ var imgs=Array.prototype.slice.call(document.querySelectorAll('img, canvas')); var best=null, bestScore=-1; for(var i=0;i<imgs.length;i++){ var m=imgs[i]; var r=m.getBoundingClientRect(); var w=m.naturalWidth||m.width||r.width||0; var h=m.naturalHeight||m.height||r.height||0; if(w<20||h<12||w>500||h>250) continue; var s=((m.id||'')+' '+(m.name||'')+' '+(m.alt||'')+' '+(m.className||'')+' '+(m.src||'')).toLowerCase(); var score=0; if(/captcha|seccode|verif|code|rand|kaptcha/.test(s)) score+=100; if(m.tagName==='CANVAS') score+=15; if(nearEl){ var r1=nearEl.getBoundingClientRect(); var dist=Math.abs(r1.top-r.top)+Math.abs(r1.left-r.left); if(dist<400) score+=(400-dist)/10; } if(score>bestScore){ bestScore=score; best=m; } } return best; } function captureAndSend(nearEl){ var media=findCaptchaMedia(nearEl); if(!media) return false; try{ var w=media.naturalWidth||media.width||media.clientWidth||180; var h=media.naturalHeight||media.height||media.clientHeight||50; var c=document.createElement('canvas'); c.width=w*3; c.height=h*3; var ctx=c.getContext('2d'); ctx.fillStyle='#FFFFFF'; ctx.fillRect(0,0,c.width,c.height); ctx.drawImage(media,0,0,c.width,c.height); var dataUrl=c.toDataURL('image/png'); if(window.ShershaVideoBridge&&window.ShershaVideoBridge.ocrCaptchaAndFill){ window.ShershaVideoBridge.ocrCaptchaAndFill(dataUrl); return true; } }catch(e){ if(window.ShershaVideoBridge&&window.ShershaVideoBridge.ocrCaptchaScreenFallback){ window.ShershaVideoBridge.ocrCaptchaScreenFallback(); return true; } } return false; } window.__shershaFillCaptcha=function(code){ var target=lastCaptchaInput; if(!target){ var inputs=document.querySelectorAll('input'); for(var i=0;i<inputs.length;i++){ if(isCaptchaInput(inputs[i])){ target=inputs[i]; break; } } } if(!target) return false; var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; if(setter) setter.call(target,code); else target.value=code; target.dispatchEvent(new Event('input',{bubbles:true})); target.dispatchEvent(new Event('change',{bubbles:true})); return true; }; window.__shershaScanCaptcha=function(){ return captureAndSend(lastCaptchaInput); }; function handleTrigger(e){ if(isCaptchaInput(e.target)){ lastCaptchaInput=e.target; if(!e.target.value){ captureAndSend(e.target); } } } document.addEventListener('focusin', handleTrigger, true); document.addEventListener('click', handleTrigger, true); })();"
+
+    private fun preprocessCaptchaBitmap(src: Bitmap, invert: Boolean): Bitmap {
+        val scaled = if (src.width < 360) {
+            Bitmap.createScaledBitmap(src, (src.width * 3).coerceAtLeast(360), (src.height * 3).coerceAtLeast(100), true)
         } else src
         val out = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(out)
+        val canvas = Canvas(out)
         val paint = android.graphics.Paint()
         val cm = android.graphics.ColorMatrix().apply { setSaturation(0f) }
-        val contrast = 1.6f
+        if (invert) {
+            cm.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+                -1f, 0f, 0f, 0f, 255f,
+                0f, -1f, 0f, 0f, 255f,
+                0f, 0f, -1f, 0f, 255f,
+                0f, 0f, 0f, 1f, 0f
+            )))
+        }
+        val contrast = 1.8f
         val translate = (-0.5f * contrast + 0.5f) * 255f
         cm.postConcat(android.graphics.ColorMatrix(floatArrayOf(
             contrast, 0f, 0f, 0f, translate,
@@ -1960,22 +2011,81 @@ private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptch
             val cleanB64 = dataUrl.substringAfter("base64,", dataUrl)
             val bytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT)
             val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
-            val proc = preprocessCaptchaBitmap(bmp)
             val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            recognizer.process(InputImage.fromBitmap(proc, 0))
-                .addOnSuccessListener { result ->
-                    val code = result.text.replace(Regex("[^A-Za-z0-9]"), "").take(12)
-                    if (code.isNotBlank()) {
-                        val esc = code.replace("'", "")
-                        currentTab()?.webView?.evaluateJavascript("window.__shershaFillCaptcha('$esc');", null)
-                        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
-                        Toast.makeText(this, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+            val invertedBmp = preprocessCaptchaBitmap(bmp, invert = true)
+            val normalBmp = preprocessCaptchaBitmap(bmp, invert = false)
+
+            recognizer.process(InputImage.fromBitmap(invertedBmp, 0))
+                .addOnSuccessListener { invRes ->
+                    val invCode = invRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+                    if (invCode.length in 3..10) {
+                        applyRecognizedWebViewCaptcha(invCode)
                     } else {
-                        Toast.makeText(this, "Captcha text clear nahi mila, dobara try karein", Toast.LENGTH_SHORT).show()
+                        recognizer.process(InputImage.fromBitmap(normalBmp, 0))
+                            .addOnSuccessListener { normRes ->
+                                val normCode = normRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+                                val best = if (normCode.isNotBlank()) normCode else invCode
+                                if (best.isNotBlank()) {
+                                    applyRecognizedWebViewCaptcha(best)
+                                } else {
+                                    Toast.makeText(this, "Captcha clear nahi mila, dobara tap karein", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                     }
                 }
         } catch (_: Exception) {}
+    }
+
+    private fun applyRecognizedWebViewCaptcha(code: String) {
+        val esc = code.replace("'", "")
+        currentTab()?.webView?.evaluateJavascript("window.__shershaFillCaptcha('$esc');", null)
+        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
+        Toast.makeText(this, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun typeTextIntoGeckoView(gv: GeckoView, code: String) {
+        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
+        gv.requestFocus()
+        code.forEach { ch ->
+            val keyCode = when {
+                ch in 'a'..'z' -> KeyEvent.KEYCODE_A + (ch - 'a')
+                ch in 'A'..'Z' -> KeyEvent.KEYCODE_A + (ch - 'A')
+                ch in '0'..'9' -> KeyEvent.KEYCODE_0 + (ch - '0')
+                else -> -1
+            }
+            if (keyCode != -1) {
+                val meta = if (ch in 'A'..'Z') KeyEvent.META_SHIFT_ON else 0
+                val now = android.os.SystemClock.uptimeMillis()
+                gv.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+                gv.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
+            }
+        }
+        Toast.makeText(this, "⚡ Captcha Filled & Copied: $code", Toast.LENGTH_LONG).show()
+    }
+
+    private fun scanBitmapForCaptchaCandidates(bmp: Bitmap, onResult: (List<String>) -> Unit) {
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val inverted = preprocessCaptchaBitmap(bmp, invert = true)
+        recognizer.process(InputImage.fromBitmap(bmp, 0))
+            .addOnSuccessListener { normRes ->
+                recognizer.process(InputImage.fromBitmap(inverted, 0))
+                    .addOnSuccessListener { invRes ->
+                        val allLines = (normRes.textBlocks.flatMap { it.lines } + invRes.textBlocks.flatMap { it.lines })
+                            .map { it.text.replace(Regex("[^A-Za-z0-9]"), "") }
+                            .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } }
+                            .distinct()
+                        onResult(allLines)
+                    }
+                    .addOnFailureListener {
+                        val normLines = normRes.textBlocks.flatMap { it.lines }
+                            .map { it.text.replace(Regex("[^A-Za-z0-9]"), "") }
+                            .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } }
+                            .distinct()
+                        onResult(normLines)
+                    }
+            }
     }
 
     private fun triggerAutoCaptchaFill() {
@@ -1985,37 +2095,25 @@ private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptch
             return
         }
         if (tab.isGeckoMode && tab.geckoView != null) {
-            tab.geckoView!!.capturePixels().then(GeckoResult.OnValueListener<Bitmap, Void> { bmp ->
+            val gv = tab.geckoView!!
+            gv.capturePixels().then(GeckoResult.OnValueListener<Bitmap, Void> { bmp ->
                 if (bmp != null) {
-                    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                    recognizer.process(InputImage.fromBitmap(bmp, 0))
-                        .addOnSuccessListener { result ->
-                            val candidates = result.textBlocks
-                                .flatMap { it.lines }
-                                .map { it.text.replace(Regex("[^A-Za-z0-9]"), "") }
-                                .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } }
-                                .distinct()
-                            runOnUiThread {
-                                if (candidates.isEmpty()) {
-                                    Toast.makeText(this, "Screen par captcha code detect nahi hua", Toast.LENGTH_SHORT).show()
-                                } else if (candidates.size == 1) {
-                                    val code = candidates[0]
-                                    val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                    cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
-                                    Toast.makeText(this, "⚡ Captcha Copied: $code (Paste karein)", Toast.LENGTH_LONG).show()
-                                } else {
-                                    AlertDialog.Builder(this)
-                                        .setTitle("Detected Captcha Code")
-                                        .setItems(candidates.toTypedArray()) { _, which ->
-                                            val code = candidates[which]
-                                            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                            cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
-                                            Toast.makeText(this, "⚡ Copied: $code (Paste karein)", Toast.LENGTH_LONG).show()
-                                        }
-                                        .show()
-                                }
+                    scanBitmapForCaptchaCandidates(bmp) { candidates ->
+                        runOnUiThread {
+                            if (candidates.isEmpty()) {
+                                Toast.makeText(this, "Screen par captcha code detect nahi hua", Toast.LENGTH_SHORT).show()
+                            } else if (candidates.size == 1) {
+                                typeTextIntoGeckoView(gv, candidates[0])
+                            } else {
+                                AlertDialog.Builder(this)
+                                    .setTitle("⚡ Select Captcha Code")
+                                    .setItems(candidates.toTypedArray()) { _, which ->
+                                        typeTextIntoGeckoView(gv, candidates[which])
+                                    }
+                                    .show()
                             }
                         }
+                    }
                 }
                 null
             })
@@ -2023,7 +2121,29 @@ private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptch
             tab.webView.evaluateJavascript(AUTO_CAPTCHA_JS, null)
             tab.webView.evaluateJavascript("window.__shershaScanCaptcha();") { res ->
                 if (res != "true") {
-                    Toast.makeText(this, "Captcha image page par nahi mili", Toast.LENGTH_SHORT).show()
+                    try {
+                        val wv = tab.webView
+                        if (wv.width > 0 && wv.height > 0) {
+                            val bmp = Bitmap.createBitmap(wv.width, wv.height, Bitmap.Config.ARGB_8888)
+                            wv.draw(Canvas(bmp))
+                            scanBitmapForCaptchaCandidates(bmp) { candidates ->
+                                runOnUiThread {
+                                    if (candidates.isEmpty()) {
+                                        Toast.makeText(this, "Captcha code screen par nahi mila", Toast.LENGTH_SHORT).show()
+                                    } else if (candidates.size == 1) {
+                                        applyRecognizedWebViewCaptcha(candidates[0])
+                                    } else {
+                                        AlertDialog.Builder(this)
+                                            .setTitle("⚡ Select Captcha Code")
+                                            .setItems(candidates.toTypedArray()) { _, which ->
+                                                applyRecognizedWebViewCaptcha(candidates[which])
+                                            }
+                                            .show()
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {}
                 }
             }
         }
@@ -2171,6 +2291,7 @@ private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptch
             binding.homeDashboard.visibility = View.GONE
             gv.visibility = View.VISIBLE
             gv.bringToFront()
+            updateFloatingCaptchaVisibility(tab)
             binding.etUrl.setText(url)
             updateHttpsIcon(url)
             val desktopTag = if (useDesktop) " • PC Mode" else ""
@@ -2674,7 +2795,9 @@ private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptch
         tab.autoOfflineTriggered = false
         tab.isMediaPlaying = false
         binding.homeDashboard.visibility = View.VISIBLE
+        updateFloatingCaptchaVisibility(tab)
         binding.etUrl.setText("")
+        updateFloatingCaptchaVisibility(tab)
         updateVideoButtonUi()
         refreshStatsUi()
         persistSession()
@@ -2725,6 +2848,7 @@ private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptch
         tab.isHome = false
         tab.url = url
         binding.homeDashboard.visibility = View.GONE
+        updateFloatingCaptchaVisibility(tab)
         val useDesktop = isAutoDesktopSite(url) || prefs.desktopMode
         tab.webView.settings.userAgentString = if (useDesktop) desktopUa else mobileUa
         tab.webView.settings.useWideViewPort = true
