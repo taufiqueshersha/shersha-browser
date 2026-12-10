@@ -1474,7 +1474,6 @@ class MainActivity : AppCompatActivity() {
         tabs.forEach { other ->
             if (other != tab) {
                 other.webView.visibility = View.GONE
-                other.geckoView?.visibility = View.GONE
                 if (other.isGeckoMode) {
                     other.geckoSession?.setActive(false)
                 }
@@ -1482,26 +1481,18 @@ class MainActivity : AppCompatActivity() {
         }
         try { CookieManager.getInstance().flush() } catch (_: Exception) {}
 
-        if (tab.isGeckoMode && tab.geckoView != null && !tab.isHome) {
-            val gv = tab.geckoView!!
-            if (gv.parent == null) {
-                binding.webViewContainer.addView(
-                    gv,
-                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                )
-            } else if (gv.parent != binding.webViewContainer) {
-                (gv.parent as? ViewGroup)?.removeView(gv)
-                binding.webViewContainer.addView(
-                    gv,
-                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                )
+        if (tab.isGeckoMode && tab.geckoSession != null && !tab.isHome) {
+            val gv = getOrCreateSharedGeckoView()
+            if (gv.session != tab.geckoSession) {
+                gv.releaseSession()
+                gv.setSession(tab.geckoSession!!)
             }
             tab.webView.visibility = View.GONE
             gv.visibility = View.VISIBLE
             gv.bringToFront()
             tab.geckoSession?.setActive(true)
         } else {
-            tab.geckoView?.visibility = View.GONE
+            sharedGeckoView?.visibility = View.GONE
             tab.webView.visibility = View.VISIBLE
             tab.webView.bringToFront()
         }
@@ -1940,6 +1931,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var floatingCaptchaBtn: TextView? = null
+    private var sharedGeckoView: GeckoView? = null
+
+    private fun getOrCreateSharedGeckoView(): GeckoView {
+        sharedGeckoView?.let { return it }
+        val gv = GeckoView(this).apply {
+            setBackgroundColor(Color.WHITE)
+            coverUntilFirstPaint(Color.WHITE)
+        }
+        binding.webViewContainer.addView(
+            gv,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        sharedGeckoView = gv
+        return gv
+    }
 
     private fun setupFloatingCaptchaPill() {
         val pill = TextView(this).apply {
@@ -2074,14 +2080,14 @@ class MainActivity : AppCompatActivity() {
                     .addOnSuccessListener { invRes ->
                         val allLines = (normRes.textBlocks.flatMap { it.lines } + invRes.textBlocks.flatMap { it.lines })
                             .map { it.text.replace(Regex("[^A-Za-z0-9]"), "") }
-                            .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } }
+                            .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } && !it.endsWith("Cr", ignoreCase = true) }
                             .distinct()
                         onResult(allLines)
                     }
                     .addOnFailureListener {
                         val normLines = normRes.textBlocks.flatMap { it.lines }
                             .map { it.text.replace(Regex("[^A-Za-z0-9]"), "") }
-                            .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } }
+                            .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } && !it.endsWith("Cr", ignoreCase = true) }
                             .distinct()
                         onResult(normLines)
                     }
@@ -2094,8 +2100,8 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Pehle koi website open karein", Toast.LENGTH_SHORT).show()
             return
         }
-        if (tab.isGeckoMode && tab.geckoView != null) {
-            val gv = tab.geckoView!!
+        if (tab.isGeckoMode && sharedGeckoView != null) {
+            val gv = sharedGeckoView!!
             gv.capturePixels().then(GeckoResult.OnValueListener<Bitmap, Void> { bmp ->
                 if (bmp != null) {
                     scanBitmapForCaptchaCandidates(bmp) { candidates ->
@@ -2162,8 +2168,7 @@ class MainActivity : AppCompatActivity() {
         tab.autoOfflineTriggered = false
         tab.url = url
 
-        if (tab.geckoView == null || tab.geckoSession == null) {
-            val gv = GeckoView(this)
+        if (tab.geckoSession == null) {
             val settings = GeckoSessionSettings.Builder()
                 .userAgentMode(
                     if (useDesktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
@@ -2254,11 +2259,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             session.promptDelegate = createGeckoPromptDelegate()
-            gv.coverUntilFirstPaint(Color.WHITE)
             session.open(GeckoBrowserActivity.getRuntime(this))
-            session.setActive(true)
-            gv.setSession(session)
-            tab.geckoView = gv
+            session.setActive(makeVisible && currentTab() == tab)
             tab.geckoSession = session
         } else {
             tab.geckoSession?.settings?.userAgentMode = if (useDesktop) {
@@ -2274,23 +2276,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (makeVisible && currentTab() == tab) {
-            val gv = tab.geckoView!!
-            if (gv.parent == null) {
-                binding.webViewContainer.addView(
-                    gv,
-                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                )
-            } else if (gv.parent != binding.webViewContainer) {
-                (gv.parent as? ViewGroup)?.removeView(gv)
-                binding.webViewContainer.addView(
-                    gv,
-                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                )
+            val gv = getOrCreateSharedGeckoView()
+            if (gv.session != tab.geckoSession) {
+                gv.releaseSession()
+                gv.setSession(tab.geckoSession!!)
             }
             tab.webView.visibility = View.GONE
             binding.homeDashboard.visibility = View.GONE
             gv.visibility = View.VISIBLE
             gv.bringToFront()
+            tab.geckoSession?.setActive(true)
             updateFloatingCaptchaVisibility(tab)
             binding.etUrl.setText(url)
             updateHttpsIcon(url)
@@ -2789,7 +2784,8 @@ class MainActivity : AppCompatActivity() {
         val tab = currentTab() ?: return
         tab.isHome = true
         tab.isGeckoMode = false
-        tab.geckoView?.visibility = View.GONE
+        sharedGeckoView?.visibility = View.GONE
+        tab.geckoSession?.setActive(false)
         tab.webView.visibility = View.VISIBLE
         tab.isOfflineGame = false
         tab.autoOfflineTriggered = false
@@ -2992,7 +2988,7 @@ class MainActivity : AppCompatActivity() {
             closeBtn.setOnClickListener {
                 if (tabs.size > 1) {
                     val removed = tabs.removeAt(idx)
-                    removed.geckoView?.let { binding.webViewContainer.removeView(it) }
+                    if (sharedGeckoView?.session == removed.geckoSession) sharedGeckoView?.releaseSession()
                     try { removed.geckoSession?.close() } catch (_: Exception) {}
                     binding.webViewContainer.removeView(removed.webView)
                     removed.webView.destroy()
@@ -3010,7 +3006,7 @@ class MainActivity : AppCompatActivity() {
         btnCloseAll.setOnClickListener {
             while (tabs.size > 1) {
                 val rem = tabs.removeAt(tabs.size - 1)
-                rem.geckoView?.let { binding.webViewContainer.removeView(it) }
+                if (sharedGeckoView?.session == rem.geckoSession) sharedGeckoView?.releaseSession()
                 try { rem.geckoSession?.close() } catch (_: Exception) {}
                 binding.webViewContainer.removeView(rem.webView)
                 rem.webView.destroy()
