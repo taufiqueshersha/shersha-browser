@@ -1985,37 +1985,39 @@ private val AUTO_CAPTCHA_JS = "(function(){           if (window.__shershaCaptch
             return
         }
         if (tab.isGeckoMode && tab.geckoView != null) {
-            tab.geckoView!!.capturePixels().accept(GeckoResult.OnValueListener { bmp ->
-                if (bmp == null) return@OnValueListener
-                val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                recognizer.process(InputImage.fromBitmap(bmp, 0))
-                    .addOnSuccessListener { result ->
-                        val candidates = result.textBlocks
-                            .flatMap { it.lines }
-                            .map { it.text.replace(Regex("[^A-Za-z0-9]"), "") }
-                            .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } }
-                            .distinct()
-                        runOnUiThread {
-                            if (candidates.isEmpty()) {
-                                Toast.makeText(this, "Screen par captcha code detect nahi hua", Toast.LENGTH_SHORT).show()
-                            } else if (candidates.size == 1) {
-                                val code = candidates[0]
-                                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
-                                Toast.makeText(this, "⚡ Captcha Copied: $code (Paste karein)", Toast.LENGTH_LONG).show()
-                            } else {
-                                AlertDialog.Builder(this)
-                                    .setTitle("Detected Captcha Code")
-                                    .setItems(candidates.toTypedArray()) { _, which ->
-                                        val code = candidates[which]
-                                        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                        cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
-                                        Toast.makeText(this, "⚡ Copied: $code (Paste karein)", Toast.LENGTH_LONG).show()
-                                    }
-                                    .show()
+            tab.geckoView!!.capturePixels().accept(GeckoResult.OnValueListener<Bitmap, Void> { bmp ->
+                if (bmp != null) {
+                    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    recognizer.process(InputImage.fromBitmap(bmp, 0))
+                        .addOnSuccessListener { result ->
+                            val candidates = result.textBlocks
+                                .flatMap { it.lines }
+                                .map { it.text.replace(Regex("[^A-Za-z0-9]"), "") }
+                                .filter { it.length in 4..8 && it.any { ch -> ch.isDigit() } }
+                                .distinct()
+                            runOnUiThread {
+                                if (candidates.isEmpty()) {
+                                    Toast.makeText(this, "Screen par captcha code detect nahi hua", Toast.LENGTH_SHORT).show()
+                                } else if (candidates.size == 1) {
+                                    val code = candidates[0]
+                                    val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
+                                    Toast.makeText(this, "⚡ Captcha Copied: $code (Paste karein)", Toast.LENGTH_LONG).show()
+                                } else {
+                                    AlertDialog.Builder(this)
+                                        .setTitle("Detected Captcha Code")
+                                        .setItems(candidates.toTypedArray()) { _, which ->
+                                            val code = candidates[which]
+                                            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                            cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
+                                            Toast.makeText(this, "⚡ Copied: $code (Paste karein)", Toast.LENGTH_LONG).show()
+                                        }
+                                        .show()
+                                }
                             }
                         }
-                    }
+                }
+                null
             })
         } else {
             tab.webView.evaluateJavascript(AUTO_CAPTCHA_JS, null)
