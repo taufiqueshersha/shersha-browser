@@ -2106,9 +2106,7 @@ class MainActivity : AppCompatActivity() {
                     if (!code.isNullOrBlank()) {
                         resp.put("code", code)
                         runOnUiThread {
-                            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
-                            Toast.makeText(this@MainActivity, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+
                         }
                     }
                     result.complete(resp)
@@ -2142,9 +2140,7 @@ class MainActivity : AppCompatActivity() {
                                         if (!code.isNullOrBlank()) {
                                             resp.put("code", code)
                                             runOnUiThread {
-                                                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                                cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
-                                                Toast.makeText(this@MainActivity, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+
                                             }
                                         }
                                         result.complete(resp)
@@ -2156,9 +2152,7 @@ class MainActivity : AppCompatActivity() {
                                         if (!code.isNullOrBlank()) {
                                             resp.put("code", code)
                                             runOnUiThread {
-                                                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                                cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
-                                                Toast.makeText(this@MainActivity, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+
                                             }
                                         }
                                         result.complete(resp)
@@ -2171,9 +2165,7 @@ class MainActivity : AppCompatActivity() {
                                     if (!code.isNullOrBlank()) {
                                         resp.put("code", code)
                                         runOnUiThread {
-                                            val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                            cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
-                                            Toast.makeText(this@MainActivity, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+
                                         }
                                     }
                                     result.complete(resp)
@@ -2379,14 +2371,10 @@ class MainActivity : AppCompatActivity() {
     private fun applyRecognizedWebViewCaptcha(code: String) {
         val esc = code.replace("'", "")
         currentTab()?.webView?.evaluateJavascript("window.__shershaFillCaptcha('$esc');", null)
-        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
-        Toast.makeText(this, "⚡ Captcha Auto-Filled: $code", Toast.LENGTH_SHORT).show()
+
     }
 
     private fun typeTextIntoGeckoView(gv: GeckoView, code: String) {
-        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        cb.setPrimaryClip(android.content.ClipData.newPlainText("Captcha", code))
         gv.requestFocus()
         val tNow = android.os.SystemClock.uptimeMillis()
         gv.dispatchKeyEvent(KeyEvent(tNow, tNow, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, KeyEvent.META_CTRL_ON))
@@ -2620,6 +2608,24 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onLocationChange(
+                    s: GeckoSession,
+                    url: String?,
+                    perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
+                    hasUserGesture: Boolean
+                ) {
+                    if (!url.isNullOrBlank() && url.startsWith("http")) {
+                        runOnUiThread {
+                            tab.url = url
+                            if (currentTab() == tab && !tab.isHome) {
+                                binding.etUrl.setText(url)
+                                updateHttpsIcon(url)
+                            }
+                            persistSession()
+                        }
+                    }
+                }
+
                 override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) {
                     tab.geckoCanGoBack = canGoBack
                 }

@@ -164,6 +164,27 @@
     }).observe(document.body, { childList: true, subtree: true });
   }
 
+  function scheduleSpaScan() {
+    setTimeout(function() { scanAndSend(null, false); }, 350);
+    setTimeout(function() { scanAndSend(null, false); }, 1000);
+  }
+  window.addEventListener('popstate', scheduleSpaScan);
+  window.addEventListener('hashchange', scheduleSpaScan);
+  try {
+    var origPush = history.pushState;
+    history.pushState = function() {
+      var r = origPush.apply(this, arguments);
+      scheduleSpaScan();
+      return r;
+    };
+    var origReplace = history.replaceState;
+    history.replaceState = function() {
+      var r = origReplace.apply(this, arguments);
+      scheduleSpaScan();
+      return r;
+    };
+  } catch (e) {}
+
   scanAndSend(null, false);
   setTimeout(function() { scanAndSend(null, false); }, 400);
   setTimeout(function() { scanAndSend(null, false); }, 1200);
