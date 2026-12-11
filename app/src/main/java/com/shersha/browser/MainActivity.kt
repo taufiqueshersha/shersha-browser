@@ -129,6 +129,7 @@ class MainActivity : AppCompatActivity() {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingGeckoFilePrompt: Pair<GeckoSession.PromptDelegate.FilePrompt, GeckoResult<GeckoSession.PromptDelegate.PromptResponse>>? = null
     private var cameraPhotoUri: Uri? = null
     private var pendingWebPermission: PermissionRequest? = null
 
@@ -152,6 +153,30 @@ class MainActivity : AppCompatActivity() {
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        val gPrompt = pendingGeckoFilePrompt
+        if (gPrompt != null) {
+            pendingGeckoFilePrompt = null
+            if (result.resultCode != Activity.RESULT_OK) {
+                gPrompt.second.complete(gPrompt.first.dismiss())
+                return@registerForActivityResult
+            }
+            val data = result.data
+            val uris = mutableListOf<Uri>()
+            if (data?.clipData != null) {
+                val count = data.clipData!!.itemCount
+                for (i in 0 until count) uris.add(data.clipData!!.getItemAt(i).uri)
+            } else if (data?.data != null) {
+                uris.add(data.data!!)
+            } else if (cameraPhotoUri != null) {
+                uris.add(cameraPhotoUri!!)
+            }
+            if (uris.isNotEmpty()) {
+                gPrompt.second.complete(gPrompt.first.confirm(applicationContext, uris.toTypedArray()))
+            } else {
+                gPrompt.second.complete(gPrompt.first.dismiss())
+            }
+            return@registerForActivityResult
+        }
         val cb = fileUploadCallback ?: return@registerForActivityResult
         fileUploadCallback = null
         if (result.resultCode != Activity.RESULT_OK) {
@@ -355,6 +380,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnMenu.setOnClickListener { showMainMenuBottomSheet() }
         setupFloatingCaptchaPill()
         ensureGeckoCaptchaExtension()
+        checkForAppUpdate(manual = false)
 
         binding.swipeRefresh.isEnabled = false
         binding.swipeRefresh.isRefreshing = false
@@ -1913,6 +1939,30 @@ class MainActivity : AppCompatActivity() {
                 return res
             }
 
+            override fun onFilePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.FilePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                runOnUiThread {
+                    pendingGeckoFilePrompt = prompt to res
+                    val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = prompt.mimeTypes?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "*/*"
+                        if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) {
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }
+                    }
+                    try {
+                        fileChooserLauncher.launch(Intent.createChooser(intent, "Select File"))
+                    } catch (_: Exception) {
+                        pendingGeckoFilePrompt = null
+                        res.complete(prompt.dismiss())
+                    }
+                }
+                return res
+            }
+
             override fun onTextPrompt(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.TextPrompt
@@ -1988,7 +2038,7 @@ class MainActivity : AppCompatActivity() {
         floatingCaptchaBtn?.bringToFront()
     }
 
-    private val AUTO_CAPTCHA_JS = "(function(){ if(window.__shershaCaptchaHooked){ if(window.__shershaAutoScanCaptcha) window.__shershaAutoScanCaptcha(false); return; } window.__shershaCaptchaHooked=true; var lastCaptchaInput=null; function isVisible(el){ return !!(el && (el.offsetParent!==null || el.getClientRects().length>0)); } function labelHint(el){ try{ if(el.id){ var lb=document.querySelector('label[for='+JSON.stringify(el.id)+']'); if(lb) return lb.innerText||''; } if(el.parentElement) return (el.parentElement.innerText||'').slice(0,80); }catch(e){} return ''; } function isCaptchaInput(el){ if(!el||el.tagName!=='INPUT'||!isVisible(el)) return false; var t=(el.type||'text').toLowerCase(); if(t==='hidden'||t==='submit'||t==='button'||t==='checkbox'||t==='radio'||t==='password'||t==='file'||t==='email') return false; var s=((el.id||'')+' '+(el.name||'')+' '+(el.placeholder||'')+' '+(el.className||'')+' '+(el.getAttribute('aria-label')||'')+' '+labelHint(el)).toLowerCase(); return /captcha|sec_?code|verif|imgcode|txtcode|security|kaptcha|chapcha/.test(s); } function findFirstCaptchaInput(){ var inputs=document.querySelectorAll('input'); for(var i=0;i<inputs.length;i++){ if(isCaptchaInput(inputs[i])) return inputs[i]; } return null; } function findCaptchaMedia(nearEl){ var imgs=Array.prototype.slice.call(document.querySelectorAll('img, canvas')); var best=null, bestScore=-1; for(var i=0;i<imgs.length;i++){ var m=imgs[i]; if(!isVisible(m)) continue; var r=m.getBoundingClientRect(); var w=m.naturalWidth||m.width||r.width||0; var h=m.naturalHeight||m.height||r.height||0; if(w<20||h<12||w>500||h>250) continue; var s=((m.id||'')+' '+(m.name||'')+' '+(m.alt||'')+' '+(m.className||'')+' '+(m.src||'')).toLowerCase(); var score=0; if(/captcha|seccode|verif|code|rand|kaptcha|ashx|jcaptcha|chapcha/.test(s)) score+=100; if(m.tagName==='CANVAS') score+=15; if(nearEl){ var r1=nearEl.getBoundingClientRect(); var dist=Math.abs(r1.top-r.top)+Math.abs(r1.left-r.left); if(dist<400) score+=(400-dist)/10; } if(score>bestScore){ bestScore=score; best=m; } } return bestScore>=15 ? best : null; } function captureAndSend(nearEl, force){ var target=nearEl||lastCaptchaInput||findFirstCaptchaInput(); if(!target) return false; lastCaptchaInput=target; var media=findCaptchaMedia(target); if(!media) return false; if(media.tagName==='IMG' && (!media.complete || !media.naturalWidth)){ media.addEventListener('load', function(){ captureAndSend(target, force); }, {once:true}); return true; } var sig=(media.src||'canvas')+'|'+(media.naturalWidth||media.width||0); if(!force && target.dataset.shershaLastSig===sig && target.value) return false; target.dataset.shershaLastSig=sig; try{ var w=media.naturalWidth||media.width||media.clientWidth||180; var h=media.naturalHeight||media.height||media.clientHeight||50; var c=document.createElement('canvas'); c.width=w*3; c.height=h*3; var ctx=c.getContext('2d'); ctx.fillStyle='#FFFFFF'; ctx.fillRect(0,0,c.width,c.height); ctx.drawImage(media,0,0,c.width,c.height); var dataUrl=c.toDataURL('image/png'); if(window.ShershaVideoBridge&&window.ShershaVideoBridge.ocrCaptchaAndFill){ window.ShershaVideoBridge.ocrCaptchaAndFill(dataUrl); return true; } }catch(e){ if(window.ShershaVideoBridge&&window.ShershaVideoBridge.ocrCaptchaScreenFallback){ window.ShershaVideoBridge.ocrCaptchaScreenFallback(); return true; } } return false; } window.__shershaFillCaptcha=function(code){ var target=lastCaptchaInput||findFirstCaptchaInput(); if(!target) return false; var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; if(setter) setter.call(target,code); else target.value=code; target.dataset.shershaAutoFilled='1'; target.dispatchEvent(new Event('input',{bubbles:true})); target.dispatchEvent(new Event('change',{bubbles:true})); return true; }; window.__shershaScanCaptcha=function(){ return captureAndSend(lastCaptchaInput, true); }; window.__shershaAutoScanCaptcha=function(force){ var t=findFirstCaptchaInput(); if(!t) return false; if(!force && t.value && t.value.trim().length>0) return false; return captureAndSend(t, force); }; function handleTrigger(e){ if(isCaptchaInput(e.target)){ lastCaptchaInput=e.target; if(!e.target.value){ captureAndSend(e.target, true); } } } document.addEventListener('focusin', handleTrigger, true); document.addEventListener('click', handleTrigger, true); document.addEventListener('load', function(e){ var m=e.target; if(m && m.tagName==='IMG'){ var t=lastCaptchaInput||findFirstCaptchaInput(); if(t && (!t.value || t.dataset.shershaAutoFilled==='1')){ var curMedia=findCaptchaMedia(t); if(curMedia===m){ t.value=''; captureAndSend(t, true); } } } }, true); window.__shershaAutoScanCaptcha(false); setTimeout(function(){ window.__shershaAutoScanCaptcha(false); }, 600); setTimeout(function(){ window.__shershaAutoScanCaptcha(false); }, 1600); })();"
+    private val AUTO_CAPTCHA_JS = "(function(){ if(window.__shershaCaptchaHooked){ if(window.__shershaAutoScanCaptcha) window.__shershaAutoScanCaptcha(false); return; } window.__shershaCaptchaHooked=true; var lastCaptchaInput=null; function isVisible(el){ return !!(el && (el.offsetParent!==null || el.getClientRects().length>0)); } function labelHint(el){ try{ if(el.id){ var lb=document.querySelector('label[for='+JSON.stringify(el.id)+']'); if(lb) return lb.innerText||''; } if(el.parentElement) return (el.parentElement.innerText||'').slice(0,80); }catch(e){} return ''; } function isCaptchaInput(el){ if(!el||el.tagName!=='INPUT'||!isVisible(el)) return false; var t=(el.type||'text').toLowerCase(); if(t==='hidden'||t==='submit'||t==='button'||t==='checkbox'||t==='radio'||t==='password'||t==='file'||t==='email') return false; var s=((el.id||'')+' '+(el.name||'')+' '+(el.placeholder||'')+' '+(el.className||'')+' '+(el.getAttribute('aria-label')||'')+' '+labelHint(el)).toLowerCase(); return /captcha|sec_?code|verif|imgcode|txtcode|security|kaptcha|chapcha/.test(s); } function findFirstCaptchaInput(){ var inputs=document.querySelectorAll('input'); for(var i=0;i<inputs.length;i++){ if(isCaptchaInput(inputs[i])) return inputs[i]; } return null; } function findCaptchaMedia(nearEl){ var imgs=Array.prototype.slice.call(document.querySelectorAll('img, canvas, svg')); var best=null, bestScore=-1; for(var i=0;i<imgs.length;i++){ var m=imgs[i]; if(!isVisible(m)) continue; var r=m.getBoundingClientRect(); var w=m.naturalWidth||m.width||r.width||0; var h=m.naturalHeight||m.height||r.height||0; if(w<20||h<12||w>500||h>250) continue; var s=((m.id||'')+' '+(m.name||'')+' '+(m.alt||'')+' '+(m.className||'')+' '+(m.src||'')).toLowerCase(); var score=0; if(/captcha|seccode|verif|code|rand|kaptcha|ashx|jcaptcha|chapcha/.test(s)) score+=100; if(m.tagName==='CANVAS') score+=15; if(nearEl){ var r1=nearEl.getBoundingClientRect(); var dist=Math.abs(r1.top-r.top)+Math.abs(r1.left-r.left); if(dist<400) score+=(400-dist)/10; } if(score>bestScore){ bestScore=score; best=m; } } return bestScore>=15 ? best : null; } function captureAndSend(nearEl, force){ var target=nearEl||lastCaptchaInput||findFirstCaptchaInput(); if(!target) return false; lastCaptchaInput=target; var media=findCaptchaMedia(target); if(!media) return false; if(media.tagName==='IMG' && (!media.complete || !media.naturalWidth)){ media.addEventListener('load', function(){ captureAndSend(target, force); }, {once:true}); return true; } var sig=(media.src||'canvas')+'|'+(media.naturalWidth||media.width||0); if(!force && target.dataset.shershaLastSig===sig && target.value) return false; target.dataset.shershaLastSig=sig; try{ var w=media.naturalWidth||media.width||media.clientWidth||180; var h=media.naturalHeight||media.height||media.clientHeight||50; var c=document.createElement('canvas'); c.width=w*3; c.height=h*3; var ctx=c.getContext('2d'); ctx.fillStyle='#FFFFFF'; ctx.fillRect(0,0,c.width,c.height); ctx.drawImage(media,0,0,c.width,c.height); var dataUrl=c.toDataURL('image/png'); if(window.ShershaVideoBridge&&window.ShershaVideoBridge.ocrCaptchaAndFill){ window.ShershaVideoBridge.ocrCaptchaAndFill(dataUrl); return true; } }catch(e){ if(window.ShershaVideoBridge&&window.ShershaVideoBridge.ocrCaptchaScreenFallback){ window.ShershaVideoBridge.ocrCaptchaScreenFallback(); return true; } } return false; } window.__shershaFillCaptcha=function(code){ var target=lastCaptchaInput||findFirstCaptchaInput(); if(!target) return false; var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; if(setter) setter.call(target,code); else target.value=code; target.dataset.shershaAutoFilled='1'; target.dispatchEvent(new Event('input',{bubbles:true})); target.dispatchEvent(new Event('change',{bubbles:true})); return true; }; window.__shershaScanCaptcha=function(){ return captureAndSend(lastCaptchaInput, true); }; window.__shershaAutoScanCaptcha=function(force){ var t=findFirstCaptchaInput(); if(!t) return false; if(!force && t.value && t.value.trim().length>0) return false; return captureAndSend(t, force); }; function handleTrigger(e){ if(isCaptchaInput(e.target)){ lastCaptchaInput=e.target; if(!e.target.value){ captureAndSend(e.target, true); } } } document.addEventListener('focusin', handleTrigger, true); document.addEventListener('click', handleTrigger, true); document.addEventListener('load', function(e){ var m=e.target; if(m && m.tagName==='IMG'){ var t=lastCaptchaInput||findFirstCaptchaInput(); if(t && (!t.value || t.dataset.shershaAutoFilled==='1')){ var curMedia=findCaptchaMedia(t); if(curMedia===m){ t.value=''; captureAndSend(t, true); } } } }, true); window.__shershaAutoScanCaptcha(false); setTimeout(function(){ window.__shershaAutoScanCaptcha(false); }, 600); setTimeout(function(){ window.__shershaAutoScanCaptcha(false); }, 1600); })();"
 
     private fun preprocessCaptchaBitmap(src: Bitmap, invert: Boolean): Bitmap {
         val scaled = if (src.width < 360) {
@@ -2153,9 +2203,25 @@ class MainActivity : AppCompatActivity() {
             })
     }
 
+    private fun extractOrderedText(res: com.google.mlkit.vision.text.Text): String {
+        val sortedBlocks = res.textBlocks.sortedBy { it.boundingBox?.left ?: 0 }
+        val sb = StringBuilder()
+        for (b in sortedBlocks) {
+            val sortedLines = b.lines.sortedBy { it.boundingBox?.left ?: 0 }
+            for (l in sortedLines) {
+                val sortedEls = l.elements.sortedBy { it.boundingBox?.left ?: 0 }
+                for (el in sortedEls) {
+                    sb.append(el.text)
+                }
+            }
+        }
+        val joined = sb.toString().replace(Regex("[^A-Za-z0-9]"), "")
+        return if (joined.isNotBlank()) joined else res.text.replace(Regex("[^A-Za-z0-9]"), "")
+    }
+
     private fun cleanWhiteOnBlackCaptchaBitmap(src: Bitmap): Bitmap? {
-        val scaled = if (src.width < 360) {
-            Bitmap.createScaledBitmap(src, (src.width * 3).coerceAtLeast(360), (src.height * 3).coerceAtLeast(100), true)
+        val scaled = if (src.width < 420) {
+            Bitmap.createScaledBitmap(src, (src.width * 3).coerceAtLeast(420), (src.height * 3).coerceAtLeast(120), true)
         } else src
         val w = scaled.width
         val h = scaled.height
@@ -2167,10 +2233,11 @@ class MainActivity : AppCompatActivity() {
             val r = (c shr 16) and 0xFF
             val g = (c shr 8) and 0xFF
             val b = c and 0xFF
-            if (r < 70 && g < 70 && b < 70) darkCount++
+            if (r < 75 && g < 75 && b < 75) darkCount++
         }
         val sampled = (pixels.size + 3) / 4
-        if (sampled == 0 || darkCount.toFloat() / sampled < 0.30f) return null
+        if (sampled == 0 || darkCount.toFloat() / sampled < 0.28f) return null
+        val fg = BooleanArray(w * h)
         for (i in pixels.indices) {
             val c = pixels[i]
             val r = (c shr 16) and 0xFF
@@ -2178,10 +2245,48 @@ class MainActivity : AppCompatActivity() {
             val b = c and 0xFF
             val maxC = maxOf(r, g, b)
             val minC = minOf(r, g, b)
-            val isBrightWhite = r > 150 && g > 150 && b > 150 && (maxC - minC) < 60
-            pixels[i] = if (isBrightWhite) Color.BLACK else Color.WHITE
+            fg[i] = minC > 135 && (maxC - minC) < 55
         }
-        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        // 3x3 despeckle + find tight foreground bounds
+        var minX = w; var minY = h; var maxX = -1; var maxY = -1
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val idx = y * w + x
+                if (!fg[idx]) {
+                    pixels[idx] = Color.WHITE
+                    continue
+                }
+                var neighbors = 0
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny !in 0 until h) continue
+                    for (dx in -1..1) {
+                        if (dx == 0 && dy == 0) continue
+                        val nx = x + dx
+                        if (nx in 0 until w && fg[ny * w + nx]) neighbors++
+                    }
+                }
+                if (neighbors >= 2) {
+                    pixels[idx] = Color.BLACK
+                    if (x < minX) minX = x
+                    if (y < minY) minY = y
+                    if (x > maxX) maxX = x
+                    if (y > maxY) maxY = y
+                } else {
+                    pixels[idx] = Color.WHITE
+                }
+            }
+        }
+        val rawOut = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        if (maxX <= minX || maxY <= minY) return rawOut
+        val cw = (maxX - minX + 1).coerceAtLeast(1)
+        val ch = (maxY - minY + 1).coerceAtLeast(1)
+        val pad = 24
+        val padded = Bitmap.createBitmap(cw + pad * 2, ch + pad * 2, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(padded)
+        canvas.drawColor(Color.WHITE)
+        canvas.drawBitmap(rawOut, android.graphics.Rect(minX, minY, maxX + 1, maxY + 1), android.graphics.Rect(pad, pad, pad + cw, pad + ch), null)
+        return padded
     }
 
     private fun recognizeCroppedCaptchaBitmap(bmp: Bitmap, onDone: (String?) -> Unit) {
@@ -2190,7 +2295,7 @@ class MainActivity : AppCompatActivity() {
         if (cleanDarkBmp != null) {
             recognizer.process(InputImage.fromBitmap(cleanDarkBmp, 0))
                 .addOnSuccessListener { cleanRes ->
-                    val cleanCode = cleanRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+                    val cleanCode = extractOrderedText(cleanRes).take(10)
                     if (cleanCode.length in 4..8) {
                         onDone(cleanCode)
                     } else {
@@ -2216,10 +2321,10 @@ class MainActivity : AppCompatActivity() {
 
         recognizer.process(InputImage.fromBitmap(invertedBmp, 0))
             .addOnSuccessListener { invRes ->
-                val invCode = invRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+                val invCode = extractOrderedText(invRes).take(10)
                 recognizer.process(InputImage.fromBitmap(normalBmp, 0))
                     .addOnSuccessListener { normRes ->
-                        val normCode = normRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+                        val normCode = extractOrderedText(normRes).take(10)
                         val best = when {
                             invCode.length in 4..8 && normCode.length !in 4..8 -> invCode
                             normCode.length in 4..8 && invCode.length !in 4..8 -> normCode
@@ -2240,7 +2345,7 @@ class MainActivity : AppCompatActivity() {
             .addOnFailureListener {
                 recognizer.process(InputImage.fromBitmap(normalBmp, 0))
                     .addOnSuccessListener { normRes ->
-                        val normCode = normRes.text.replace(Regex("[^A-Za-z0-9]"), "").take(10)
+                        val normCode = extractOrderedText(normRes).take(10)
                         onDone(normCode.ifBlank { null })
                     }
                     .addOnFailureListener { onDone(null) }
@@ -3502,6 +3607,12 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             showBookmarksDialog()
         }
+        val pkgVer = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "2.6.6" } catch (_: Exception) { "2.6.6" }
+        view.findViewById<TextView>(R.id.tvMenuCheckUpdate).text = "Check for App Update (v$pkgVer)"
+        view.findViewById<View>(R.id.menuRowCheckUpdate).setOnClickListener {
+            dialog.dismiss()
+            checkForAppUpdate(manual = true)
+        }
         view.findViewById<View>(R.id.menuRowSettings).setOnClickListener {
             dialog.dismiss()
             showSettingsDialog()
@@ -3512,6 +3623,141 @@ class MainActivity : AppCompatActivity() {
         }
 
         dialog.show()
+    }
+
+
+    private fun checkForAppUpdate(manual: Boolean) {
+        if (manual) {
+            Toast.makeText(this, "Checking for Shersha Browser updates…", Toast.LENGTH_SHORT).show()
+        }
+        Thread {
+            try {
+                val conn = (java.net.URL("https://api.github.com/repos/taufiqueshersha/shersha-browser/releases/latest").openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "ShershaBrowser-Updater")
+                }
+                if (conn.responseCode != 200) {
+                    if (manual) runOnUiThread {
+                        Toast.makeText(this, "No published release found yet (${conn.responseCode})", Toast.LENGTH_SHORT).show()
+                    }
+                    return@Thread
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = org.json.JSONObject(body)
+                val tag = json.optString("tag_name", "")
+                val title = json.optString("name", tag)
+                val notes = json.optString("body", "Bug fixes and improvements.")
+                val remoteCode = Regex("-b(\d+)").find(tag)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                val localCode = try {
+                    val pi = packageManager.getPackageInfo(packageName, 0)
+                    if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+                } catch (_: Exception) { 0L }
+
+                var apkUrl = ""
+                val assets = json.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        val name = a.optString("name", "")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = a.optString("browser_download_url", "")
+                            break
+                        }
+                    }
+                }
+
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (remoteCode > localCode && apkUrl.isNotBlank()) {
+                        AlertDialog.Builder(this)
+                            .setTitle("New Update Available: $title")
+                            .setMessage("$notes
+
+Tap Update Now to download and install automatically.")
+                            .setPositiveButton("Update Now") { _, _ ->
+                                downloadAndInstallUpdateApk(apkUrl, title)
+                            }
+                            .setNegativeButton("Later", null)
+                            .show()
+                    } else if (manual) {
+                        Toast.makeText(this, "You are on the latest version!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                if (manual) runOnUiThread {
+                    Toast.makeText(this, "Update check failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun downloadAndInstallUpdateApk(apkUrl: String, label: String) {
+        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = false
+            max = 100
+            setPadding(48, 32, 48, 16)
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Downloading $label…")
+            .setView(pb)
+            .setCancelable(false)
+            .show()
+        Thread {
+            try {
+                var currentUrl = apkUrl
+                var conn: java.net.HttpURLConnection? = null
+                for (hop in 0..5) {
+                    conn = (java.net.URL(currentUrl).openConnection() as java.net.HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                        setRequestProperty("User-Agent", "ShershaBrowser-Updater")
+                    }
+                    val code = conn.responseCode
+                    if (code in 300..399) {
+                        val loc = conn.getHeaderField("Location") ?: break
+                        conn.disconnect()
+                        currentUrl = loc
+                    } else break
+                }
+                val total = conn!!.contentLengthLong.coerceAtLeast(1L)
+                val outFile = java.io.File(cacheDir, "shersha-update.apk")
+                conn.inputStream.use { inp ->
+                    java.io.FileOutputStream(outFile).use { out ->
+                        val buf = ByteArray(16384)
+                        var readTotal = 0L
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            readTotal += n
+                            val pct = ((readTotal * 100) / total).toInt().coerceIn(0, 100)
+                            runOnUiThread { pb.progress = pct }
+                        }
+                    }
+                }
+                runOnUiThread {
+                    dlg.dismiss()
+                    val apkUri = androidx.core.content.FileProvider.getUriForFile(
+                        this,
+                        "${packageName}.fileprovider",
+                        outFile
+                    )
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(apkUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(installIntent)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    dlg.dismiss()
+                    Toast.makeText(this, "Update download failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun createHomeShortcut() {

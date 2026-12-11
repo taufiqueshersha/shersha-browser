@@ -574,6 +574,30 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/menuRowCheckUpdate"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:background="?attr/selectableItemBackground"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <ImageView
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_marginEnd="12dp"
+                    android:src="@drawable/ic_download"
+                    app:tint="@color/unicorn_cyan" />
+                <TextView
+                    android:id="@+id/tvMenuCheckUpdate"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Check for App Update"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:id="@+id/menuRowSettings"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"

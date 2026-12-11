@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -55,3 +57,14 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: ignore
           retention-days: 30
+
+      - name: Publish Release APK to GitHub Releases
+        if: hashFiles('app/build/outputs/apk/release/app-release.apk') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VCODE=$(grep -E "versionCode\s*=" app/build.gradle.kts | head -n1 | grep -oE "[0-9]+")
+          VNAME=$(grep -E "versionName\s*=" app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*//')
+          TAG="v${VNAME}-b${VCODE}"
+          gh release delete "$TAG" -y || true
+          gh release create "$TAG" app/build/outputs/apk/release/app-release.apk             --title "Shersha Browser v${VNAME} (Build ${VCODE})"             --notes "Auto-published Shersha Browser v${VNAME} (versionCode ${VCODE})."             --latest

@@ -35,7 +35,7 @@
   }
 
   function findCaptchaMedia(nearEl) {
-    var imgs = Array.prototype.slice.call(document.querySelectorAll('img, canvas'));
+    var imgs = Array.prototype.slice.call(document.querySelectorAll('img, canvas, svg'));
     var best = null, bestScore = -1;
     for (var i = 0; i < imgs.length; i++) {
       var m = imgs[i];
