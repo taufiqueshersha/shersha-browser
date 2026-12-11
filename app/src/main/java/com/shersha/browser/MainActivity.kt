@@ -3649,7 +3649,7 @@ class MainActivity : AppCompatActivity() {
                 val tag = json.optString("tag_name", "")
                 val title = json.optString("name", tag)
                 val notes = json.optString("body", "Bug fixes and improvements.")
-                val remoteCode = Regex("-b(\d+)").find(tag)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                val remoteCode = Regex("-b([0-9]+)").find(tag)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
                 val localCode = try {
                     val pi = packageManager.getPackageInfo(packageName, 0)
                     if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
