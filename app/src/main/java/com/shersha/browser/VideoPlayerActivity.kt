@@ -80,6 +80,8 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var sleepMinutes = 0
     private var nightModeEnabled = false
+    private var autoOriented = false
+    private var userRotatedManually = false
     private lateinit var nightOverlay: View
     private var mediaTitle = "Shersha VLC Pro"
 
@@ -421,6 +423,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         val btnRotate = makeChip("⟳ Rotate", "#06B6D4").apply {
             setOnClickListener {
+                userRotatedManually = true
                 requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                 } else {
@@ -488,12 +491,24 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private fun initPlayer(uri: Uri) {
-        val exo = ExoPlayer.Builder(this).build().apply {
+        val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(this)
+            .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val exo = ExoPlayer.Builder(this, renderersFactory).build().apply {
             setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
         }
         player = exo
         playerView.player = exo
         exo.addListener(object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (!autoOriented && !userRotatedManually && videoSize.width > 0 && videoSize.height > 0) {
+                    autoOriented = true
+                    requestedOrientation = if (videoSize.width >= videoSize.height) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    }
+                }
+            }
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 try {
                     loudnessEnhancer?.release()
@@ -565,10 +580,18 @@ class VideoPlayerActivity : AppCompatActivity() {
                 val kind = if (g.type == C.TRACK_TYPE_AUDIO) "Audio" else "Subtitle"
                 for (i in 0 until g.length) {
                     val fmt = g.getTrackFormat(i)
-                    val lang = fmt.language ?: "und"
-                    val lbl = fmt.label ?: lang.uppercase()
+                    val langCode = fmt.language ?: ""
+                    val langName = if (langCode.isNotBlank() && langCode != "und") {
+                        java.util.Locale.forLanguageTag(langCode).getDisplayLanguage(java.util.Locale.ENGLISH)
+                            .ifBlank { langCode.uppercase() }
+                    } else ""
+                    val baseLbl = listOfNotNull(
+                        langName.takeIf { it.isNotBlank() },
+                        fmt.label?.takeIf { it.isNotBlank() && !it.equals(langName, true) }
+                    ).joinToString(" - ").ifBlank { "Track ${i + 1}" }
+                    val chInfo = if (g.type == C.TRACK_TYPE_AUDIO && fmt.channelCount > 0) " (${fmt.channelCount}ch)" else ""
                     val sel = if (g.isTrackSelected(i)) " ✓" else ""
-                    labels.add("$kind: $lbl$sel")
+                    labels.add("$kind: $baseLbl$chInfo$sel")
                     actions.add {
                         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                             .setTrackTypeDisabled(g.type, false)
