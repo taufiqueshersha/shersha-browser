@@ -3779,25 +3779,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun downloadAndInstallUpdateApk(apkUrl: String, label: String) {
-        val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = false
-            max = 100
-            setPadding(48, 32, 48, 16)
+        val appCtx = applicationContext
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val chId = "shersha_update_channel"
+        val notifId = 9042
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val ch = android.app.NotificationChannel(
+                chId,
+                "App Updates",
+                android.app.NotificationManager.IMPORTANCE_LOW
+            )
+            nm.createNotificationChannel(ch)
         }
-        val dlg = AlertDialog.Builder(this)
-            .setTitle("Downloading $label…")
-            .setView(pb)
-            .setCancelable(false)
-            .show()
+        val nb = androidx.core.app.NotificationCompat.Builder(appCtx, chId)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Updating Shersha Browser")
+            .setContentText("Downloading $label in background...")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, 0, true)
+        try { nm.notify(notifId, nb.build()) } catch (_: Exception) {}
+        Toast.makeText(this, "Downloading $label in background...", Toast.LENGTH_SHORT).show()
+
         Thread {
             try {
                 var currentUrl = apkUrl
                 var conn: java.net.HttpURLConnection? = null
-                for (hop in 0..5) {
+                for (hop in 0..6) {
                     conn = (java.net.URL(currentUrl).openConnection() as java.net.HttpURLConnection).apply {
                         instanceFollowRedirects = false
                         connectTimeout = 15000
-                        readTimeout = 30000
+                        readTimeout = 45000
                         setRequestProperty("User-Agent", "ShershaBrowser-Updater")
                     }
                     val code = conn.responseCode
@@ -3807,39 +3819,57 @@ class MainActivity : AppCompatActivity() {
                         currentUrl = loc
                     } else break
                 }
-                val total = conn!!.contentLengthLong.coerceAtLeast(1L)
-                val outFile = java.io.File(cacheDir, "shersha-update.apk")
+                val total = conn!!.contentLengthLong
+                val outFile = java.io.File(appCtx.cacheDir, "shersha-update.apk")
+                var lastNotifMs = 0L
                 conn.inputStream.use { inp ->
                     java.io.FileOutputStream(outFile).use { out ->
-                        val buf = ByteArray(16384)
+                        val buf = ByteArray(65536)
                         var readTotal = 0L
                         while (true) {
                             val n = inp.read(buf)
                             if (n <= 0) break
                             out.write(buf, 0, n)
                             readTotal += n
-                            val pct = ((readTotal * 100) / total).toInt().coerceIn(0, 100)
-                            runOnUiThread { pb.progress = pct }
+                            val now = android.os.SystemClock.uptimeMillis()
+                            if (now - lastNotifMs > 450L) {
+                                lastNotifMs = now
+                                if (total > 0L) {
+                                    val pct = ((readTotal * 100L) / total).toInt().coerceIn(0, 100)
+                                    nb.setProgress(100, pct, false)
+                                        .setContentText("Downloading $label ($pct%)")
+                                } else {
+                                    val mb = readTotal / (1024L * 1024L)
+                                    nb.setProgress(100, 0, true)
+                                        .setContentText("Downloading $label (${mb} MB)")
+                                }
+                                try { nm.notify(notifId, nb.build()) } catch (_: Exception) {}
+                            }
                         }
                     }
                 }
-                runOnUiThread {
-                    dlg.dismiss()
-                    val apkUri = androidx.core.content.FileProvider.getUriForFile(
-                        this,
-                        "${packageName}.fileprovider",
-                        outFile
-                    )
-                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(apkUri, "application/vnd.android.package-archive")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    startActivity(installIntent)
+                nb.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle("Update Ready")
+                    .setContentText("Installing $label...")
+                    .setOngoing(false)
+                    .setAutoCancel(true)
+                    .setProgress(0, 0, false)
+                try { nm.notify(notifId, nb.build()) } catch (_: Exception) {}
+
+                val apkUri = androidx.core.content.FileProvider.getUriForFile(
+                    appCtx,
+                    "${appCtx.packageName}.fileprovider",
+                    outFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
+                appCtx.startActivity(installIntent)
             } catch (e: Exception) {
+                try { nm.cancel(notifId) } catch (_: Exception) {}
                 runOnUiThread {
-                    dlg.dismiss()
-                    Toast.makeText(this, "Update download failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(appCtx, "Update download failed: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }.start()
