@@ -3673,9 +3673,7 @@ class MainActivity : AppCompatActivity() {
                     if (remoteCode > localCode && apkUrl.isNotBlank()) {
                         AlertDialog.Builder(this)
                             .setTitle("New Update Available: $title")
-                            .setMessage("$notes
-
-Tap Update Now to download and install automatically.")
+                            .setMessage("$notes\n\nTap Update Now to download and install automatically.")
                             .setPositiveButton("Update Now") { _, _ ->
                                 downloadAndInstallUpdateApk(apkUrl, title)
                             }
