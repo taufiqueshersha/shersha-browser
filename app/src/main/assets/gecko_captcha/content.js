@@ -41,8 +41,8 @@
       var m = imgs[i];
       if (!isVisible(m)) continue;
       var r = m.getBoundingClientRect();
-      var w = m.naturalWidth || m.width || r.width || 0;
-      var h = m.naturalHeight || m.height || r.height || 0;
+      var w = Number(m.naturalWidth || r.width || 0);
+      var h = Number(m.naturalHeight || r.height || 0);
       if (w < 20 || h < 12 || w > 500 || h > 250) continue;
       var s = ((m.id || '') + ' ' + (m.name || '') + ' ' + (m.alt || '') + ' ' + (m.className || '') + ' ' + (m.src || '')).toLowerCase();
       var score = 0;
@@ -82,12 +82,15 @@
     var payload = null;
     function rectPayload(el, hasM) {
       var r = el.getBoundingClientRect();
-      var vw = window.innerWidth || document.documentElement.clientWidth || 1;
-      var vh = window.innerHeight || document.documentElement.clientHeight || 1;
+      var vv = window.visualViewport;
+      var vw = (vv && vv.width) ? vv.width : (window.innerWidth || document.documentElement.clientWidth || 1);
+      var vh = (vv && vv.height) ? vv.height : (window.innerHeight || document.documentElement.clientHeight || 1);
+      var ox = (vv && vv.offsetLeft) ? vv.offsetLeft : 0;
+      var oy = (vv && vv.offsetTop) ? vv.offsetTop : 0;
       return {
         type: 'FALLBACK',
-        rx: Math.max(0, r.left / vw),
-        ry: Math.max(0, r.top / vh),
+        rx: Math.max(0, (r.left - ox) / vw),
+        ry: Math.max(0, (r.top - oy) / vh),
         rw: Math.max(0.05, r.width / vw),
         rh: Math.max(0.03, r.height / vh),
         hasMedia: hasM
