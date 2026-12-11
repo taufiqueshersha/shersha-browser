@@ -3453,8 +3453,76 @@ class MainActivity : AppCompatActivity() {
             if (tab != null && !tab.isHome) {
                 val pm = getSystemService(Context.PRINT_SERVICE) as PrintManager
                 val jobName = tab.title.ifBlank { "Shersha_Page" }
-                val adapter = tab.webView.createPrintDocumentAdapter(jobName)
-                pm.print(jobName, adapter, PrintAttributes.Builder().build())
+                if (tab.isGeckoMode && tab.geckoSession != null) {
+                    Toast.makeText(this, "Generating PDF...", Toast.LENGTH_SHORT).show()
+                    tab.geckoSession!!.saveAsPdf().then(
+                        GeckoResult.OnValueListener<java.io.InputStream, Void> { pdfStream ->
+                            try {
+                                val pdfFile = File(cacheDir, "shersha_print_${System.currentTimeMillis()}.pdf")
+                                pdfStream?.use { input ->
+                                    pdfFile.outputStream().use { out -> input.copyTo(out) }
+                                }
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed && pdfFile.exists() && pdfFile.length() > 0L) {
+                                        val safeName = jobName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                                        val pdfAdapter = object : android.print.PrintDocumentAdapter() {
+                                            override fun onLayout(
+                                                oldAttributes: PrintAttributes?,
+                                                newAttributes: PrintAttributes,
+                                                cancellationSignal: android.os.CancellationSignal?,
+                                                callback: LayoutResultCallback,
+                                                extras: Bundle?
+                                            ) {
+                                                if (cancellationSignal?.isCanceled == true) {
+                                                    callback.onLayoutCancelled()
+                                                    return
+                                                }
+                                                val info = android.print.PrintDocumentInfo.Builder("$safeName.pdf")
+                                                    .setContentType(android.print.PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                                                    .build()
+                                                callback.onLayoutFinished(info, true)
+                                            }
+                                            override fun onWrite(
+                                                pages: Array<out android.print.PageRange>?,
+                                                destination: android.os.ParcelFileDescriptor,
+                                                cancellationSignal: android.os.CancellationSignal?,
+                                                callback: WriteResultCallback
+                                            ) {
+                                                try {
+                                                    pdfFile.inputStream().use { input ->
+                                                        java.io.FileOutputStream(destination.fileDescriptor).use { output ->
+                                                            input.copyTo(output)
+                                                        }
+                                                    }
+                                                    callback.onWriteFinished(arrayOf(android.print.PageRange.ALL_PAGES))
+                                                } catch (e: Exception) {
+                                                    callback.onWriteFailed(e.message)
+                                                }
+                                            }
+                                        }
+                                        pm.print(jobName, pdfAdapter, PrintAttributes.Builder().build())
+                                    } else {
+                                        Toast.makeText(this, "Could not generate PDF", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    Toast.makeText(this, "Print failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            null
+                        },
+                        GeckoResult.OnExceptionListener<Void> { err ->
+                            runOnUiThread {
+                                Toast.makeText(this, "Print failed: ${err?.message ?: "error"}", Toast.LENGTH_SHORT).show()
+                            }
+                            null
+                        }
+                    )
+                } else {
+                    val adapter = tab.webView.createPrintDocumentAdapter(jobName)
+                    pm.print(jobName, adapter, PrintAttributes.Builder().build())
+                }
             } else {
                 Toast.makeText(this, "Open a webpage first to print/save PDF", Toast.LENGTH_SHORT).show()
             }

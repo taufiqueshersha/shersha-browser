@@ -79,6 +79,8 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var boostEnabled = false
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var sleepMinutes = 0
+    private var nightModeEnabled = false
+    private lateinit var nightOverlay: View
     private var mediaTitle = "Shersha VLC Pro"
 
     private val handler = Handler(Looper.getMainLooper())
@@ -171,6 +173,15 @@ class VideoPlayerActivity : AppCompatActivity() {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         root.addView(playerView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        nightOverlay = View(this).apply {
+            setBackgroundColor(Color.argb(110, 18, 10, 0))
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        root.addView(nightOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
@@ -400,6 +411,14 @@ class VideoPlayerActivity : AppCompatActivity() {
         btnSleep = makeChip("⏱ Sleep", "#4C3AED").apply {
             setOnClickListener { showSleepTimerDialog() }
         }
+        val btnNight = makeChip("🌙 Night", "#334155").apply {
+            setOnClickListener {
+                nightModeEnabled = !nightModeEnabled
+                nightOverlay.visibility = if (nightModeEnabled) View.VISIBLE else View.GONE
+                text = if (nightModeEnabled) "☀ Normal" else "🌙 Night"
+                showHud(if (nightModeEnabled) "Night Mode ON" else "Normal Mode")
+            }
+        }
         val btnRotate = makeChip("⟳ Rotate", "#06B6D4").apply {
             setOnClickListener {
                 requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
@@ -416,6 +435,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         toolsRow.addView(btnBoost)
         toolsRow.addView(btnBgAudio)
         toolsRow.addView(btnSleep)
+        toolsRow.addView(btnNight)
         toolsRow.addView(btnRotate)
         toolsScroll.addView(toolsRow)
         bottomBox.addView(toolsScroll)
@@ -468,7 +488,9 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     private fun initPlayer(uri: Uri) {
-        val exo = ExoPlayer.Builder(this).build()
+        val exo = ExoPlayer.Builder(this).build().apply {
+            setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+        }
         player = exo
         playerView.player = exo
         exo.addListener(object : Player.Listener {
@@ -549,6 +571,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                     labels.add("$kind: $lbl$sel")
                     actions.add {
                         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(g.type, false)
                             .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
                             .build()
                     }
