@@ -361,7 +361,7 @@ class MainActivity : AppCompatActivity() {
             if (tab.isHome && tab.url.startsWith("http")) {
                 tab.isHome = false
                 switchToTab(currentTabIndex)
-            } else if (tab.isGeckoMode && tab.geckoCanGoForward) {
+            } else if (tab.isGeckoMode && tab.geckoSession != null) {
                 tab.isHome = false
                 binding.homeDashboard.visibility = View.GONE
                 tab.geckoSession?.goForward()
@@ -1499,7 +1499,7 @@ class MainActivity : AppCompatActivity() {
         tabs.forEach { other ->
             if (other != tab) {
                 other.webView.visibility = View.GONE
-                other.geckoView?.visibility = View.GONE
+                other.geckoView?.visibility = View.INVISIBLE
                 if (other.isGeckoMode) {
                     other.geckoSession?.setActive(false)
                 }
@@ -1507,7 +1507,8 @@ class MainActivity : AppCompatActivity() {
         }
         try { CookieManager.getInstance().flush() } catch (_: Exception) {}
 
-        if (tab.isGeckoMode && tab.geckoSession == null && !tab.isHome && tab.url.startsWith("http")) {
+        if (tab.isGeckoMode && (tab.geckoSession == null || tab.geckoSession?.isOpen != true) && !tab.isHome && tab.url.startsWith("http")) {
+            tab.geckoSession = null
             loadIntoGeckoTab(tab, tab.url, makeVisible = true)
             return
         }
@@ -1519,9 +1520,11 @@ class MainActivity : AppCompatActivity() {
             tab.webView.visibility = View.GONE
             gv.visibility = View.VISIBLE
             gv.bringToFront()
+            gv.requestLayout()
+            gv.invalidate()
             tab.geckoSession?.setActive(true)
         } else {
-            tab.geckoView?.visibility = View.GONE
+            tab.geckoView?.visibility = View.INVISIBLE
             tab.webView.visibility = View.VISIBLE
             tab.webView.bringToFront()
         }
@@ -2000,7 +2003,6 @@ class MainActivity : AppCompatActivity() {
         val gv = GeckoView(this).apply {
             setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
             setBackgroundColor(Color.WHITE)
-            coverUntilFirstPaint(Color.WHITE)
         }
         binding.webViewContainer.addView(
             gv,
