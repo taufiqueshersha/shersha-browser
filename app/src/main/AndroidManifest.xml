@@ -80,6 +80,27 @@
             android:exported="false"
             android:theme="@style/Theme.ShershaBrowser" />
 
+        <activity
+            android:name=".ShershaPlayerActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
+            android:exported="true"
+            android:icon="@mipmap/ic_shersha_player"
+            android:label="Shersha Player"
+            android:roundIcon="@mipmap/ic_shersha_player_round"
+            android:taskAffinity="com.shersha.player"
+            android:theme="@style/Theme.ShershaBrowser">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".BackgroundPlayService"
             android:exported="false"
