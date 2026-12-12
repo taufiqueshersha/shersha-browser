@@ -754,8 +754,7 @@ class ShershaPlayerActivity : AppCompatActivity() {
                 it.title.lowercase(Locale.ENGLISH).contains(q)
             }
             val sorted = sortVideos(filtered)
-            emptyText.text = "Private Vault is empty.
-Tap ⋮ on any video -> Hide to Vault."
+            emptyText.text = "Private Vault is empty. Tap ⋮ on any video -> Hide to Vault."
             emptyText.visibility = if (sorted.isEmpty()) View.VISIBLE else View.GONE
             recycler.adapter = VideoAdapter(sorted)
             return
@@ -1006,7 +1005,7 @@ Tap ⋮ on any video -> Hide to Vault."
     private fun confirmPermanentDelete(item: VideoItem) {
         AlertDialog.Builder(this)
             .setTitle("Delete Permanently?")
-            .setMessage(""${item.title}" will be permanently deleted from your device.")
+            .setMessage("${item.title} will be permanently deleted from your device.")
             .setPositiveButton("Delete") { _, _ ->
                 Thread {
                     var ok = false
