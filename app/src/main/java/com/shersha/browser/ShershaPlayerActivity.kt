@@ -124,8 +124,8 @@ class ShershaPlayerActivity : AppCompatActivity() {
         if (incomingUri != null && intent?.action == Intent.ACTION_VIEW) {
             val title = incomingUri.lastPathSegment ?: "Shersha Video"
             startActivity(Intent(this, VideoPlayerActivity::class.java).apply {
-                putExtra("uri", incomingUri.toString())
-                putExtra("title", title)
+                putExtra("video_uri", incomingUri.toString())
+                putExtra("video_title", title)
             })
             finish()
             return
@@ -144,6 +144,19 @@ class ShershaPlayerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissionsAndLoad(autoRequest = false)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (vaultUnlocked) {
+            vaultUnlocked = false
+            if (activeTab == 2) {
+                activeTab = 0
+                selectedFolder = null
+                updateTabStyles()
+                renderList()
+            }
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -786,8 +799,8 @@ class ShershaPlayerActivity : AppCompatActivity() {
 
     private fun openVideo(item: VideoItem) {
         startActivity(Intent(this, VideoPlayerActivity::class.java).apply {
-            putExtra("uri", item.uri.toString())
-            putExtra("title", item.title)
+            putExtra("video_uri", item.uri.toString())
+            putExtra("video_title", item.title)
         })
     }
 
@@ -961,9 +974,13 @@ class ShershaPlayerActivity : AppCompatActivity() {
                     }
                     val src = if (item.filePath.isNotBlank()) File(item.filePath) else null
                     if (src != null && src.exists()) {
+                        src.parentFile?.absolutePath?.let { origDir ->
+                            prefs.edit().putString("vault_orig_${dest.name}", origDir).apply()
+                        }
                         src.inputStream().use { inp -> dest.outputStream().use { out -> inp.copyTo(out) } }
                         val deleted = src.delete()
                         try { contentResolver.delete(item.uri, null, null) } catch (_: Exception) {}
+                        MediaScannerConnection.scanFile(this, arrayOf(src.absolutePath), null, null)
                         if (!deleted && Build.VERSION.SDK_INT >= 30) {
                             val pi = MediaStore.createDeleteRequest(contentResolver, listOf(item.uri))
                             runOnUiThread {
@@ -998,8 +1015,11 @@ class ShershaPlayerActivity : AppCompatActivity() {
     }
 
     private fun unhideFromVault(item: VideoItem) {
-        val moviesDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "ShershaRestored")
-        copyOrMoveFile(item, moviesDir, isMove = true)
+        val origPath = prefs.getString("vault_orig_${item.title}", null)
+        val destDir = if (!origPath.isNullOrBlank()) File(origPath)
+        else File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "ShershaRestored")
+        prefs.edit().remove("vault_orig_${item.title}").apply()
+        copyOrMoveFile(item, destDir, isMove = true)
     }
 
     private fun confirmPermanentDelete(item: VideoItem) {
