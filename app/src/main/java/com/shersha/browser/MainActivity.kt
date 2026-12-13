@@ -3700,6 +3700,18 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             checkForAppUpdate(manual = true)
         }
+        view.findViewById<View>(R.id.menuRowPrivacyPolicy).setOnClickListener {
+            dialog.dismiss()
+            val wv = WebView(this).apply {
+                settings.javaScriptEnabled = false
+                loadUrl("file:///android_asset/privacy_policy.html")
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Privacy Policy")
+                .setView(wv)
+                .setPositiveButton("Close", null)
+                .show()
+        }
         view.findViewById<View>(R.id.menuRowSettings).setOnClickListener {
             dialog.dismiss()
             showSettingsDialog()

@@ -296,6 +296,27 @@ class ShershaPlayerActivity : AppCompatActivity() {
             setPadding(dp(10), dp(7), dp(10), dp(7))
             setOnClickListener { showSetupOrChangePinDialog() }
         }
+        val btnPrivacy = TextView(this).apply {
+            text = "🛡"
+            setTextColor(Color.parseColor("#38BDF8"))
+            textSize = 14f
+            background = pillBg("#1A2038", "#334155", 16)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            setOnClickListener {
+                val wv = android.webkit.WebView(this@ShershaPlayerActivity).apply {
+                    loadUrl("file:///android_asset/privacy_policy.html")
+                }
+                AlertDialog.Builder(this@ShershaPlayerActivity)
+                    .setTitle("Privacy Policy")
+                    .setView(wv)
+                    .setPositiveButton("Close", null)
+                    .show()
+            }
+        }
+        header.addView(btnPrivacy, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = dp(6) })
+
         header.addView(btnPinSettings, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { rightMargin = dp(6) })
