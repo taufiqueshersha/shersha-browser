@@ -25,17 +25,17 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build Direct Debug APK
+        run: gradle assembleDirectDebug --no-daemon
 
       - name: Upload Shersha Browser Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Shersha-Browser-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/direct/debug/app-direct-debug.apk
           retention-days: 30
 
-      - name: Build Signed Release APK (if Keystore Secret set)
+      - name: Build Signed Direct Release APK & Play Store AAB
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PATH: release-keystore.jks
@@ -46,20 +46,31 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > app/release-keystore.jks
             if [ -s app/release-keystore.jks ]; then
-              gradle assembleRelease --no-daemon
+              gradle assembleDirectRelease bundlePlaystoreRelease --no-daemon
             fi
+          else
+            echo "KEYSTORE_BASE64 secret not set; building unsigned Play Store AAB check"
+            gradle bundlePlaystoreRelease --no-daemon
           fi
 
       - name: Upload Shersha Browser Release APK
         uses: actions/upload-artifact@v4
         with:
           name: Shersha-Browser-Release-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          path: app/build/outputs/apk/direct/release/app-direct-release.apk
           if-no-files-found: ignore
           retention-days: 30
 
-      - name: Publish Release APK to GitHub Releases
-        if: hashFiles('app/build/outputs/apk/release/app-release.apk') != ''
+      - name: Upload Shersha Browser Play Store AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shersha-Browser-PlayStore-AAB
+          path: app/build/outputs/bundle/playstoreRelease/app-playstore-release.aab
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Publish Direct Release APK to GitHub Releases
+        if: hashFiles('app/build/outputs/apk/direct/release/app-direct-release.apk') != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -67,4 +78,4 @@ jobs:
           VNAME=$(awk -F'"' '/versionName/{print $2; exit}' app/build.gradle.kts)
           TAG="v${VNAME}-b${VCODE}"
           gh release delete "$TAG" -y || true
-          gh release create "$TAG" app/build/outputs/apk/release/app-release.apk --title "Shersha Browser v${VNAME} (Build ${VCODE})" --notes "Auto-published Shersha Browser v${VNAME} (versionCode ${VCODE})." --latest
+          gh release create "$TAG" app/build/outputs/apk/direct/release/app-direct-release.apk --title "Shersha Browser v${VNAME} (Build ${VCODE})" --notes "Auto-published Shersha Browser v${VNAME} (versionCode ${VCODE})." --latest

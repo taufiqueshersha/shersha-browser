@@ -10,11 +10,23 @@ android {
     defaultConfig {
         applicationId = "com.shersha.browser"
         minSdk = 24
-        targetSdk = 34
-        versionCode = 51
-        versionName = "2.8.4"
+        targetSdk = 35
+        versionCode = 52
+        versionName = "2.8.5"
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    flavorDimensions += "dist"
+    productFlavors {
+        create("direct") {
+            dimension = "dist"
+            buildConfigField("boolean", "IS_PLAY_STORE", "false")
+        }
+        create("playstore") {
+            dimension = "dist"
+            buildConfigField("boolean", "IS_PLAY_STORE", "true")
         }
     }
 
@@ -56,6 +68,7 @@ android {
 
     buildFeatures {
         viewBinding = true
+        buildConfig = true
     }
 }
 

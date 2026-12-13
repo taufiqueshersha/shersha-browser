@@ -518,6 +518,7 @@ class ShershaPlayerActivity : AppCompatActivity() {
     }
 
     private fun hasAllFilesAccess(): Boolean {
+        if (BuildConfig.IS_PLAY_STORE) return true
         return if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager() else true
     }
 

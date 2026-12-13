@@ -1350,7 +1350,12 @@ class MainActivity : AppCompatActivity() {
     private fun updateVideoButtonUi() {
         val tab = currentTab()
         val liveUrl = tab?.webView?.url ?: tab?.url ?: ""
-        val isYt = tab != null && !tab.isHome && VideoDetector.isYouTubeWatchUrl(liveUrl)
+        val isYtUrl = tab != null && !tab.isHome && VideoDetector.isYouTubeWatchUrl(liveUrl)
+        if (BuildConfig.IS_PLAY_STORE && isYtUrl) {
+            binding.btnDownloadVideo.visibility = View.GONE
+            return
+        }
+        val isYt = !BuildConfig.IS_PLAY_STORE && isYtUrl
         val count = tab?.detectedVideos?.size ?: 0
         if (tab != null && !tab.isHome && (count > 0 || isYt)) {
             binding.btnDownloadVideo.visibility = View.VISIBLE
@@ -1367,6 +1372,10 @@ class MainActivity : AppCompatActivity() {
         tab.url = liveUrl
 
         if (VideoDetector.isYouTubeWatchUrl(liveUrl)) {
+            if (BuildConfig.IS_PLAY_STORE) {
+                Toast.makeText(this, "YouTube video downloads are disabled in the Play Store edition.", Toast.LENGTH_SHORT).show()
+                return
+            }
             openInSnapYt(liveUrl)
             return
         }
@@ -1407,7 +1416,7 @@ class MainActivity : AppCompatActivity() {
             (headerRow?.getChildAt(0) as? ImageView)?.setImageResource(R.drawable.ic_download)
         }
 
-        if (VideoDetector.isYouTubeWatchUrl(referer)) {
+        if (!BuildConfig.IS_PLAY_STORE && VideoDetector.isYouTubeWatchUrl(referer)) {
             val snapCard = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
             val sRoot = snapCard.findViewById<LinearLayout>(R.id.tabCardRoot)
             val sBadge = snapCard.findViewById<ImageView>(R.id.ivTabBadge)
@@ -1685,6 +1694,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openInSnapYt(ytUrl: String) {
+        if (BuildConfig.IS_PLAY_STORE) return
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         cm.setPrimaryClip(android.content.ClipData.newPlainText("YouTube URL", ytUrl))
         pendingSnapYtUrl = ytUrl
@@ -3726,6 +3736,16 @@ class MainActivity : AppCompatActivity() {
 
 
     private fun checkForAppUpdate(manual: Boolean) {
+        if (BuildConfig.IS_PLAY_STORE) {
+            if (manual) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName")))
+                } catch (_: Exception) {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$packageName")))
+                }
+            }
+            return
+        }
         if (manual) {
             Toast.makeText(this, "Checking for Shersha Browser updates…", Toast.LENGTH_SHORT).show()
         }
