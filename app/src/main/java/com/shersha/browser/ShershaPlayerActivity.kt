@@ -495,6 +495,14 @@ class ShershaPlayerActivity : AppCompatActivity() {
         ))
         updateTabStyles()
         setContentView(rootFrame)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(rootFrame) { v, insets ->
+            val bars = insets.getInsets(
+                androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                androidx.core.view.WindowInsetsCompat.Type.displayCutout()
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
     }
 
     private fun updateTabStyles() {
