@@ -3803,6 +3803,35 @@ class MainActivity : AppCompatActivity() {
     }
 
 
+    @Volatile
+    private var isUpdateDownloading = false
+
+    private fun getCachedUpdateFile(ctx: Context, remoteCode: Long): java.io.File {
+        val dir = java.io.File(ctx.filesDir, "updates")
+        if (!dir.exists()) dir.mkdirs()
+        return java.io.File(dir, "shersha-update-b${remoteCode}.apk")
+    }
+
+    private fun buildApkInstallIntent(ctx: Context, apkFile: java.io.File): Intent {
+        val apkUri = androidx.core.content.FileProvider.getUriForFile(
+            ctx,
+            "${ctx.packageName}.fileprovider",
+            apkFile
+        )
+        return Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun launchApkInstaller(apkFile: java.io.File) {
+        try {
+            startActivity(buildApkInstallIntent(applicationContext, apkFile))
+        } catch (e: Exception) {
+            Toast.makeText(this, "Install open failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun checkForAppUpdate(manual: Boolean) {
         if (BuildConfig.IS_PLAY_STORE) {
             if (manual) {
@@ -3843,6 +3872,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) { 0L }
 
                 var apkUrl = ""
+                var assetSize = -1L
                 val assets = json.optJSONArray("assets")
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
@@ -3850,22 +3880,44 @@ class MainActivity : AppCompatActivity() {
                         val name = a.optString("name", "")
                         if (name.endsWith(".apk", ignoreCase = true)) {
                             apkUrl = a.optString("browser_download_url", "")
+                            assetSize = a.optLong("size", -1L)
                             break
                         }
                     }
                 }
 
+                val cachedApk = getCachedUpdateFile(applicationContext, remoteCode)
+                val alreadyDownloaded = remoteCode > localCode &&
+                    cachedApk.exists() &&
+                    cachedApk.length() > 1_000_000L &&
+                    (assetSize <= 0L || cachedApk.length() == assetSize)
+
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (remoteCode > localCode && apkUrl.isNotBlank()) {
-                        AlertDialog.Builder(this)
-                            .setTitle("New Update Available: $title")
-                            .setMessage("$notes\n\nTap Update Now to download and install automatically.")
-                            .setPositiveButton("Update Now") { _, _ ->
-                                downloadAndInstallUpdateApk(apkUrl, title)
-                            }
-                            .setNegativeButton("Later", null)
-                            .show()
+                        if (alreadyDownloaded) {
+                            AlertDialog.Builder(this)
+                                .setTitle("Update Ready: $title")
+                                .setMessage("$notes\n\nUpdate APK pehle se downloaded hai. Seedha Install Now dabayein (dubara download nahi hoga).")
+                                .setPositiveButton("Install Now") { _, _ ->
+                                    launchApkInstaller(cachedApk)
+                                }
+                                .setNeutralButton("Re-download") { _, _ ->
+                                    try { cachedApk.delete() } catch (_: Exception) {}
+                                    downloadAndInstallUpdateApk(apkUrl, title, remoteCode, assetSize)
+                                }
+                                .setNegativeButton("Later", null)
+                                .show()
+                        } else {
+                            AlertDialog.Builder(this)
+                                .setTitle("New Update Available: $title")
+                                .setMessage("$notes\n\nTap Update Now to download and install automatically.")
+                                .setPositiveButton("Update Now") { _, _ ->
+                                    downloadAndInstallUpdateApk(apkUrl, title, remoteCode, assetSize)
+                                }
+                                .setNegativeButton("Later", null)
+                                .show()
+                        }
                     } else if (manual) {
                         Toast.makeText(this, "You are on the latest version!", Toast.LENGTH_SHORT).show()
                     }
@@ -3878,8 +3930,27 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun downloadAndInstallUpdateApk(apkUrl: String, label: String) {
+    private fun downloadAndInstallUpdateApk(
+        apkUrl: String,
+        label: String,
+        remoteCode: Long,
+        expectedSize: Long = -1L
+    ) {
         val appCtx = applicationContext
+        val finalFile = getCachedUpdateFile(appCtx, remoteCode)
+        if (finalFile.exists() && finalFile.length() > 1_000_000L &&
+            (expectedSize <= 0L || finalFile.length() == expectedSize)
+        ) {
+            Toast.makeText(this, "Update already downloaded — opening installer…", Toast.LENGTH_SHORT).show()
+            launchApkInstaller(finalFile)
+            return
+        }
+        if (isUpdateDownloading) {
+            Toast.makeText(this, "Update already downloading in background…", Toast.LENGTH_SHORT).show()
+            return
+        }
+        isUpdateDownloading = true
+
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         val chId = "shersha_update_channel"
         val notifId = 9042
@@ -3902,7 +3973,13 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "Downloading $label in background...", Toast.LENGTH_SHORT).show()
 
         Thread {
+            val partFile = java.io.File(finalFile.parentFile, "${finalFile.name}.part")
             try {
+                finalFile.parentFile?.listFiles()?.forEach { f ->
+                    if (f.name != finalFile.name && f.name != partFile.name && f.name.startsWith("shersha-update-")) {
+                        try { f.delete() } catch (_: Exception) {}
+                    }
+                }
                 var currentUrl = apkUrl
                 var conn: java.net.HttpURLConnection? = null
                 for (hop in 0..6) {
@@ -3919,13 +3996,12 @@ class MainActivity : AppCompatActivity() {
                         currentUrl = loc
                     } else break
                 }
-                val total = conn!!.contentLengthLong
-                val outFile = java.io.File(appCtx.cacheDir, "shersha-update.apk")
+                val total = conn!!.contentLengthLong.let { if (it > 0L) it else expectedSize }
                 var lastNotifMs = 0L
+                var readTotal = 0L
                 conn.inputStream.use { inp ->
-                    java.io.FileOutputStream(outFile).use { out ->
+                    java.io.FileOutputStream(partFile).use { out ->
                         val buf = ByteArray(65536)
-                        var readTotal = 0L
                         while (true) {
                             val n = inp.read(buf)
                             if (n <= 0) break
@@ -3948,29 +4024,41 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+                if (readTotal < 1_000_000L || (total > 0L && readTotal != total)) {
+                    throw java.io.IOException("Incomplete download ($readTotal / $total bytes)")
+                }
+                if (finalFile.exists()) finalFile.delete()
+                if (!partFile.renameTo(finalFile)) {
+                    partFile.copyTo(finalFile, overwrite = true)
+                    partFile.delete()
+                }
+
+                val installIntent = buildApkInstallIntent(appCtx, finalFile)
+                val piFlags = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                } else {
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val tapPendingIntent = android.app.PendingIntent.getActivity(appCtx, 9042, installIntent, piFlags)
+
                 nb.setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setContentTitle("Update Ready")
-                    .setContentText("Installing $label...")
+                    .setContentTitle("Update Ready: $label")
+                    .setContentText("Tap here anytime to install (no re-download needed)")
+                    .setContentIntent(tapPendingIntent)
                     .setOngoing(false)
-                    .setAutoCancel(true)
+                    .setAutoCancel(false)
                     .setProgress(0, 0, false)
                 try { nm.notify(notifId, nb.build()) } catch (_: Exception) {}
 
-                val apkUri = androidx.core.content.FileProvider.getUriForFile(
-                    appCtx,
-                    "${appCtx.packageName}.fileprovider",
-                    outFile
-                )
-                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(apkUri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
                 appCtx.startActivity(installIntent)
             } catch (e: Exception) {
+                try { partFile.delete() } catch (_: Exception) {}
                 try { nm.cancel(notifId) } catch (_: Exception) {}
                 runOnUiThread {
                     Toast.makeText(appCtx, "Update download failed: ${e.message}", Toast.LENGTH_LONG).show()
                 }
+            } finally {
+                isUpdateDownloading = false
             }
         }.start()
     }
