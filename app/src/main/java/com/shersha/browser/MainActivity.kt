@@ -198,6 +198,61 @@ class MainActivity : AppCompatActivity() {
         cb.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
     }
 
+    private fun loadAnimatedLogo(iv: ImageView, cornerPx: Float) {
+        iv.clipToOutline = true
+        iv.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val src = android.graphics.ImageDecoder.createSource(assets, "shersha_browser_anim.gif")
+                val drawable = android.graphics.ImageDecoder.decodeDrawable(src)
+                iv.setImageDrawable(drawable)
+                (drawable as? android.graphics.drawable.AnimatedImageDrawable)?.start()
+                return
+            } catch (_: Throwable) {}
+        }
+        iv.setImageResource(R.drawable.shersha_logo)
+    }
+
+    private fun startTitleShimmer(tv: TextView) {
+        tv.post {
+            val w = tv.paint.measureText(tv.text.toString()).coerceAtLeast(320f)
+            val colors = intArrayOf(
+                Color.WHITE,
+                Color.parseColor("#FFB74D"),
+                Color.parseColor("#FF9800"),
+                Color.parseColor("#C084FC"),
+                Color.WHITE
+            )
+            val anim = android.animation.ValueAnimator.ofFloat(-w, w * 2f).apply {
+                duration = 2600L
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                repeatMode = android.animation.ValueAnimator.RESTART
+                interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener { va ->
+                    val dx = va.animatedValue as Float
+                    tv.paint.shader = android.graphics.LinearGradient(
+                        dx, 0f, dx + w, 0f,
+                        colors, null, android.graphics.Shader.TileMode.CLAMP
+                    )
+                    tv.invalidate()
+                }
+            }
+            anim.start()
+        }
+    }
+
+    private fun setupAnimatedBranding() {
+        val dp = resources.displayMetrics.density
+        loadAnimatedLogo(binding.ivSplashLogo, 28f * dp)
+        loadAnimatedLogo(binding.ivHomeLogo, 22f * dp)
+        startTitleShimmer(binding.tvSplashTitle)
+        startTitleShimmer(binding.tvHomeTitle)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_ShershaBrowser)
         super.onCreate(savedInstanceState)
@@ -212,13 +267,14 @@ class MainActivity : AppCompatActivity() {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+        setupAnimatedBranding()
         binding.splashOverlay.postDelayed({
             binding.splashOverlay.animate()
                 .alpha(0f)
-                .setDuration(260)
+                .setDuration(300)
                 .withEndAction { binding.splashOverlay.visibility = View.GONE }
                 .start()
-        }, 450)
+        }, 1150)
 
         mobileUa = WebSettings.getDefaultUserAgent(this).replace("; wv)", ")").replace("; wv", "")
         prefs = PrivacyPrefs(this)
@@ -3161,20 +3217,102 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun formatCountdown(remMs: Long): String {
+        val totalSec = (remMs / 1000L).coerceAtLeast(0L)
+        val days = totalSec / 86400L
+        val hours = (totalSec % 86400L) / 3600L
+        val mins = (totalSec % 3600L) / 60L
+        val secs = totalSec % 60L
+        return String.format(java.util.Locale.US, "%dd %02dh %02dm %02ds", days, hours, mins, secs)
+    }
+
     private fun showCouponRedeemDialog() {
+        val oneYearMs = 365L * 24L * 60L * 60L * 1000L
+        val now = System.currentTimeMillis()
+        if (prefs.adBlockUnlockUntilMs > now + oneYearMs) {
+            prefs.adBlockUnlockUntilMs = now + oneYearMs
+        }
+        val isAlreadyActive = prefs.couponRedeemed.isNotBlank() && prefs.adBlockUnlockUntilMs > now
+        val dp = resources.displayMetrics.density
+        fun dpPx(v: Int) = (v * dp).toInt()
+
+        if (isAlreadyActive) {
+            val wrap = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dpPx(20), dpPx(18), dpPx(20), dpPx(12))
+                setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.bg_primary))
+            }
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dpPx(16), dpPx(16), dpPx(16), dpPx(16))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#141B2D"))
+                    cornerRadius = 16f * dp
+                    setStroke(dpPx(1), Color.parseColor("#22C55E"))
+                }
+            }
+            val badge = TextView(this).apply {
+                text = "✓  VIP COUPON ALREADY REDEEMED"
+                setTextColor(Color.parseColor("#22C55E"))
+                textSize = 12f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            val tvName = TextView(this).apply {
+                text = prefs.couponRedeemed
+                setTextColor(Color.WHITE)
+                textSize = 17f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(0, dpPx(6), 0, dpPx(4))
+            }
+            val tvCountdown = TextView(this).apply {
+                setTextColor(Color.parseColor("#F59E0B"))
+                textSize = 15f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(0, dpPx(6), 0, dpPx(4))
+            }
+            val expFmt = java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault())
+                .format(java.util.Date(prefs.adBlockUnlockUntilMs))
+            val tvExpiry = TextView(this).apply {
+                text = "Valid Until: $expFmt\nMax Validity: 1 Year (365 Days) • All Ads Blocked"
+                setTextColor(Color.parseColor("#94A3B8"))
+                textSize = 12f
+                setPadding(0, dpPx(4), 0, 0)
+            }
+            card.addView(badge)
+            card.addView(tvName)
+            card.addView(tvCountdown)
+            card.addView(tvExpiry)
+            wrap.addView(card)
+
+            val tickHandler = Handler(Looper.getMainLooper())
+            val ticker = object : Runnable {
+                override fun run() {
+                    val rem = (prefs.adBlockUnlockUntilMs - System.currentTimeMillis()).coerceIn(0L, oneYearMs)
+                    tvCountdown.text = "⏳ Time Remaining: ${formatCountdown(rem)}"
+                    if (rem > 0L) tickHandler.postDelayed(this, 1000L)
+                }
+            }
+            ticker.run()
+
+            val dlg = AlertDialog.Builder(this)
+                .setTitle("1 Year VIP Pass Active")
+                .setView(wrap)
+                .setPositiveButton("OK", null)
+                .create()
+            dlg.setOnDismissListener { tickHandler.removeCallbacks(ticker) }
+            dlg.show()
+            return
+        }
+
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 28, 48, 12)
+            setPadding(dpPx(20), dpPx(16), dpPx(20), dpPx(8))
         }
         val tvNote = TextView(this).apply {
-            text = if (prefs.couponRedeemed.isNotBlank() && prefs.adBlockUnlockUntilMs > System.currentTimeMillis()) {
-                "Active VIP Coupon: ${prefs.couponRedeemed} (All Ads Blocked)"
-            } else {
-                "Coupon Code daalein — verify hone par 1 Year ke liye sabhi Ads (Banner, Native, Interstitial, Web Ads) block ho jayenge."
-            }
+            text = "Coupon Code daalein — verify hone par strictly 1 Year (365 Days) ke liye sabhi Ads block ho jayenge."
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
             textSize = 12f
-            setPadding(0, 0, 0, 16)
+            setPadding(0, 0, 0, dpPx(12))
         }
         val etCoupon = EditText(this).apply {
             hint = "Enter Coupon Code"
@@ -3188,15 +3326,15 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Verify & Activate") { _, _ ->
                 val code = etCoupon.text.toString().trim()
                 if (code.equals("Taufique Shersha 2027", ignoreCase = true)) {
-                    val now = System.currentTimeMillis()
+                    val actNow = System.currentTimeMillis()
                     prefs.couponRedeemed = "Taufique Shersha 2027"
-                    prefs.adBlockUnlockUntilMs = now + 365L * 24L * 60L * 60L * 1000L
+                    prefs.adBlockUnlockUntilMs = actNow + oneYearMs
                     prefs.shieldsEnabled = true
                     prefs.hadActivePass = true
-                    lastAutoAdShownMs = now
+                    lastAutoAdShownMs = actNow
                     refreshStatsUi()
                     currentTab()?.let { if (!it.isHome) it.webView.reload() }
-                    Toast.makeText(this, "Coupon Verified! 1 Year ke liye sabhi Ads Block ho gaye!", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Coupon Verified! 1 Year (365 Days) VIP Pass Activated!", Toast.LENGTH_LONG).show()
                 } else {
                     Toast.makeText(this, "Invalid Coupon Code!", Toast.LENGTH_SHORT).show()
                 }
@@ -3358,7 +3496,7 @@ class MainActivity : AppCompatActivity() {
             val remMin = ((until - now) / 60000L).coerceAtLeast(1L)
             if (remMin >= 60L * 24L) {
                 val days = (remMin / (60L * 24L)).coerceAtLeast(1L)
-                "AdBlock ON (${days}d) • 1 Year VIP Pass Active"
+                "AdBlock ON (${days.coerceAtMost(365L)}d ${(remMin / 60L) % 24L}h) • 1 Year VIP Pass Active"
             } else if (remMin >= 60L) {
                 "AdBlock ON (${remMin / 60L}h ${remMin % 60L}m) • Premium ${prefs.premiumAdCount}/240"
             } else {
@@ -4144,74 +4282,299 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun showHistoryBottomSheet() {
-        val list = prefs.getHistory()
-        if (list.isEmpty()) {
-            Toast.makeText(this, "No browsing history yet", Toast.LENGTH_SHORT).show()
-            return
-        }
+    private fun createScrollableSheet(
+        titleText: String,
+        subText: String,
+        iconRes: Int
+    ): Triple<BottomSheetDialog, LinearLayout, TextView> {
+        val dp = resources.displayMetrics.density
+        fun dpPx(v: Int) = (v * dp).toInt()
         val dialog = BottomSheetDialog(this)
-        val view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_search_engine, null)
-        dialog.setContentView(view)
 
-        val container = view.findViewById<LinearLayout>(R.id.seContainer)
-        val parent = container.parent as? LinearLayout
-        parent?.let { p ->
-            val headerRow = p.getChildAt(1) as? LinearLayout
-            val titleCol = headerRow?.getChildAt(1) as? LinearLayout
-            (titleCol?.getChildAt(0) as? TextView)?.text = "Browsing History (${list.size})"
-            (titleCol?.getChildAt(1) as? TextView)?.text = "Tap any site to open"
-            (headerRow?.getChildAt(0) as? ImageView)?.setImageResource(R.drawable.ic_tabs)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.bg_primary))
+            setPadding(dpPx(16), dpPx(12), dpPx(16), dpPx(16))
         }
+        val handle = View(this).apply {
+            setBackgroundResource(R.drawable.bg_sheet_handle)
+        }
+        root.addView(handle, LinearLayout.LayoutParams(dpPx(40), dpPx(4)).apply {
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            bottomMargin = dpPx(12)
+        })
 
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dpPx(10))
+        }
+        val ivIcon = ImageView(this).apply {
+            setImageResource(iconRes)
+            setColorFilter(ContextCompat.getColor(this@MainActivity, R.color.accent_orange))
+        }
+        headerRow.addView(ivIcon, LinearLayout.LayoutParams(dpPx(24), dpPx(24)).apply {
+            marginEnd = dpPx(10)
+        })
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tvTitle = TextView(this).apply {
+            text = titleText
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            textSize = 18f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        val tvSub = TextView(this).apply {
+            text = subText
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+            textSize = 12f
+        }
+        titleCol.addView(tvTitle)
+        titleCol.addView(tvSub)
+        headerRow.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(headerRow)
+
+        val scroll = androidx.core.widget.NestedScrollView(this).apply {
+            isFillViewport = true
+            isNestedScrollingEnabled = true
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(container, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        val maxH = (resources.displayMetrics.heightPixels * 0.72f).toInt()
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH))
+
+        dialog.setContentView(root)
+        dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
+        return Triple(dialog, container, tvTitle)
+    }
+
+    private fun showHistoryBottomSheet() {
+        val allItems = prefs.getHistory()
+        val (dialog, container, tvTitle) = createScrollableSheet(
+            "Browsing History (${allItems.size})",
+            "Full history • Tap any site to open",
+            R.drawable.ic_tabs
+        )
+        val dp = resources.displayMetrics.density
+        fun dpPx(v: Int) = (v * dp).toInt()
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dpPx(10))
+        }
+        val etSearch = EditText(this).apply {
+            hint = "Search history..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            textSize = 13f
+            setSingleLine(true)
+            setPadding(dpPx(12), dpPx(8), dpPx(12), dpPx(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#131728"))
+                cornerRadius = 10f * dp
+                setStroke(dpPx(1), Color.parseColor("#2A3352"))
+            }
+        }
         val clearBtn = Button(this).apply {
-            text = "Clear All History"
+            text = "Clear All"
+            textSize = 11f
             setTextColor(Color.WHITE)
             setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.danger_red))
-            setOnClickListener {
-                prefs.clearHistory()
-                dialog.dismiss()
-                Toast.makeText(this@MainActivity, "History cleared", Toast.LENGTH_SHORT).show()
-            }
         }
-        container.addView(clearBtn, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { setMargins(0, 0, 0, 16) })
+        topBar.addView(etSearch, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginEnd = dpPx(8)
+        })
+        topBar.addView(clearBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        container.addView(topBar)
 
-        list.forEach { (hTitle, hUrl) ->
-            val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
-            val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
-            val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
-            val titleTv = card.findViewById<TextView>(R.id.tvTabTitle)
-            val subTv = card.findViewById<TextView>(R.id.tvTabUrl)
-            val closeBtn = card.findViewById<ImageButton>(R.id.btnCloseThisTab)
-            root.setBackgroundResource(R.drawable.bg_tab_card)
-            badge.setImageResource(R.drawable.ic_lock)
-            badge.setColorFilter(ContextCompat.getColor(this, R.color.shield_green))
-            titleTv.text = hTitle.ifBlank { hUrl }
-            subTv.text = hUrl
-            closeBtn.visibility = View.GONE
-            root.setOnClickListener {
-                dialog.dismiss()
-                loadInput(hUrl)
+        val listHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        container.addView(listHolder)
+
+        fun renderHistory(query: String) {
+            listHolder.removeAllViews()
+            val cur = prefs.getHistory()
+            val q = query.trim()
+            val filtered = if (q.isEmpty()) cur else cur.filter {
+                it.first.contains(q, true) || it.second.contains(q, true)
             }
-            container.addView(card)
+            tvTitle.text = "Browsing History (${cur.size})"
+            if (filtered.isEmpty()) {
+                val empty = TextView(this).apply {
+                    text = if (cur.isEmpty()) "No browsing history yet" else "No matching history found"
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                    textSize = 13f
+                    setPadding(dpPx(8), dpPx(20), dpPx(8), dpPx(20))
+                    gravity = android.view.Gravity.CENTER
+                }
+                listHolder.addView(empty)
+                return
+            }
+            filtered.forEach { (hTitle, hUrl) ->
+                val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, listHolder, false)
+                val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
+                val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
+                val titleTv = card.findViewById<TextView>(R.id.tvTabTitle)
+                val subTv = card.findViewById<TextView>(R.id.tvTabUrl)
+                val closeBtn = card.findViewById<ImageButton>(R.id.btnCloseThisTab)
+                root.setBackgroundResource(R.drawable.bg_tab_card)
+                badge.setImageResource(R.drawable.ic_lock)
+                badge.setColorFilter(ContextCompat.getColor(this, R.color.shield_green))
+                titleTv.text = hTitle.ifBlank { hUrl }
+                subTv.text = hUrl
+                closeBtn.visibility = View.VISIBLE
+                closeBtn.setOnClickListener {
+                    prefs.removeHistoryItem(hUrl)
+                    renderHistory(etSearch.text.toString())
+                }
+                root.setOnClickListener {
+                    dialog.dismiss()
+                    loadInput(hUrl)
+                }
+                listHolder.addView(card)
+            }
         }
+
+        clearBtn.setOnClickListener {
+            prefs.clearHistory()
+            renderHistory("")
+            Toast.makeText(this@MainActivity, "History cleared", Toast.LENGTH_SHORT).show()
+        }
+        etSearch.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                renderHistory(s?.toString() ?: "")
+            }
+        })
+
+        renderHistory("")
         dialog.show()
+    }
+
+    private fun showAddBookmarkPrompt(onSaved: () -> Unit) {
+        val tab = currentTab()
+        val curUrl = if (tab != null && !tab.isHome && tab.url.startsWith("http")) tab.url else ""
+        val curTitle = if (tab != null && !tab.isHome) tab.title else ""
+        val dp = resources.displayMetrics.density
+        fun dpPx(v: Int) = (v * dp).toInt()
+
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpPx(20), dpPx(14), dpPx(20), dpPx(6))
+        }
+        val etTitle = EditText(this).apply {
+            hint = "Bookmark Name (e.g. SmartPDS)"
+            setText(curTitle)
+        }
+        val etUrl = EditText(this).apply {
+            hint = "Website URL (https://...)"
+            setText(curUrl)
+        }
+        wrap.addView(etTitle)
+        wrap.addView(etUrl)
+
+        AlertDialog.Builder(this)
+            .setTitle("Save Bookmark")
+            .setView(wrap)
+            .setPositiveButton("Save") { _, _ ->
+                var u = etUrl.text.toString().trim()
+                if (u.isBlank()) {
+                    Toast.makeText(this, "URL daalein", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://$u"
+                val t = etTitle.text.toString().trim().ifBlank { u }
+                prefs.addBookmark(t, u)
+                Toast.makeText(this, "Bookmark saved!", Toast.LENGTH_SHORT).show()
+                onSaved()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun showBookmarksDialog() {
         val list = prefs.getBookmarks()
-        if (list.isEmpty()) {
-            Toast.makeText(this, "No bookmarks saved yet", Toast.LENGTH_SHORT).show()
-            return
+        val (dialog, container, tvTitle) = createScrollableSheet(
+            "Saved Bookmarks (${list.size})",
+            "Save, organize & open your favorite sites",
+            R.drawable.ic_bookmark
+        )
+        val dp = resources.displayMetrics.density
+        fun dpPx(v: Int) = (v * dp).toInt()
+
+        val btnAdd = Button(this).apply {
+            val tab = currentTab()
+            text = if (tab != null && !tab.isHome && tab.url.startsWith("http")) {
+                "+ Save Current Page to Bookmarks"
+            } else {
+                "+ Add New Bookmark"
+            }
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#7C3AED"))
+                cornerRadius = 10f * dp
+            }
         }
-        val names = list.map { it.first }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Bookmarks")
-            .setItems(names) { _, idx -> loadInput(list[idx].second) }
-            .setNegativeButton("Close", null)
-            .show()
+        container.addView(btnAdd, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpPx(12) })
+
+        val listHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        container.addView(listHolder)
+
+        fun renderBookmarks() {
+            listHolder.removeAllViews()
+            val cur = prefs.getBookmarks()
+            tvTitle.text = "Saved Bookmarks (${cur.size})"
+            if (cur.isEmpty()) {
+                val empty = TextView(this).apply {
+                    text = "No bookmarks saved yet. Tap '+ Add New Bookmark' above."
+                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                    textSize = 13f
+                    setPadding(dpPx(8), dpPx(20), dpPx(8), dpPx(20))
+                    gravity = android.view.Gravity.CENTER
+                }
+                listHolder.addView(empty)
+                return
+            }
+            cur.forEach { (bTitle, bUrl) ->
+                val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, listHolder, false)
+                val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
+                val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
+                val titleTv = card.findViewById<TextView>(R.id.tvTabTitle)
+                val subTv = card.findViewById<TextView>(R.id.tvTabUrl)
+                val closeBtn = card.findViewById<ImageButton>(R.id.btnCloseThisTab)
+                root.setBackgroundResource(R.drawable.bg_tab_card)
+                badge.setImageResource(R.drawable.ic_bookmark)
+                badge.setColorFilter(ContextCompat.getColor(this, R.color.accent_orange))
+                titleTv.text = bTitle.ifBlank { bUrl }
+                subTv.text = bUrl
+                closeBtn.visibility = View.VISIBLE
+                closeBtn.setOnClickListener {
+                    prefs.removeBookmark(bUrl)
+                    renderBookmarks()
+                }
+                root.setOnClickListener {
+                    dialog.dismiss()
+                    loadInput(bUrl)
+                }
+                listHolder.addView(card)
+            }
+        }
+
+        btnAdd.setOnClickListener {
+            showAddBookmarkPrompt { renderBookmarks() }
+        }
+
+        renderBookmarks()
+        dialog.show()
     }
 
     private fun showSearchEngineDialog() {

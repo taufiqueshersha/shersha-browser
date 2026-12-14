@@ -140,7 +140,7 @@ class PrivacyPrefs(context: Context) {
         list.removeAll { it.second == url }
         list.add(0, title.ifBlank { url } to url)
         val arr = JSONArray()
-        list.take(60).forEach { (t, u) ->
+        list.take(1000).forEach { (t, u) ->
             arr.put(JSONObject().apply {
                 put("title", t)
                 put("url", u)
@@ -158,6 +158,32 @@ class PrivacyPrefs(context: Context) {
             out.add(o.optString("title", "Page") to o.optString("url", ""))
         }
         return out
+    }
+
+    fun removeBookmark(url: String) {
+        val list = getBookmarks()
+        list.removeAll { it.second == url }
+        val arr = JSONArray()
+        list.forEach { (t, u) ->
+            arr.put(JSONObject().apply {
+                put("title", t)
+                put("url", u)
+            })
+        }
+        prefs.edit().putString("bookmarks_json", arr.toString()).apply()
+    }
+
+    fun removeHistoryItem(url: String) {
+        val list = getHistory()
+        list.removeAll { it.second == url }
+        val arr = JSONArray()
+        list.forEach { (t, u) ->
+            arr.put(JSONObject().apply {
+                put("title", t)
+                put("url", u)
+            })
+        }
+        prefs.edit().putString("history_json", arr.toString()).apply()
     }
 
     fun clearHistory() {
