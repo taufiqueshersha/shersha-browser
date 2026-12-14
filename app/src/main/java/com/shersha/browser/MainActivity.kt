@@ -2618,6 +2618,15 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onPageStop(s: GeckoSession, success: Boolean) {
                     runOnUiThread {
+                        if (currentTab() == tab && !tab.isHome && tab.isGeckoMode) {
+                            tab.geckoView?.let { gv ->
+                                gv.visibility = View.VISIBLE
+                                gv.bringToFront()
+                                gv.requestLayout()
+                                gv.invalidate()
+                            }
+                            tab.geckoSession?.setActive(true)
+                        }
                         if (success && tab.url.startsWith("http") && !tab.isHome) {
                             prefs.addHistory(tab.title, tab.url)
                         }
@@ -2712,11 +2721,22 @@ class MainActivity : AppCompatActivity() {
 
         if (makeVisible && currentTab() == tab) {
             val gv = getOrCreateGeckoViewForTab(tab)
-            tab.webView.visibility = View.GONE
+            tab.webView.visibility = View.INVISIBLE
             binding.homeDashboard.visibility = View.GONE
             gv.visibility = View.VISIBLE
             gv.bringToFront()
+            gv.requestLayout()
+            gv.invalidate()
             tab.geckoSession?.setActive(true)
+            gv.post {
+                if (currentTab() == tab && !tab.isHome && tab.isGeckoMode) {
+                    gv.visibility = View.VISIBLE
+                    gv.bringToFront()
+                    gv.requestLayout()
+                    gv.invalidate()
+                    tab.geckoSession?.setActive(true)
+                }
+            }
             updateFloatingCaptchaVisibility(tab)
             binding.etUrl.setText(url)
             updateHttpsIcon(url)
@@ -3663,10 +3683,6 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowWatchAd).setOnClickListener {
             dialog.dismiss()
             showOnDemandGoogleAd()
-        }
-        view.findViewById<View>(R.id.menuRowAdSettings).setOnClickListener {
-            dialog.dismiss()
-            showAdMobSettingsDialog()
         }
         view.findViewById<View>(R.id.menuRowCoupon).setOnClickListener {
             dialog.dismiss()
