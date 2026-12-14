@@ -778,8 +778,30 @@ class MainActivity : AppCompatActivity() {
                 detail: android.webkit.RenderProcessGoneDetail?
             ): Boolean {
                 runOnUiThread {
-                    Toast.makeText(this@MainActivity, "Page reloaded safely", Toast.LENGTH_SHORT).show()
-                    showHomeForCurrentTab()
+                    val idx = tabs.indexOf(tab)
+                    if (idx == -1) return@runOnUiThread
+                    val wasCurrent = (currentTab() == tab)
+                    val savedUrl = tab.url
+                    val savedHome = tab.isHome
+                    val isPriv = tab.isPrivate
+                    try {
+                        (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
+                        tab.webView.destroy()
+                    } catch (_: Exception) {}
+                    val (_, freshTab) = createConfiguredWebView(isPriv)
+                    freshTab.title = tab.title
+                    freshTab.url = savedUrl
+                    freshTab.isHome = savedHome
+                    freshTab.isGeckoMode = tab.isGeckoMode
+                    freshTab.geckoView = tab.geckoView
+                    freshTab.geckoSession = tab.geckoSession
+                    tabs[idx] = freshTab
+                    if (wasCurrent) {
+                        switchToTab(idx)
+                        if (!savedHome && savedUrl.startsWith("http") && !freshTab.isGeckoMode) {
+                            freshTab.webView.loadUrl(savedUrl, mapOf("DNT" to "1"))
+                        }
+                    }
                 }
                 return true
             }
@@ -1507,11 +1529,8 @@ class MainActivity : AppCompatActivity() {
         }
         tabs.forEach { other ->
             if (other != tab) {
-                other.webView.visibility = View.GONE
+                other.webView.visibility = View.INVISIBLE
                 other.geckoView?.visibility = View.INVISIBLE
-                if (other.isGeckoMode) {
-                    other.geckoSession?.setActive(false)
-                }
             }
         }
         try { CookieManager.getInstance().flush() } catch (_: Exception) {}
@@ -1536,6 +1555,10 @@ class MainActivity : AppCompatActivity() {
             tab.geckoView?.visibility = View.INVISIBLE
             tab.webView.visibility = View.VISIBLE
             tab.webView.bringToFront()
+            tab.webView.onResume()
+            tab.webView.resumeTimers()
+            tab.webView.requestLayout()
+            tab.webView.invalidate()
         }
 
         binding.homeDashboard.visibility = if (tab.isHome) View.VISIBLE else View.GONE
@@ -1707,7 +1730,7 @@ class MainActivity : AppCompatActivity() {
         val dm = resources.displayMetrics
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.bg_primary))
+            setBackgroundColor(Color.WHITE)
         }
 
         val header = LinearLayout(this).apply {
@@ -1750,8 +1773,19 @@ class MainActivity : AppCompatActivity() {
         header.addView(btnClosePop)
         root.addView(header)
 
-        val popWv = WebView(MutableContextWrapper(this))
-        applyWebViewModeSettings(popWv, false)
+        val popProgress = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            visibility = View.VISIBLE
+        }
+        root.addView(popProgress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 6))
+
+        val parentIsPrivate = currentTab()?.isPrivate ?: false
+        val popWv = WebView(this).apply {
+            setBackgroundColor(Color.WHITE)
+        }
+        applyWebViewModeSettings(popWv, parentIsPrivate)
+        popWv.onResume()
+        popWv.resumeTimers()
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(popWv, !prefs.blockThirdPartyCookies)
 
@@ -1762,9 +1796,13 @@ class MainActivity : AppCompatActivity() {
         }
         btnFullTab.setOnClickListener {
             val u = popWv.url
+            if (u.isNullOrBlank() || u == "about:blank") {
+                Toast.makeText(this, "Page is still loading…", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             try { popWv.destroy() } catch (_: Exception) {}
             dlg.dismiss()
-            if (!u.isNullOrBlank()) createNewTab(isPrivate = false, initialUrl = u)
+            createNewTab(isPrivate = parentIsPrivate, initialUrl = u)
         }
 
         popWv.webViewClient = object : WebViewClient() {
@@ -1808,6 +1846,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         popWv.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                popProgress.progress = newProgress
+                popProgress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+
             override fun onCloseWindow(window: WebView?) {
                 try { popWv.destroy() } catch (_: Exception) {}
                 dlg.dismiss()
@@ -4191,10 +4234,46 @@ class MainActivity : AppCompatActivity() {
         restoreFromAutoOfflineIfNeeded()
         currentTab()?.let { t ->
             if (t.isGeckoMode && !t.isHome) {
-                t.geckoView?.visibility = View.VISIBLE
-                t.geckoView?.bringToFront()
-                t.geckoSession?.setActive(true)
+                if (t.geckoSession == null || t.geckoSession?.isOpen != true) {
+                    if (t.url.startsWith("http")) {
+                        t.geckoSession = null
+                        loadIntoGeckoTab(t, t.url, makeVisible = true)
+                    }
+                } else {
+                    val gv = getOrCreateGeckoViewForTab(t)
+                    gv.visibility = View.VISIBLE
+                    gv.bringToFront()
+                    gv.requestLayout()
+                    gv.invalidate()
+                    t.geckoSession?.setActive(true)
+                }
                 updateFloatingCaptchaVisibility(t)
+            } else if (!t.isHome) {
+                t.webView.onResume()
+                t.webView.resumeTimers()
+                t.webView.visibility = View.VISIBLE
+                t.webView.bringToFront()
+                t.webView.requestLayout()
+                t.webView.invalidate()
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        currentTab()?.let { t ->
+            if (t.isGeckoMode && !t.isHome && t.geckoSession?.isOpen == true) {
+                t.geckoView?.let { gv ->
+                    gv.visibility = View.VISIBLE
+                    gv.requestLayout()
+                    gv.invalidate()
+                }
+                t.geckoSession?.setActive(true)
+            } else if (!t.isHome) {
+                t.webView.onResume()
+                t.webView.resumeTimers()
+                t.webView.invalidate()
             }
         }
     }
