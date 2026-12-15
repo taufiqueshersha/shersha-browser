@@ -33,6 +33,10 @@ class PrivacyPrefs(context: Context) {
         get() = prefs.getBoolean("shields_enabled", false)
         set(value) = prefs.edit().putBoolean("shields_enabled", value).apply()
 
+    var unlockRightClickCopy: Boolean
+        get() = prefs.getBoolean("unlock_right_click_copy", true)
+        set(value) = prefs.edit().putBoolean("unlock_right_click_copy", value).apply()
+
     var adBlockUnlockUntilMs: Long
         get() = prefs.getLong("adblock_unlock_until_ms", 0L)
         set(value) = prefs.edit().putLong("adblock_unlock_until_ms", value).apply()

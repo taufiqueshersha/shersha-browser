@@ -198,6 +198,8 @@ class MainActivity : AppCompatActivity() {
         cb.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
     }
 
+    private val unlockRightClickCopyJs: String = "(function(){try{function u(doc,win){if(!doc)return;var id='shersha-unlock-copy-css';if(!doc.getElementById(id)){var s=doc.createElement('style');s.id=id;s.textContent='*,*::before,*::after{-webkit-user-select:text!important;-moz-user-select:text!important;-ms-user-select:text!important;user-select:text!important;-webkit-touch-callout:default!important;}';(doc.head||doc.documentElement).appendChild(s);}var evs=['oncontextmenu','onselectstart','oncopy','oncut','ondragstart','onmousedown'];function cl(el){if(!el)return;evs.forEach(function(k){try{el[k]=null;}catch(e){}try{if(el.removeAttribute)el.removeAttribute(k);}catch(e){}});}cl(win);cl(doc);cl(doc.documentElement);cl(doc.body);if(doc.querySelectorAll){doc.querySelectorAll('[oncontextmenu],[onselectstart],[oncopy],[oncut],[ondragstart]').forEach(cl);}if(win&&!win.__shershaUnlockActive){win.__shershaUnlockActive=true;['contextmenu','selectstart','copy','cut','dragstart'].forEach(function(t){win.addEventListener(t,function(e){e.stopPropagation();},true);});['mousedown','mouseup'].forEach(function(t){win.addEventListener(t,function(e){if(e.button===2)e.stopPropagation();},true);});win.addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&['c','x','a','u'].indexOf((e.key||'').toLowerCase())!==-1){e.stopPropagation();}},true);try{if(doc.body){new MutationObserver(function(ms){ms.forEach(function(m){if(m.addedNodes){m.addedNodes.forEach(function(n){if(n&&n.nodeType===1){cl(n);if(n.querySelectorAll)n.querySelectorAll('[oncontextmenu],[onselectstart],[oncopy]').forEach(cl);}});}});}).observe(doc.body,{childList:true,subtree:true});}}catch(e){}}}u(document,window);document.querySelectorAll('iframe').forEach(function(f){try{u(f.contentDocument,f.contentWindow);}catch(e){}});}catch(e){}})();"
+
     private fun loadAnimatedLogo(iv: ImageView, cornerPx: Float) {
         iv.clipToOutline = true
         iv.outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -959,6 +961,9 @@ class MainActivity : AppCompatActivity() {
                     view?.postDelayed({ view.evaluateJavascript(js, null) }, 700)
                 }
                 try { CookieManager.getInstance().flush() } catch (_: Exception) {}
+                if (prefs.unlockRightClickCopy) {
+                    view?.evaluateJavascript(unlockRightClickCopyJs, null)
+                }
                 val isGovSite = url?.contains(".gov.in", true) == true || url?.contains(".nic.in", true) == true
                 if (prefs.shieldsEnabled && !isGovSite) {
                     view?.evaluateJavascript(AdBlocker.COSMETIC_HIDE_JS, null)
@@ -1883,6 +1888,9 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 try { CookieManager.getInstance().flush() } catch (_: Exception) {}
                 if (!view?.title.isNullOrBlank()) tvTitle.text = view?.title
+                if (prefs.unlockRightClickCopy) {
+                    view?.evaluateJavascript(unlockRightClickCopyJs, null)
+                }
                 if (prefs.desktopMode || isAutoDesktopSite(url)) {
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
@@ -3842,6 +3850,20 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowAutoCaptcha).setOnClickListener {
             dialog.dismiss()
             triggerAutoCaptchaFill()
+        }
+        val swUnlockCopy = view.findViewById<com.google.android.material.switchmaterial.SwitchMaterial>(R.id.swUnlockCopy)
+        swUnlockCopy.isChecked = prefs.unlockRightClickCopy
+        swUnlockCopy.setOnCheckedChangeListener { _, checked ->
+            prefs.unlockRightClickCopy = checked
+            if (checked) {
+                currentTab()?.webView?.evaluateJavascript(unlockRightClickCopyJs, null)
+                Toast.makeText(this, "Right-Click & Text Copy Unlocked!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Right-Click & Copy Unlock OFF (Reload page)", Toast.LENGTH_SHORT).show()
+            }
+        }
+        view.findViewById<View>(R.id.menuRowUnlockCopy).setOnClickListener {
+            swUnlockCopy.toggle()
         }
         val swGeckoDefault = view.findViewById<com.google.android.material.switchmaterial.SwitchMaterial>(R.id.swGeckoDefault)
         swGeckoDefault.isChecked = prefs.geckoEngineDefault
