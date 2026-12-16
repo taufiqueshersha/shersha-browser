@@ -1465,7 +1465,7 @@ class ShershaShareActivity : AppCompatActivity() {
             val f = File(it)
             if (f.exists()) return BufferedInputStream(FileInputStream(f), BUFFER_SIZE)
         }
-        item.uri?.let { return BufferedInputStream(contentResolver.openInputStream(it), BUFFER_SIZE) }
+        item.uri?.let { uri -> contentResolver.openInputStream(uri)?.let { ins -> return BufferedInputStream(ins, BUFFER_SIZE) } }
         return null
     }
 
