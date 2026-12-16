@@ -1813,8 +1813,7 @@ class MainActivity : AppCompatActivity() {
                                                 .append(String.format(java.util.Locale.US, "%.2f", heightPct)).append("%;font-size:")
                                                 .append(String.format(java.util.Locale.US, "%.1f", estFontPx)).append("px;'>")
                                                 .append(enc).append("</span>")
-                                            pagePlain.append(lineStr).append('
-')
+                                            pagePlain.append(lineStr).append('\n')
                                         }
                                     }
                                 }
@@ -1823,10 +1822,7 @@ class MainActivity : AppCompatActivity() {
 
                             val pageTextStr = pagePlain.toString().trim()
                             if (pageTextStr.isNotEmpty()) {
-                                allPagesText.append("--- Page ${i + 1} ---
-").append(pageTextStr).append("
-
-")
+                                allPagesText.append("--- Page ${i + 1} ---\n").append(pageTextStr).append("\n\n")
                             }
                             sb.append("<div class='pg'>")
                             sb.append("<div class='pg-bar'><span class='lbl'>Page ${i + 1}</span><div>")
@@ -1843,10 +1839,7 @@ class MainActivity : AppCompatActivity() {
                         sb.append("<script>")
                         sb.append("function toggleTxt(i){var e=document.getElementById('txt_'+i);if(e)e.style.display=(e.style.display==='block'?'none':'block');}")
                         sb.append("function copyPage(i){var e=document.getElementById('txt_'+i);var t=e?e.innerText:'';if(window.ShershaVideoBridge&&ShershaVideoBridge.copyPdfText){ShershaVideoBridge.copyPdfText(t);}else if(navigator.clipboard){navigator.clipboard.writeText(t);}}")
-                        sb.append("function copyAllPdf(){var all=[];document.querySelectorAll('.txt-box').forEach(function(e,idx){if(e.innerText&&e.innerText.indexOf('No selectable text')===-1)all.push('--- Page '+(idx+1)+' ---
-'+e.innerText);});var t=all.join('
-
-');if(window.ShershaVideoBridge&&ShershaVideoBridge.copyPdfText){ShershaVideoBridge.copyPdfText(t);}else if(navigator.clipboard){navigator.clipboard.writeText(t);}}")
+                        sb.append("function copyAllPdf(){var all=[];document.querySelectorAll('.txt-box').forEach(function(e,idx){if(e.innerText&&e.innerText.indexOf('No selectable text')===-1)all.push('--- Page '+(idx+1)+' ---\\n'+e.innerText);});var t=all.join('\\n\\n');if(window.ShershaVideoBridge&&ShershaVideoBridge.copyPdfText){ShershaVideoBridge.copyPdfText(t);}else if(navigator.clipboard){navigator.clipboard.writeText(t);}}")
                         sb.append("</script></body></html>")
                         runOnUiThread {
                             tab.webView.loadDataWithBaseURL("file://${viewDir.absolutePath}/", sb.toString(), "text/html", "UTF-8", null)
