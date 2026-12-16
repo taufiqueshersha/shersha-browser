@@ -3865,6 +3865,10 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowUnlockCopy).setOnClickListener {
             swUnlockCopy.toggle()
         }
+        view.findViewById<View>(R.id.menuRowShershaShare).setOnClickListener {
+            dialog.dismiss()
+            startActivity(Intent(this, ShershaShareActivity::class.java))
+        }
         val swGeckoDefault = view.findViewById<com.google.android.material.switchmaterial.SwitchMaterial>(R.id.swGeckoDefault)
         swGeckoDefault.isChecked = prefs.geckoEngineDefault
         swGeckoDefault.setOnCheckedChangeListener { _, checked ->
