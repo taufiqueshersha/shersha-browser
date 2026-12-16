@@ -114,7 +114,7 @@ class ShershaShareActivity : AppCompatActivity() {
         private const val TCP_RECV_PORT = 8990
         private const val HTTP_RECV_PORT = 8991
         private const val UDP_DISCOVERY_PORT = 8992
-        private const val BUFFER_SIZE = 256 * 1024
+        private const val BUFFER_SIZE = 1024 * 1024
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -142,6 +142,7 @@ class ShershaShareActivity : AppCompatActivity() {
     private val isUdpSenderRunning = AtomicBoolean(false)
     private val isUdpReceiverRunning = AtomicBoolean(false)
     private val isTransferCancelled = AtomicBoolean(false)
+    @Volatile private var lastProgressUiMs: Long = 0L
 
     private lateinit var rootFrame: FrameLayout
     private lateinit var splashOverlay: FrameLayout
@@ -1358,12 +1359,17 @@ class ShershaShareActivity : AppCompatActivity() {
     private fun handleHttpSendClient(socket: Socket) {
         try {
             socket.tcpNoDelay = true
-            socket.sendBufferSize = BUFFER_SIZE * 2
+            socket.sendBufferSize = 4 * 1024 * 1024
+            socket.setPerformancePreferences(0, 1, 2)
             val input = socket.getInputStream().bufferedReader()
             val reqLine = input.readLine() ?: return
+            var rangeHeader: String? = null
             while (true) {
                 val h = input.readLine() ?: break
                 if (h.isEmpty()) break
+                if (h.startsWith("Range:", ignoreCase = true)) {
+                    rangeHeader = h.substringAfter(":").trim()
+                }
             }
             val parts = reqLine.split(" ")
             val reqPath = if (parts.size >= 2) parts[1] else "/"
@@ -1395,15 +1401,31 @@ class ShershaShareActivity : AppCompatActivity() {
                 }
                 val totalLen = resolveItemSize(item)
                 val safeName = item.name.replace("\"", "_")
+                var startByte = 0L
+                var endByte = if (totalLen > 0) totalLen - 1 else -1L
+                var isPartial = false
+                if (rangeHeader != null && totalLen > 0 && rangeHeader!!.startsWith("bytes=")) {
+                    val spec = rangeHeader!!.removePrefix("bytes=").split("-")
+                    startByte = spec.getOrNull(0)?.toLongOrNull() ?: 0L
+                    endByte = spec.getOrNull(1)?.toLongOrNull()?.coerceAtMost(totalLen - 1) ?: (totalLen - 1)
+                    if (startByte in 0..endByte) isPartial = true
+                }
+                val contentLen = if (isPartial) (endByte - startByte + 1) else totalLen
                 val headers = buildString {
-                    append("HTTP/1.1 200 OK\r\n")
+                    append(if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n")
                     append("Content-Type: ${item.mimeType}\r\n")
-                    if (totalLen > 0) append("Content-Length: $totalLen\r\n")
+                    append("Accept-Ranges: bytes\r\n")
+                    if (contentLen > 0) append("Content-Length: $contentLen\r\n")
+                    if (isPartial) append("Content-Range: bytes $startByte-$endByte/$totalLen\r\n")
                     append("Content-Disposition: attachment; filename=\"$safeName\"\r\n")
                     append("Connection: close\r\n\r\n")
                 }
                 out.write(headers.toByteArray(Charsets.UTF_8))
-                streamShareItem(item, out, "SENT")
+                if (isPartial) {
+                    streamShareRange(item, out, startByte, contentLen)
+                } else {
+                    streamShareItem(item, out, "SENT")
+                }
                 out.flush()
             } else {
                 val html = buildWebPortalHtml()
@@ -1552,27 +1574,80 @@ class ShershaShareActivity : AppCompatActivity() {
                     val name = obj.getString("name")
                     val mime = obj.optString("mimeType", "application/octet-stream")
                     val expectedSize = obj.optLong("sizeBytes", 0L)
-                    val fConn = (URL("$baseUrl/file/$idx").openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 8000
-                        readTimeout = 30000
-                    }
-                    val len = if (fConn.contentLengthLong > 0) fConn.contentLengthLong else expectedSize
-                    val (destOut, savedUri, savedPath) = createDownloadDestination(name, mime)
-                    var received = 0L
                     val t0 = System.currentTimeMillis()
-                    BufferedInputStream(fConn.inputStream, BUFFER_SIZE).use { ins ->
-                        destOut.use { os ->
-                            while (!isTransferCancelled.get()) {
-                                val n = ins.read(buf)
-                                if (n <= 0) break
-                                os.write(buf, 0, n)
-                                received += n
-                                updateProgressUi(name, i + 1, totalCount, received, len, t0)
+                    var received = 0L
+                    val (destOut, savedUri, savedPath) = createDownloadDestination(name, mime)
+                    if (expectedSize >= 4L * 1024L * 1024L) {
+                        val tmpFile = File(cacheDir, "shersha_rx_${System.currentTimeMillis()}.tmp")
+                        java.io.RandomAccessFile(tmpFile, "rw").use { it.setLength(expectedSize) }
+                        val doneAtomic = java.util.concurrent.atomic.AtomicLong(0L)
+                        val streams = 4
+                        val chunkSz = (expectedSize + streams - 1) / streams
+                        val latch = java.util.concurrent.CountDownLatch(streams)
+                        for (sIdx in 0 until streams) {
+                            val sStart = sIdx * chunkSz
+                            val sEnd = minOf(expectedSize - 1, (sIdx + 1) * chunkSz - 1)
+                            if (sStart > sEnd) { latch.countDown(); continue }
+                            ioExecutor.execute {
+                                try {
+                                    val c = (URL("$baseUrl/file/$idx").openConnection() as HttpURLConnection).apply {
+                                        setRequestProperty("Range", "bytes=$sStart-$sEnd")
+                                        connectTimeout = 8000
+                                        readTimeout = 30000
+                                    }
+                                    val lBuf = ByteArray(BUFFER_SIZE)
+                                    java.io.RandomAccessFile(tmpFile, "rw").use { raf ->
+                                        raf.seek(sStart)
+                                        BufferedInputStream(c.inputStream, BUFFER_SIZE).use { ins ->
+                                            while (!isTransferCancelled.get()) {
+                                                val n = ins.read(lBuf)
+                                                if (n <= 0) break
+                                                raf.write(lBuf, 0, n)
+                                                val d = doneAtomic.addAndGet(n.toLong())
+                                                updateProgressUi(name, i + 1, totalCount, d, expectedSize, t0)
+                                            }
+                                        }
+                                    }
+                                    c.disconnect()
+                                } catch (_: Throwable) {
+                                } finally {
+                                    latch.countDown()
+                                }
                             }
-                            os.flush()
                         }
+                        latch.await()
+                        received = doneAtomic.get()
+                        BufferedInputStream(FileInputStream(tmpFile), 2 * 1024 * 1024).use { ins ->
+                            destOut.use { os ->
+                                while (true) {
+                                    val n = ins.read(buf)
+                                    if (n <= 0) break
+                                    os.write(buf, 0, n)
+                                }
+                                os.flush()
+                            }
+                        }
+                        tmpFile.delete()
+                    } else {
+                        val fConn = (URL("$baseUrl/file/$idx").openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 8000
+                            readTimeout = 30000
+                        }
+                        val len = if (fConn.contentLengthLong > 0) fConn.contentLengthLong else expectedSize
+                        BufferedInputStream(fConn.inputStream, BUFFER_SIZE).use { ins ->
+                            destOut.use { os ->
+                                while (!isTransferCancelled.get()) {
+                                    val n = ins.read(buf)
+                                    if (n <= 0) break
+                                    os.write(buf, 0, n)
+                                    received += n
+                                    updateProgressUi(name, i + 1, totalCount, received, len, t0)
+                                }
+                                os.flush()
+                            }
+                        }
+                        fConn.disconnect()
                     }
-                    fConn.disconnect()
                     val speed = calcSpeedStr(received, System.currentTimeMillis() - t0)
                     historyList.add(0, TransferHistoryItem(name, received, "RECEIVED", speed, savedUri, savedPath))
                     mainHandler.post { renderHistory() }
@@ -1614,7 +1689,8 @@ class ShershaShareActivity : AppCompatActivity() {
             try {
                 val sock = Socket()
                 sock.tcpNoDelay = true
-                sock.sendBufferSize = BUFFER_SIZE * 2
+                sock.sendBufferSize = 4 * 1024 * 1024
+                sock.setPerformancePreferences(0, 1, 2)
                 sock.connect(InetSocketAddress(host, port), 8000)
                 val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), BUFFER_SIZE))
                 dos.writeInt(items.size)
@@ -1645,7 +1721,8 @@ class ShershaShareActivity : AppCompatActivity() {
     private fun receiveFilesOverTcp(sock: Socket) {
         try {
             sock.tcpNoDelay = true
-            sock.receiveBufferSize = BUFFER_SIZE * 2
+            sock.receiveBufferSize = 4 * 1024 * 1024
+            sock.setPerformancePreferences(0, 1, 2)
             val dis = DataInputStream(BufferedInputStream(sock.getInputStream(), BUFFER_SIZE))
             val count = dis.readInt().coerceIn(0, 500)
             val buf = ByteArray(BUFFER_SIZE)
@@ -1789,6 +1866,29 @@ class ShershaShareActivity : AppCompatActivity() {
         return null
     }
 
+    private fun streamShareRange(item: ShareItem, out: OutputStream, startByte: Long, length: Long) {
+        val buf = ByteArray(BUFFER_SIZE)
+        var remaining = length
+        openItemInputStream(item)?.use { ins ->
+            var toSkip = startByte
+            while (toSkip > 0) {
+                val skipped = ins.skip(toSkip)
+                if (skipped <= 0) {
+                    if (ins.read() == -1) break
+                    toSkip--
+                } else {
+                    toSkip -= skipped
+                }
+            }
+            while (remaining > 0 && !isTransferCancelled.get()) {
+                val n = ins.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                remaining -= n
+            }
+        }
+    }
+
     private fun streamShareItem(
         item: ShareItem,
         out: OutputStream,
@@ -1826,7 +1926,7 @@ class ShershaShareActivity : AppCompatActivity() {
             }
             val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {
-                val os = BufferedOutputStream(contentResolver.openOutputStream(uri)!!, BUFFER_SIZE)
+                val os = BufferedOutputStream(contentResolver.openOutputStream(uri)!!, 2 * 1024 * 1024)
                 return Triple(os, uri, null)
             }
         }
@@ -1837,8 +1937,11 @@ class ShershaShareActivity : AppCompatActivity() {
     }
 
     private fun updateProgressUi(name: String, idx: Int, totalCount: Int, done: Long, total: Long, startMs: Long) {
+        val now = System.currentTimeMillis()
+        if (total > 0 && done < total && (now - lastProgressUiMs) < 250L) return
+        lastProgressUiMs = now
         val pct = if (total > 0) ((done * 100L) / total).toInt().coerceIn(0, 100) else 0
-        val speed = calcSpeedStr(done, System.currentTimeMillis() - startMs)
+        val speed = calcSpeedStr(done, now - startMs)
         mainHandler.post {
             progressCard.visibility = View.VISIBLE
             tvTransferTitle.text = "($idx/$totalCount) $name"

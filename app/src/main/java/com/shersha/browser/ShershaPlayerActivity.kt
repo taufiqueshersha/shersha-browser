@@ -179,6 +179,55 @@ class ShershaPlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun loadAnimatedPlayerLogo(iv: ImageView, cornerPx: Float) {
+        iv.clipToOutline = true
+        iv.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                val src = ImageDecoder.createSource(assets, "shersha_player_anim.gif")
+                val drawable = ImageDecoder.decodeDrawable(src)
+                iv.setImageDrawable(drawable)
+                if (drawable is AnimatedImageDrawable) {
+                    drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                    drawable.start()
+                    return
+                }
+            } catch (_: Exception) {}
+        }
+        iv.setImageResource(R.mipmap.ic_shersha_player)
+    }
+
+    private fun startTitleShimmer(tv: TextView) {
+        tv.post {
+            val w = tv.paint.measureText(tv.text.toString()).coerceAtLeast(320f)
+            val colors = intArrayOf(
+                Color.WHITE,
+                Color.parseColor("#FFB74D"),
+                Color.parseColor("#A855F7"),
+                Color.parseColor("#22D3EE"),
+                Color.WHITE
+            )
+            android.animation.ValueAnimator.ofFloat(-w, w * 2f).apply {
+                duration = 2500L
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                repeatMode = android.animation.ValueAnimator.RESTART
+                interpolator = android.view.animation.LinearInterpolator()
+                addUpdateListener { va ->
+                    val dx = va.animatedValue as Float
+                    tv.paint.shader = android.graphics.LinearGradient(
+                        dx, 0f, dx + w, 0f, colors, null, android.graphics.Shader.TileMode.CLAMP
+                    )
+                    tv.invalidate()
+                }
+                start()
+            }
+        }
+    }
+
     private fun showAnimatedSplash() {
         val splash = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#090B14"))
@@ -190,35 +239,22 @@ class ShershaPlayerActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         }
         val animView = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
+            scaleType = ImageView.ScaleType.CENTER_CROP
         }
-        var startedGif = false
-        if (Build.VERSION.SDK_INT >= 28) {
-            try {
-                val src = ImageDecoder.createSource(assets, "shersha_player_anim.gif")
-                val drawable = ImageDecoder.decodeDrawable(src)
-                animView.setImageDrawable(drawable)
-                if (drawable is AnimatedImageDrawable) {
-                    drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-                    drawable.start()
-                    startedGif = true
-                }
-            } catch (_: Exception) {}
-        }
-        if (!startedGif) {
-            animView.setImageResource(R.mipmap.ic_shersha_player)
-        }
-        box.addView(animView, LinearLayout.LayoutParams(dp(190), dp(190)))
+        loadAnimatedPlayerLogo(animView, dp(28).toFloat())
+        box.addView(animView, LinearLayout.LayoutParams(dp(120), dp(120)))
 
         val brand = TextView(this).apply {
-            text = "SHERSHA PLAYER"
+            text = "Shersha Player"
             setTextColor(Color.WHITE)
-            textSize = 22f
+            textSize = 26f
             setTypeface(Typeface.DEFAULT_BOLD)
-            letterSpacing = 0.14f
+            isSingleLine = true
+            maxLines = 1
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, dp(4))
         }
+        startTitleShimmer(brand)
         val sub = TextView(this).apply {
             text = "PRO MEDIA ENGINE • ALL AUDIO & VAULT"
             setTextColor(Color.parseColor("#06B6D4"))
@@ -255,45 +291,52 @@ class ShershaPlayerActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#090B14"))
         }
 
-        // Header
+        // Header (Animated Logo on Top + Single-Line Shimmer Title Below)
         val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(16), dp(14), dp(16), dp(10))
             setBackgroundColor(Color.parseColor("#0D1020"))
         }
         val logo = ImageView(this).apply {
-            setImageResource(R.mipmap.ic_shersha_player)
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
-        header.addView(logo, LinearLayout.LayoutParams(dp(40), dp(40)))
+        loadAnimatedPlayerLogo(logo, dp(22).toFloat())
+        header.addView(logo, LinearLayout.LayoutParams(dp(78), dp(78)))
 
-        val titleCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, dp(8), 0)
-        }
         val tvTitle = TextView(this).apply {
             text = "Shersha Player"
             setTextColor(Color.WHITE)
-            textSize = 19f
+            textSize = 23f
             setTypeface(Typeface.DEFAULT_BOLD)
+            isSingleLine = true
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(2))
         }
+        startTitleShimmer(tvTitle)
+        header.addView(tvTitle)
+
         tvStats = TextView(this).apply {
             text = "Scanning videos..."
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(10))
         }
-        titleCol.addView(tvTitle)
-        titleCol.addView(tvStats)
-        header.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(tvStats)
 
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
         btnPinSettings = TextView(this).apply {
             text = "🔑 PIN"
             setTextColor(Color.parseColor("#F59E0B"))
             textSize = 12f
             setTypeface(Typeface.DEFAULT_BOLD)
             background = pillBg("#1A2038", "#334155", 16)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             setOnClickListener { showSetupOrChangePinDialog() }
         }
         val btnPrivacy = TextView(this).apply {
@@ -301,7 +344,7 @@ class ShershaPlayerActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 14f
             background = pillBg("#1A2038", "#334155", 16)
-            setPadding(dp(9), dp(6), dp(9), dp(6))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener {
                 val wv = android.webkit.WebView(this@ShershaPlayerActivity).apply {
                     loadUrl("file:///android_asset/privacy_policy.html")
@@ -313,13 +356,13 @@ class ShershaPlayerActivity : AppCompatActivity() {
                     .show()
             }
         }
-        header.addView(btnPrivacy, LinearLayout.LayoutParams(
+        actionRow.addView(btnPrivacy, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { rightMargin = dp(6) })
+        ).apply { rightMargin = dp(8) })
 
-        header.addView(btnPinSettings, LinearLayout.LayoutParams(
+        actionRow.addView(btnPinSettings, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { rightMargin = dp(6) })
+        ).apply { rightMargin = dp(8) })
 
         btnSort = TextView(this).apply {
             text = "⇅ Newest"
@@ -327,10 +370,10 @@ class ShershaPlayerActivity : AppCompatActivity() {
             textSize = 12f
             setTypeface(Typeface.DEFAULT_BOLD)
             background = pillBg("#1A2038", "#334155", 16)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             setOnClickListener { showSortDialog() }
         }
-        header.addView(btnSort)
+        actionRow.addView(btnSort)
 
         val btnRefresh = TextView(this).apply {
             text = "↻"
@@ -338,13 +381,14 @@ class ShershaPlayerActivity : AppCompatActivity() {
             textSize = 16f
             setTypeface(Typeface.DEFAULT_BOLD)
             background = pillBg("#1A2038", "#334155", 16)
-            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setPadding(dp(12), dp(5), dp(12), dp(5))
             setOnClickListener { loadVideosAsync() }
         }
-        header.addView(btnRefresh, LinearLayout.LayoutParams(
+        actionRow.addView(btnRefresh, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { leftMargin = dp(6) })
+        ).apply { leftMargin = dp(8) })
 
+        header.addView(actionRow)
         root.addView(header)
 
         // Search Bar
