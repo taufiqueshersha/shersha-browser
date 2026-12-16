@@ -28,6 +28,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -52,6 +53,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -61,14 +64,19 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URL
 import java.net.URLDecoder
-import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -105,6 +113,7 @@ class ShershaShareActivity : AppCompatActivity() {
         private const val HTTP_SEND_PORT = 8989
         private const val TCP_RECV_PORT = 8990
         private const val HTTP_RECV_PORT = 8991
+        private const val UDP_DISCOVERY_PORT = 8992
         private const val BUFFER_SIZE = 256 * 1024
     }
 
@@ -113,15 +122,25 @@ class ShershaShareActivity : AppCompatActivity() {
     private val selectedQueue = CopyOnWriteArrayList<ShareItem>()
     private val historyList = CopyOnWriteArrayList<TransferHistoryItem>()
     private val discoveredPeers = CopyOnWriteArrayList<DiscoveredPeer>()
+    private val resolveQueue = ConcurrentLinkedQueue<NsdServiceInfo>()
+    private val isResolvingNsd = AtomicBoolean(false)
 
     private var nsdManager: NsdManager? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var hotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
+    private var hotspotSsid: String? = null
+    private var hotspotPass: String? = null
+
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
 
     private var httpSendServer: ServerSocket? = null
     private var tcpRecvServer: ServerSocket? = null
     private var httpRecvServer: ServerSocket? = null
+    private var udpBeaconSocket: DatagramSocket? = null
+    private val isUdpSenderRunning = AtomicBoolean(false)
+    private val isUdpReceiverRunning = AtomicBoolean(false)
     private val isTransferCancelled = AtomicBoolean(false)
 
     private lateinit var rootFrame: FrameLayout
@@ -136,6 +155,11 @@ class ShershaShareActivity : AppCompatActivity() {
     private lateinit var tvTransferMeta: TextView
     private lateinit var historyContainer: LinearLayout
     private var radarContainerRef: LinearLayout? = null
+    private var sendHotspotStatusRef: TextView? = null
+    private var sendHotspotQrRef: ImageView? = null
+    private var sendShareUrlRef: TextView? = null
+    private var sendShareQrRef: ImageView? = null
+    private var pendingHotspotCallback: (() -> Unit)? = null
 
     private val filePickerLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (!uris.isNullOrEmpty()) {
@@ -146,13 +170,16 @@ class ShershaShareActivity : AppCompatActivity() {
     }
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        // Proceed smoothly regardless of partial grants; SAF picker always works
+        pendingHotspotCallback?.let { cb ->
+            pendingHotspotCallback = null
+            cb()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         nsdManager = getSystemService(Context.NSD_SERVICE) as? NsdManager
-        acquireMulticastLock()
+        acquireWifiLocks()
 
         rootFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#070913"))
@@ -171,8 +198,13 @@ class ShershaShareActivity : AppCompatActivity() {
 
         buildMainUi()
         buildSplashOverlay()
-        requestMediaPermissionsIfNeeded()
+        requestRequiredPermissions(forHotspot = false)
         handleIncomingShareIntent(intent)
+        refreshIpAndHistory()
+    }
+
+    override fun onResume() {
+        super.onResume()
         refreshIpAndHistory()
     }
 
@@ -181,23 +213,34 @@ class ShershaShareActivity : AppCompatActivity() {
         handleIncomingShareIntent(intent)
     }
 
-    private fun acquireMulticastLock() {
+    private fun acquireWifiLocks() {
         try {
             val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            multicastLock = wm?.createMulticastLock("shersha_share_lock")?.apply {
+            multicastLock = wm?.createMulticastLock("shersha_share_mcast")?.apply {
+                setReferenceCounted(true)
+                acquire()
+            }
+            @Suppress("DEPRECATION")
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wm?.createWifiLock(mode, "shersha_share_wifi")?.apply {
                 setReferenceCounted(true)
                 acquire()
             }
         } catch (_: Throwable) {}
     }
 
-    private fun requestMediaPermissionsIfNeeded() {
+    private fun requestRequiredPermissions(forHotspot: Boolean, onDone: (() -> Unit)? = null) {
         val perms = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= 33) {
             listOf(
                 Manifest.permission.READ_MEDIA_IMAGES,
                 Manifest.permission.READ_MEDIA_VIDEO,
-                Manifest.permission.READ_MEDIA_AUDIO
+                Manifest.permission.READ_MEDIA_AUDIO,
+                Manifest.permission.NEARBY_WIFI_DEVICES
             ).forEach {
                 if (ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED) perms.add(it)
             }
@@ -205,8 +248,16 @@ class ShershaShareActivity : AppCompatActivity() {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                 perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
             }
+            if (forHotspot && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                perms.add(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
         }
-        if (perms.isNotEmpty()) permLauncher.launch(perms.toTypedArray())
+        if (perms.isEmpty()) {
+            onDone?.invoke()
+        } else {
+            pendingHotspotCallback = onDone
+            permLauncher.launch(perms.toTypedArray())
+        }
     }
 
     private fun handleIncomingShareIntent(inIntent: Intent?) {
@@ -366,7 +417,6 @@ class ShershaShareActivity : AppCompatActivity() {
         scroll.addView(mainContainer)
         rootFrame.addView(scroll)
 
-        // Header Card with Animated Logo + Shimmer Title
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -397,7 +447,7 @@ class ShershaShareActivity : AppCompatActivity() {
         }
 
         tvIpBadge = TextView(this).apply {
-            text = "Wi-Fi Ready"
+            text = "Checking Wi-Fi / Hotspot..."
             textSize = 11f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(Color.parseColor("#22D3EE"))
@@ -407,6 +457,7 @@ class ShershaShareActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
+            setOnClickListener { refreshIpAndHistory() }
         }
         header.addView(ivLogo)
         header.addView(tvTitle)
@@ -486,13 +537,49 @@ class ShershaShareActivity : AppCompatActivity() {
         heroRow.addView(btnReceive)
         mainContainer.addView(heroRow)
 
+        // Quick Hotspot + Wi-Fi Control Strip
+        val netRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        val btnAutoHotspot = TextView(this).apply {
+            text = "📶 Turn ON Share Hotspot"
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.parseColor("#34D399"))
+            background = makeGlassCard("#34D399", "#0B241E", 14)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            setOnClickListener { startLocalHotspotWithPerm() }
+        }
+        val btnWifiSettings = TextView(this).apply {
+            text = "⚙ Wi-Fi / Hotspot Settings"
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.parseColor("#94A3B8"))
+            background = makeGlassCard("#334155", "#0E1324", 14)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(11), dp(10), dp(11))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+            setOnClickListener {
+                try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Throwable) {}
+            }
+        }
+        netRow.addView(btnAutoHotspot)
+        netRow.addView(btnWifiSettings)
+        mainContainer.addView(netRow)
+
         // Quick Category Strip
         val catLabel = TextView(this).apply {
             text = "Quick Select & Share"
             textSize = 14f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(dp(2), dp(18), 0, dp(8))
+            setPadding(dp(2), dp(16), 0, dp(8))
         }
         mainContainer.addView(catLabel)
 
@@ -527,7 +614,6 @@ class ShershaShareActivity : AppCompatActivity() {
         }
         mainContainer.addView(catRow)
 
-        // Active Queue Pill
         tvQueueBadge = TextView(this).apply {
             text = "Queue: 0 files selected • Tap Send to start"
             textSize = 12f
@@ -545,7 +631,6 @@ class ShershaShareActivity : AppCompatActivity() {
         }
         mainContainer.addView(tvQueueBadge)
 
-        // Live Transfer Progress Card
         progressCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = makeGlassCard("#22D3EE", "#0B172A", 18)
@@ -607,7 +692,6 @@ class ShershaShareActivity : AppCompatActivity() {
         progressCard.addView(progBot)
         mainContainer.addView(progressCard)
 
-        // History Section
         val histHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -639,12 +723,16 @@ class ShershaShareActivity : AppCompatActivity() {
 
     private fun refreshIpAndHistory() {
         val ip = getLocalIpv4Address()
-        tvIpBadge.text = if (ip != null) "Local Wi-Fi / Hotspot IP: $ip" else "Connect Wi-Fi or Hotspot for Ultra-Fast Share"
+        tvIpBadge.text = when {
+            hotspotSsid != null && ip != null -> "Hotspot ON ($hotspotSsid) • IP: $ip"
+            ip != null -> "Wi-Fi / Hotspot IP: $ip"
+            else -> "No Wi-Fi/Hotspot • Tap 'Turn ON Share Hotspot' below"
+        }
         renderHistory()
     }
 
     private fun updateQueueUi() {
-        val total = selectedQueue.sumOf { it.sizeBytes }
+        val total = selectedQueue.sumOf { resolveItemSize(it) }
         tvQueueBadge.text = if (selectedQueue.isEmpty()) {
             "Queue: 0 files selected • Tap Send to start"
         } else {
@@ -656,7 +744,7 @@ class ShershaShareActivity : AppCompatActivity() {
         historyContainer.removeAllViews()
         if (historyList.isEmpty()) {
             historyContainer.addView(TextView(this).apply {
-                text = "Received files save automatically to Downloads/ShershaShare.\nTap SEND or RECEIVE above to transfer at full Wi-Fi speed."
+                text = "Received files save automatically to Downloads/ShershaShare.\n1. Connect both phones to same Wi-Fi OR tap 'Turn ON Share Hotspot'.\n2. Tap SEND or RECEIVE."
                 textSize = 12f
                 setTextColor(Color.parseColor("#64748B"))
                 background = makeGlassCard("#1E293B", "#0C1020", 14)
@@ -732,8 +820,89 @@ class ShershaShareActivity : AppCompatActivity() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             startActivity(Intent.createChooser(intent, "Open ${item.name}"))
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             Toast.makeText(this, "Saved in Downloads/ShershaShare", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ==================== AUTO LOCAL-ONLY HOTSPOT ====================
+    private fun startLocalHotspotWithPerm() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            Toast.makeText(this, "Android 8+ required for auto hotspot; please turn ON Hotspot manually", Toast.LENGTH_LONG).show()
+            try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Throwable) {}
+            return
+        }
+        if (hotspotReservation != null && hotspotSsid != null) {
+            updateHotspotUi()
+            Toast.makeText(this, "Hotspot already ON: $hotspotSsid", Toast.LENGTH_SHORT).show()
+            return
+        }
+        requestRequiredPermissions(forHotspot = true) {
+            try {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return@requestRequiredPermissions
+                wm.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
+                    override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation?) {
+                        super.onStarted(reservation)
+                        hotspotReservation = reservation
+                        @Suppress("DEPRECATION")
+                        val cfg = reservation?.wifiConfiguration
+                        hotspotSsid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            reservation?.softApConfiguration?.ssid ?: cfg?.SSID
+                        } else {
+                            cfg?.SSID
+                        }
+                        hotspotPass = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            reservation?.softApConfiguration?.passphrase ?: cfg?.preSharedKey
+                        } else {
+                            cfg?.preSharedKey
+                        }
+                        mainHandler.postDelayed({
+                            refreshIpAndHistory()
+                            updateHotspotUi()
+                        }, 600L)
+                        Toast.makeText(this@ShershaShareActivity, "Share Hotspot ON: ${hotspotSsid ?: "Active"}", Toast.LENGTH_SHORT).show()
+                    }
+
+                    override fun onStopped() {
+                        super.onStopped()
+                        hotspotReservation = null
+                        hotspotSsid = null
+                        hotspotPass = null
+                        mainHandler.post { refreshIpAndHistory(); updateHotspotUi() }
+                    }
+
+                    override fun onFailed(reason: Int) {
+                        super.onFailed(reason)
+                        mainHandler.post {
+                            Toast.makeText(
+                                this@ShershaShareActivity,
+                                "Turn OFF regular Wi-Fi/Hotspot first or open Hotspot Settings",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }, mainHandler)
+            } catch (e: SecurityException) {
+                Toast.makeText(this, "Location/Nearby permission needed for Hotspot", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "Hotspot unavailable; connect both devices to same Wi-Fi or manual Hotspot", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun updateHotspotUi() {
+        val ip = getLocalIpv4Address() ?: "192.168.43.1"
+        val shareUrl = "http://$ip:$HTTP_SEND_PORT"
+        sendShareUrlRef?.text = "$shareUrl  (Tap to Copy)"
+        sendShareQrRef?.setImageBitmap(generateQrBitmap(shareUrl, 480))
+        if (hotspotSsid != null) {
+            val wifiQr = "WIFI:T:WPA;S:${hotspotSsid};P:${hotspotPass ?: ""};;"
+            sendHotspotStatusRef?.text = "Hotspot ON • Name: $hotspotSsid • Pass: ${hotspotPass ?: "(Open)"}"
+            sendHotspotQrRef?.visibility = View.VISIBLE
+            sendHotspotQrRef?.setImageBitmap(generateQrBitmap(wifiQr, 340))
+        } else {
+            sendHotspotStatusRef?.text = "No Hotspot active • Tap 'Turn ON Hotspot' if phones aren't on same Wi-Fi"
+            sendHotspotQrRef?.visibility = View.GONE
         }
     }
 
@@ -773,9 +942,7 @@ class ShershaShareActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(10), 0, dp(10))
         }
-        val listContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360))
             addView(listContainer)
@@ -888,9 +1055,7 @@ class ShershaShareActivity : AppCompatActivity() {
                 background = makeGlassCard("#334155", "#151D35", 10)
                 gravity = Gravity.CENTER
                 setPadding(dp(8), dp(8), dp(8), dp(8))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(6)
-                }
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
                 setOnClickListener { loadCategory(c) }
             }
             tabsRow.addView(tabBtn)
@@ -969,27 +1134,37 @@ class ShershaShareActivity : AppCompatActivity() {
                 }
             }
         } catch (_: Throwable) {}
+        if (size <= 0L) {
+            try {
+                contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    if (afd.length > 0) size = afd.length
+                }
+            } catch (_: Throwable) {}
+        }
         val mime = contentResolver.getType(uri) ?: "application/octet-stream"
         if (selectedQueue.none { it.id == uri.toString() }) {
             selectedQueue.add(ShareItem(uri.toString(), name, size, mime, uri, null, "FILE"))
         }
     }
 
-    // ==================== SEND HUB (QR WEB SERVER + RADAR DISCOVERY) ====================
+    // ==================== SEND HUB (AUTO HOTSPOT + UDP/NSD RADAR + QR) ====================
     private fun showSendHubDialog() {
         startHttpSendServer()
+        startUdpDiscoverySender()
         startRadarDiscovery()
 
         val ip = getLocalIpv4Address() ?: "192.168.43.1"
         val shareUrl = "http://$ip:$HTTP_SEND_PORT"
 
         val dialog = AlertDialog.Builder(this).create()
+        val scroll = ScrollView(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Color.parseColor("#0D1120"))
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
+        scroll.addView(root)
 
         root.addView(TextView(this).apply {
             text = "Ready to Share (${selectedQueue.size} files)"
@@ -999,19 +1174,57 @@ class ShershaShareActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = "Scan QR from any Phone, iPhone or PC Browser\nOR tap a Shersha Share device on Radar below"
-            textSize = 12f
+            text = "Both phones must be on same Wi-Fi OR connect Receiver to this Hotspot"
+            textSize = 11f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(12))
+            setPadding(0, dp(4), 0, dp(10))
+        })
+
+        // Hotspot control card
+        val hotspotBtn = Button(this).apply {
+            text = if (hotspotSsid != null) "Hotspot ON ($hotspotSsid)" else "Turn ON Share Hotspot (Auto)"
+            setBackgroundColor(Color.parseColor("#059669"))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setOnClickListener { startLocalHotspotWithPerm() }
+        }
+        root.addView(hotspotBtn)
+
+        val tvHotStatus = TextView(this).apply {
+            text = ""
+            textSize = 11f
+            setTextColor(Color.parseColor("#34D399"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        sendHotspotStatusRef = tvHotStatus
+        root.addView(tvHotStatus)
+
+        val ivHotQr = ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(140), dp(140))
+            setBackgroundColor(Color.WHITE)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            visibility = View.GONE
+        }
+        sendHotspotQrRef = ivHotQr
+        root.addView(ivHotQr)
+
+        root.addView(TextView(this).apply {
+            text = "Scan QR from Any Phone / PC / iPhone Browser:"
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(10), 0, dp(6))
         })
 
         val qrIv = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(200), dp(200))
+            layoutParams = LinearLayout.LayoutParams(dp(185), dp(185))
             setBackgroundColor(Color.WHITE)
             setPadding(dp(8), dp(8), dp(8), dp(8))
-            setImageBitmap(generateQrBitmap(shareUrl, 520))
+            setImageBitmap(generateQrBitmap(shareUrl, 480))
         }
+        sendShareQrRef = qrIv
         root.addView(qrIv)
 
         val urlPill = TextView(this).apply {
@@ -1024,13 +1237,15 @@ class ShershaShareActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
+            ).apply { topMargin = dp(8) }
             setOnClickListener {
+                val cur = "http://${getLocalIpv4Address() ?: "192.168.43.1"}:$HTTP_SEND_PORT"
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Shersha Share URL", shareUrl))
-                Toast.makeText(this@ShershaShareActivity, "Share link copied!", Toast.LENGTH_SHORT).show()
+                cm.setPrimaryClip(ClipData.newPlainText("Shersha Share URL", cur))
+                Toast.makeText(this@ShershaShareActivity, "Copied: $cur", Toast.LENGTH_SHORT).show()
             }
         }
+        sendShareUrlRef = urlPill
         root.addView(urlPill)
 
         root.addView(TextView(this).apply {
@@ -1038,7 +1253,7 @@ class ShershaShareActivity : AppCompatActivity() {
             textSize = 13f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(Color.parseColor("#FBBF24"))
-            setPadding(0, dp(16), 0, dp(6))
+            setPadding(0, dp(14), 0, dp(6))
         })
 
         val radarBox = LinearLayout(this).apply {
@@ -1054,21 +1269,21 @@ class ShershaShareActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(14) }
+            ).apply { topMargin = dp(12) }
         }
         btnRow.addView(Button(this).apply {
-            text = "Clear Queue"
+            text = "Refresh Radar"
             setBackgroundColor(Color.parseColor("#1E293B"))
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
             setOnClickListener {
-                selectedQueue.clear()
-                updateQueueUi()
-                dialog.dismiss()
+                updateHotspotUi()
+                sendUdpPingOnce()
+                renderRadarPeers(dialog)
             }
         })
         btnRow.addView(Button(this).apply {
-            text = "Hide (Keep Server)"
+            text = "Hide (Keep Active)"
             setBackgroundColor(Color.parseColor("#06B6D4"))
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
@@ -1076,8 +1291,15 @@ class ShershaShareActivity : AppCompatActivity() {
         })
         root.addView(btnRow)
 
-        dialog.setOnDismissListener { radarContainerRef = null }
-        dialog.setView(root)
+        updateHotspotUi()
+        dialog.setOnDismissListener {
+            radarContainerRef = null
+            sendHotspotStatusRef = null
+            sendHotspotQrRef = null
+            sendShareUrlRef = null
+            sendShareQrRef = null
+        }
+        dialog.setView(scroll)
         dialog.show()
     }
 
@@ -1086,7 +1308,7 @@ class ShershaShareActivity : AppCompatActivity() {
         box.removeAllViews()
         if (discoveredPeers.isEmpty()) {
             box.addView(TextView(this).apply {
-                text = "Scanning Wi-Fi / Hotspot for Shersha Share receivers...\n(Any PC/iPhone can already download via the QR code above)"
+                text = "Scanning Wi-Fi & Hotspot for Shersha Share receivers...\n(Tap RECEIVE on the other phone, or scan the QR above)"
                 textSize = 11f
                 setTextColor(Color.parseColor("#94A3B8"))
                 gravity = Gravity.CENTER
@@ -1147,13 +1369,27 @@ class ShershaShareActivity : AppCompatActivity() {
             val reqPath = if (parts.size >= 2) parts[1] else "/"
             val out = BufferedOutputStream(socket.getOutputStream(), BUFFER_SIZE)
 
-            if (reqPath.startsWith("/file/")) {
+            if (reqPath.startsWith("/manifest.json")) {
+                val arr = JSONArray()
+                selectedQueue.forEachIndexed { idx, item ->
+                    arr.put(JSONObject().apply {
+                        put("index", idx)
+                        put("name", item.name)
+                        put("sizeBytes", resolveItemSize(item))
+                        put("mimeType", item.mimeType)
+                    })
+                }
+                val bytes = arr.toString().toByteArray(Charsets.UTF_8)
+                val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                out.write(headers.toByteArray(Charsets.UTF_8))
+                out.write(bytes)
+                out.flush()
+            } else if (reqPath.startsWith("/file/")) {
                 val idxStr = reqPath.removePrefix("/file/").substringBefore("?").substringBefore("/")
                 val idx = idxStr.toIntOrNull()
                 val item = if (idx != null && idx in selectedQueue.indices) selectedQueue[idx] else null
                 if (item == null) {
-                    val nf = "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\nFile not found".toByteArray()
-                    out.write(nf)
+                    out.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\nNot found".toByteArray())
                     out.flush()
                     return
                 }
@@ -1185,28 +1421,32 @@ class ShershaShareActivity : AppCompatActivity() {
 
     private fun buildWebPortalHtml(): String {
         val rows = selectedQueue.mapIndexed { idx, item ->
-            val sz = formatBytes(item.sizeBytes)
+            val sz = formatBytes(resolveItemSize(item))
             "<div class=\"card\"><div><div class=\"name\">${escapeHtml(item.name)}</div><div class=\"meta\">${item.category} • $sz</div></div><a class=\"btn\" href=\"/file/$idx\">Download</a></div>"
         }.joinToString("")
         return "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Shersha Share</title><style>body{margin:0;padding:20px;background:#070913;color:#fff;font-family:system-ui,sans-serif}.wrap{max-width:620px;margin:0 auto}.hdr{text-align:center;padding:18px;border-radius:18px;background:#10162B;border:1px solid #22D3EE44;margin-bottom:16px}.hdr h1{margin:0;font-size:24px;color:#22D3EE}.card{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px;border-radius:14px;background:#12182C;border:1px solid #26304D;margin-bottom:10px}.name{font-weight:700;font-size:14px;word-break:break-all}.meta{font-size:12px;color:#94A3B8;margin-top:4px}.btn{background:linear-gradient(135deg,#0284C7,#06B6D4);color:#fff;text-decoration:none;padding:10px 16px;border-radius:10px;font-weight:700;font-size:13px;white-space:nowrap}</style></head><body><div class=\"wrap\"><div class=\"hdr\"><h1>Shersha Share</h1><div style=\"font-size:12px;color:#94A3B8;margin-top:6px\">Ultra-Fast Wi-Fi Transfer • ${selectedQueue.size} File(s)</div></div>$rows</div></body></html>"
     }
 
-    // ==================== RECEIVE HUB (RADAR + TCP + WEB UPLOAD + MANUAL IP) ====================
+    // ==================== RECEIVE HUB (RADAR + TCP + DIRECT IP PULL + WEB UPLOAD) ====================
     private fun startReceiveHubDialog() {
         startTcpReceiveServer()
         startHttpReceiveServer()
+        startUdpBeaconReceiver()
         registerRadarReceiver()
 
         val ip = getLocalIpv4Address() ?: "192.168.43.1"
         val uploadUrl = "http://$ip:$HTTP_RECV_PORT"
 
         val dialog = AlertDialog.Builder(this).create()
+        val scroll = ScrollView(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Color.parseColor("#0D1120"))
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
+        scroll.addView(root)
+
         root.addView(TextView(this).apply {
             text = "Receiving Mode Active"
             textSize = 18f
@@ -1215,28 +1455,16 @@ class ShershaShareActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
-            text = "Visible as '${Build.MODEL}' on Shersha Radar.\nOr scan this QR from any PC/iPhone to send files here:"
+            text = "Visible as '${Build.MODEL}' on Sender's Radar.\nIf connected to Sender's Hotspot, tap 'Pull from 192.168.43.1' or enter Sender IP:"
             textSize = 12f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(12))
-        })
-        root.addView(ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(180), dp(180))
-            setBackgroundColor(Color.WHITE)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            setImageBitmap(generateQrBitmap(uploadUrl, 480))
-        })
-        root.addView(TextView(this).apply {
-            text = uploadUrl
-            textSize = 12f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(Color.parseColor("#22D3EE"))
-            setPadding(0, dp(8), 0, dp(12))
+            setPadding(0, dp(4), 0, dp(10))
         })
 
         val etHost = EditText(this).apply {
-            hint = "Or enter Sender IP (e.g. 192.168.43.1)"
+            hint = "Sender IP (e.g. 192.168.43.1 or 192.168.1.x)"
+            setText(guessGatewayIp() ?: "")
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.WHITE)
             background = makeGlassCard("#334155", "#12182C", 10)
@@ -1245,40 +1473,121 @@ class ShershaShareActivity : AppCompatActivity() {
         }
         root.addView(etHost)
 
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+        root.addView(Button(this).apply {
+            text = "⬇ Download All Files from Sender IP"
+            setBackgroundColor(Color.parseColor("#EA580C"))
+            setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(10) }
-        }
-        btnRow.addView(Button(this).apply {
-            text = "Open Sender URL"
-            setBackgroundColor(Color.parseColor("#EA580C"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            ).apply { topMargin = dp(8) }
             setOnClickListener {
                 val raw = etHost.text.toString().trim()
                 if (raw.isNotEmpty()) {
-                    val target = if (raw.startsWith("http")) raw else "http://$raw:$HTTP_SEND_PORT"
-                    startActivity(Intent(this@ShershaShareActivity, MainActivity::class.java).apply {
-                        action = Intent.ACTION_VIEW
-                        data = Uri.parse(target)
-                    })
                     dialog.dismiss()
+                    pullFilesFromSenderHttp(raw)
+                } else {
+                    Toast.makeText(this@ShershaShareActivity, "Enter Sender IP shown on Sender screen", Toast.LENGTH_SHORT).show()
                 }
             }
         })
-        btnRow.addView(Button(this).apply {
-            text = "Keep Listening"
+
+        root.addView(TextView(this).apply {
+            text = "Or scan this QR from PC/iPhone to upload files here:"
+            textSize = 11f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(14), 0, dp(8))
+        })
+        root.addView(ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(165), dp(165))
+            setBackgroundColor(Color.WHITE)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setImageBitmap(generateQrBitmap(uploadUrl, 440))
+        })
+        root.addView(TextView(this).apply {
+            text = uploadUrl
+            textSize = 12f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.parseColor("#22D3EE"))
+            setPadding(0, dp(8), 0, dp(10))
+        })
+
+        root.addView(Button(this).apply {
+            text = "Keep Listening in Background"
             setBackgroundColor(Color.parseColor("#1E293B"))
             setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setOnClickListener { dialog.dismiss() }
         })
-        root.addView(btnRow)
-        dialog.setView(root)
+        dialog.setView(scroll)
         dialog.show()
+    }
+
+    private fun pullFilesFromSenderHttp(rawHost: String) {
+        val baseUrl = when {
+            rawHost.startsWith("http") -> rawHost.trimEnd('/')
+            rawHost.contains(":") -> "http://$rawHost"
+            else -> "http://$rawHost:$HTTP_SEND_PORT"
+        }
+        isTransferCancelled.set(false)
+        ioExecutor.execute {
+            try {
+                val conn = (URL("$baseUrl/manifest.json").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 10000
+                }
+                val jsonStr = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+                val arr = JSONArray(jsonStr)
+                val totalCount = arr.length()
+                if (totalCount == 0) {
+                    mainHandler.post { Toast.makeText(this, "No files queued on sender", Toast.LENGTH_SHORT).show() }
+                    return@execute
+                }
+                val buf = ByteArray(BUFFER_SIZE)
+                for (i in 0 until totalCount) {
+                    if (isTransferCancelled.get()) break
+                    val obj = arr.getJSONObject(i)
+                    val idx = obj.getInt("index")
+                    val name = obj.getString("name")
+                    val mime = obj.optString("mimeType", "application/octet-stream")
+                    val expectedSize = obj.optLong("sizeBytes", 0L)
+                    val fConn = (URL("$baseUrl/file/$idx").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8000
+                        readTimeout = 30000
+                    }
+                    val len = if (fConn.contentLengthLong > 0) fConn.contentLengthLong else expectedSize
+                    val (destOut, savedUri, savedPath) = createDownloadDestination(name, mime)
+                    var received = 0L
+                    val t0 = System.currentTimeMillis()
+                    BufferedInputStream(fConn.inputStream, BUFFER_SIZE).use { ins ->
+                        destOut.use { os ->
+                            while (!isTransferCancelled.get()) {
+                                val n = ins.read(buf)
+                                if (n <= 0) break
+                                os.write(buf, 0, n)
+                                received += n
+                                updateProgressUi(name, i + 1, totalCount, received, len, t0)
+                            }
+                            os.flush()
+                        }
+                    }
+                    fConn.disconnect()
+                    val speed = calcSpeedStr(received, System.currentTimeMillis() - t0)
+                    historyList.add(0, TransferHistoryItem(name, received, "RECEIVED", speed, savedUri, savedPath))
+                    mainHandler.post { renderHistory() }
+                }
+                mainHandler.post {
+                    progressCard.visibility = View.GONE
+                    Toast.makeText(this, "Downloaded $totalCount file(s) to Downloads/ShershaShare!", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    progressCard.visibility = View.GONE
+                    Toast.makeText(this, "Connect failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     private fun startTcpReceiveServer() {
@@ -1350,8 +1659,8 @@ class ShershaShareActivity : AppCompatActivity() {
                 val t0 = System.currentTimeMillis()
                 var received = 0L
                 outStream.use { os ->
-                    while (received < size && !isTransferCancelled.get()) {
-                        val toRead = minOf(buf.size.toLong(), size - received).toInt()
+                    while ((size <= 0L || received < size) && !isTransferCancelled.get()) {
+                        val toRead = if (size > 0L) minOf(buf.size.toLong(), size - received).toInt() else buf.size
                         val n = dis.read(buf, 0, toRead)
                         if (n <= 0) break
                         os.write(buf, 0, n)
@@ -1368,7 +1677,7 @@ class ShershaShareActivity : AppCompatActivity() {
                 progressCard.visibility = View.GONE
                 Toast.makeText(this, "Received $count file(s) in Downloads/ShershaShare!", Toast.LENGTH_LONG).show()
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             mainHandler.post { progressCard.visibility = View.GONE }
         } finally {
             try { sock.close() } catch (_: Throwable) {}
@@ -1457,6 +1766,13 @@ class ShershaShareActivity : AppCompatActivity() {
     private fun resolveItemSize(item: ShareItem): Long {
         if (item.sizeBytes > 0) return item.sizeBytes
         item.filePath?.let { return File(it).length() }
+        item.uri?.let { uri ->
+            try {
+                contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                    if (afd.length > 0) return afd.length
+                }
+            } catch (_: Throwable) {}
+        }
         return 0L
     }
 
@@ -1465,7 +1781,11 @@ class ShershaShareActivity : AppCompatActivity() {
             val f = File(it)
             if (f.exists()) return BufferedInputStream(FileInputStream(f), BUFFER_SIZE)
         }
-        item.uri?.let { uri -> contentResolver.openInputStream(uri)?.let { ins -> return BufferedInputStream(ins, BUFFER_SIZE) } }
+        item.uri?.let { uri ->
+            contentResolver.openInputStream(uri)?.let { ins ->
+                return BufferedInputStream(ins, BUFFER_SIZE)
+            }
+        }
         return null
     }
 
@@ -1534,7 +1854,103 @@ class ShershaShareActivity : AppCompatActivity() {
         return String.format(Locale.US, "%.1f MB/s", mbps)
     }
 
-    // ==================== NSD RADAR DISCOVERY & REGISTRATION ====================
+    // ==================== UDP BROADCAST BEACON (WIFI + HOTSPOT) ====================
+    private fun startUdpDiscoverySender() {
+        if (isUdpSenderRunning.getAndSet(true)) return
+        ioExecutor.execute {
+            try {
+                val sock = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    soTimeout = 1200
+                    bind(InetSocketAddress(UDP_DISCOVERY_PORT))
+                }
+                udpBeaconSocket = sock
+                val buf = ByteArray(1024)
+                while (isUdpSenderRunning.get() && !sock.isClosed) {
+                    sendUdpPingWithSocket(sock)
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        sock.receive(pkt)
+                        val msg = String(pkt.data, 0, pkt.length, Charsets.UTF_8)
+                        if (msg.startsWith("SHERSHA_RECV|")) {
+                            val parts = msg.split("|")
+                            if (parts.size >= 4) {
+                                val pName = parts[1]
+                                val pHost = pkt.address?.hostAddress ?: parts[2]
+                                val pPort = parts[3].toIntOrNull() ?: TCP_RECV_PORT
+                                addDiscoveredPeer(DiscoveredPeer(pName, pHost, pPort))
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                }
+            } catch (_: Throwable) {
+                isUdpSenderRunning.set(false)
+            }
+        }
+    }
+
+    private fun sendUdpPingOnce() {
+        ioExecutor.execute {
+            val s = udpBeaconSocket
+            if (s != null && !s.isClosed) {
+                sendUdpPingWithSocket(s)
+            }
+        }
+    }
+
+    private fun sendUdpPingWithSocket(sock: DatagramSocket) {
+        val data = "SHERSHA_PING".toByteArray(Charsets.UTF_8)
+        getBroadcastAddresses().forEach { addr ->
+            try {
+                sock.send(DatagramPacket(data, data.size, addr, UDP_DISCOVERY_PORT))
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun startUdpBeaconReceiver() {
+        if (isUdpReceiverRunning.getAndSet(true)) return
+        ioExecutor.execute {
+            try {
+                val sock = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    soTimeout = 1400
+                    bind(InetSocketAddress(UDP_DISCOVERY_PORT))
+                }
+                udpBeaconSocket = sock
+                val buf = ByteArray(512)
+                while (isUdpReceiverRunning.get() && !sock.isClosed) {
+                    val myIp = getLocalIpv4Address() ?: "192.168.43.1"
+                    val msg = "SHERSHA_RECV|${Build.MODEL}|$myIp|$TCP_RECV_PORT|$HTTP_RECV_PORT".toByteArray(Charsets.UTF_8)
+                    getBroadcastAddresses().forEach { addr ->
+                        try { sock.send(DatagramPacket(msg, msg.size, addr, UDP_DISCOVERY_PORT)) } catch (_: Throwable) {}
+                    }
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        sock.receive(pkt)
+                        val text = String(pkt.data, 0, pkt.length, Charsets.UTF_8)
+                        if (text.startsWith("SHERSHA_PING") && pkt.address != null) {
+                            sock.send(DatagramPacket(msg, msg.size, pkt.address, UDP_DISCOVERY_PORT))
+                        }
+                    } catch (_: Throwable) {}
+                }
+            } catch (_: Throwable) {
+                isUdpReceiverRunning.set(false)
+            }
+        }
+    }
+
+    private fun addDiscoveredPeer(peer: DiscoveredPeer) {
+        val myIp = getLocalIpv4Address()
+        if (peer.host == myIp) return
+        if (discoveredPeers.none { it.host == peer.host && it.port == peer.port }) {
+            discoveredPeers.add(peer)
+            mainHandler.post { renderRadarPeers(null) }
+        }
+    }
+
+    // ==================== NSD RADAR DISCOVERY (SERIALIZED RESOLVE) ====================
     private fun startRadarDiscovery() {
         stopRadarDiscovery()
         discoveredPeers.clear()
@@ -1542,17 +1958,8 @@ class ShershaShareActivity : AppCompatActivity() {
             override fun onDiscoveryStarted(regType: String) {}
             override fun onServiceFound(service: NsdServiceInfo) {
                 if (!service.serviceType.contains("_shershashare")) return
-                nsdManager?.resolveService(service, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
-                    override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                        val host = serviceInfo.host?.hostAddress ?: return
-                        val peer = DiscoveredPeer(serviceInfo.serviceName, host, serviceInfo.port)
-                        if (discoveredPeers.none { it.host == peer.host && it.port == peer.port }) {
-                            discoveredPeers.add(peer)
-                            mainHandler.post { renderRadarPeers(null) }
-                        }
-                    }
-                })
+                resolveQueue.offer(service)
+                drainNsdResolveQueue()
             }
             override fun onServiceLost(service: NsdServiceInfo) {}
             override fun onDiscoveryStopped(serviceType: String) {}
@@ -1561,6 +1968,33 @@ class ShershaShareActivity : AppCompatActivity() {
         }
         discoveryListener = listener
         try { nsdManager?.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener) } catch (_: Throwable) {}
+    }
+
+    private fun drainNsdResolveQueue() {
+        if (!isResolvingNsd.compareAndSet(false, true)) return
+        val next = resolveQueue.poll()
+        if (next == null) {
+            isResolvingNsd.set(false)
+            return
+        }
+        try {
+            nsdManager?.resolveService(next, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    isResolvingNsd.set(false)
+                    drainNsdResolveQueue()
+                }
+                override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                    val host = serviceInfo.host?.hostAddress
+                    if (!host.isNullOrBlank()) {
+                        addDiscoveredPeer(DiscoveredPeer(serviceInfo.serviceName, host, serviceInfo.port))
+                    }
+                    isResolvingNsd.set(false)
+                    drainNsdResolveQueue()
+                }
+            })
+        } catch (_: Throwable) {
+            isResolvingNsd.set(false)
+        }
     }
 
     private fun stopRadarDiscovery() {
@@ -1590,7 +2024,7 @@ class ShershaShareActivity : AppCompatActivity() {
         registrationListener = null
     }
 
-    // ==================== UTILITIES ====================
+    // ==================== NETWORK UTILITIES ====================
     private fun getLocalIpv4Address(): String? {
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
@@ -1603,7 +2037,9 @@ class ShershaShareActivity : AppCompatActivity() {
                     val addr = addrs.nextElement()
                     if (addr is Inet4Address && !addr.isLoopbackAddress) {
                         val ip = addr.hostAddress ?: continue
-                        if (intf.name.startsWith("wlan") || intf.name.startsWith("ap") || intf.name.startsWith("swlan")) {
+                        if (intf.name.startsWith("wlan") || intf.name.startsWith("ap") ||
+                            intf.name.startsWith("swlan") || intf.name.startsWith("softap")
+                        ) {
                             return ip
                         }
                         candidates.add(ip)
@@ -1614,6 +2050,28 @@ class ShershaShareActivity : AppCompatActivity() {
         } catch (_: Throwable) {
             return null
         }
+    }
+
+    private fun guessGatewayIp(): String? {
+        val ip = getLocalIpv4Address() ?: return null
+        val parts = ip.split(".")
+        return if (parts.size == 4) "${parts[0]}.${parts[1]}.${parts[2]}.1" else null
+    }
+
+    private fun getBroadcastAddresses(): List<InetAddress> {
+        val out = mutableListOf<InetAddress>()
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                val intf = interfaces.nextElement()
+                if (!intf.isUp || intf.isLoopback) continue
+                for (ia in intf.interfaceAddresses) {
+                    ia.broadcast?.let { out.add(it) }
+                }
+            }
+        } catch (_: Throwable) {}
+        try { out.add(InetAddress.getByName("255.255.255.255")) } catch (_: Throwable) {}
+        return out.distinct()
     }
 
     private fun generateQrBitmap(text: String, size: Int): Bitmap {
@@ -1642,12 +2100,17 @@ class ShershaShareActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        isUdpSenderRunning.set(false)
+        isUdpReceiverRunning.set(false)
         stopRadarDiscovery()
         unregisterRadarReceiver()
+        try { hotspotReservation?.close() } catch (_: Throwable) {}
+        try { udpBeaconSocket?.close() } catch (_: Throwable) {}
         try { httpSendServer?.close() } catch (_: Throwable) {}
         try { tcpRecvServer?.close() } catch (_: Throwable) {}
         try { httpRecvServer?.close() } catch (_: Throwable) {}
         try { if (multicastLock?.isHeld == true) multicastLock?.release() } catch (_: Throwable) {}
+        try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Throwable) {}
         ioExecutor.shutdownNow()
     }
 }
