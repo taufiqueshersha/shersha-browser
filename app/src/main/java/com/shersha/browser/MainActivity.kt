@@ -490,6 +490,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun copyPdfText(text: String) {
+            runOnUiThread {
+                val clean = text.trim()
+                if (clean.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "No text found to copy", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("PDF Text", clean))
+                Toast.makeText(this@MainActivity, "PDF text copied!", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        @JavascriptInterface
         fun saveBase64File(base64Data: String, filename: String, mimeType: String) {
             try {
                 val bytes = android.util.Base64.decode(base64Data, android.util.Base64.DEFAULT)
@@ -1732,28 +1746,108 @@ class MainActivity : AppCompatActivity() {
                         }
                         val pfd = android.os.ParcelFileDescriptor.open(tmpPdf, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
                         val renderer = PdfRenderer(pfd)
+                        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                         val sb = StringBuilder()
-                        sb.append("<html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=5,user-scalable=yes'>")
-                        sb.append("<style>body{margin:0;padding:12px;background:#0F111A;color:#E8ECF4;font-family:sans-serif;text-align:center;} .pg{margin-bottom:14px;} img{width:100%;height:auto;border-radius:6px;box-shadow:0 2px 10px rgba(0,0,0,0.5);background:#fff;} .lbl{font-size:12px;color:#9CA3AF;margin:6px 0;}</style></head><body>")
-                        sb.append("<div style='font-size:15px;font-weight:600;color:#FF5500;margin-bottom:12px;'>" + android.text.TextUtils.htmlEncode(name) + " (" + renderer.pageCount + " pages)</div>")
+                        sb.append("<html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=8,user-scalable=yes'>")
+                        sb.append("<style>")
+                        sb.append("*{box-sizing:border-box;} body{margin:0;padding:12px;background:#090B14;color:#E8ECF4;font-family:sans-serif;}")
+                        sb.append(".hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#13172B;border:1px solid #262D47;border-radius:10px;padding:10px 12px;margin-bottom:14px;position:sticky;top:6px;z-index:20;}")
+                        sb.append(".hdr-title{font-size:14px;font-weight:700;color:#FF7722;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}")
+                        sb.append(".btn{background:#1D4ED8;color:#fff;border:none;border-radius:8px;padding:7px 11px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;}")
+                        sb.append(".btn-sec{background:#1E293B;color:#38BDF8;border:1px solid #334155;}")
+                        sb.append(".pg{margin-bottom:16px;background:#111526;border:1px solid #1E2540;border-radius:10px;padding:8px;}")
+                        sb.append(".pg-bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;}")
+                        sb.append(".lbl{font-size:12px;color:#94A3B8;font-weight:600;}")
+                        sb.append(".pg-wrap{position:relative;width:100%;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.55);}")
+                        sb.append(".pg-wrap img{width:100%;height:auto;display:block;-webkit-user-select:none;user-select:none;}")
+                        sb.append(".ocr-layer{position:absolute;inset:0;z-index:5;}")
+                        sb.append(".ocr-line{position:absolute;color:rgba(0,0,0,0.005);-webkit-user-select:text;user-select:text;line-height:1.05;white-space:pre;overflow:hidden;}")
+                        sb.append(".ocr-line::selection{background:rgba(56,189,248,0.38);color:transparent;}")
+                        sb.append(".txt-box{display:none;margin-top:10px;background:#0B0E1A;border:1px solid #334155;border-radius:8px;padding:10px;color:#E2E8F0;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text;text-align:left;}")
+                        sb.append("</style></head><body>")
+                        sb.append("<div class='hdr'><div class='hdr-title'>" + android.text.TextUtils.htmlEncode(name) + " (" + renderer.pageCount + "p)</div><button class='btn' onclick='copyAllPdf()'>📋 Copy All Text</button></div>")
                         val pageCount = minOf(renderer.pageCount, 60)
+                        val allPagesText = StringBuilder()
                         for (i in 0 until pageCount) {
                             val page = renderer.openPage(i)
-                            val scale = 2.0f
-                            val w = (page.width * scale).toInt().coerceIn(400, 2000)
-                            val h = (page.height * scale).toInt().coerceIn(400, 2800)
+                            val maxDim = 3200f
+                            val fitScale = minOf(3.5f, maxDim / maxOf(page.width, page.height).toFloat())
+                            val w = (page.width * fitScale).toInt().coerceAtLeast(600)
+                            val h = (page.height * fitScale).toInt().coerceAtLeast(600)
                             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                             Canvas(bmp).drawColor(Color.WHITE)
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             page.close()
                             val imgFile = java.io.File(viewDir, "p_${ts}_$i.png")
-                            java.io.FileOutputStream(imgFile).use { fos -> bmp.compress(Bitmap.CompressFormat.PNG, 92, fos) }
+                            java.io.FileOutputStream(imgFile).use { fos -> bmp.compress(Bitmap.CompressFormat.PNG, 100, fos) }
+
+                            val ocrHtml = StringBuilder()
+                            val pagePlain = StringBuilder()
+                            try {
+                                val latch = java.util.concurrent.CountDownLatch(1)
+                                var visionText: com.google.mlkit.vision.text.Text? = null
+                                recognizer.process(InputImage.fromBitmap(bmp, 0))
+                                    .addOnSuccessListener { res ->
+                                        visionText = res
+                                        latch.countDown()
+                                    }
+                                    .addOnFailureListener {
+                                        latch.countDown()
+                                    }
+                                latch.await(4, java.util.concurrent.TimeUnit.SECONDS)
+                                visionText?.textBlocks?.forEach { block ->
+                                    block.lines.forEach { line ->
+                                        val rect = line.boundingBox
+                                        val lineStr = line.text.trim()
+                                        if (rect != null && lineStr.isNotEmpty()) {
+                                            val leftPct = (rect.left.toFloat() * 100f / w).coerceIn(0f, 99f)
+                                            val topPct = (rect.top.toFloat() * 100f / h).coerceIn(0f, 99f)
+                                            val widthPct = (rect.width().toFloat() * 100f / w).coerceIn(1f, 100f - leftPct)
+                                            val heightPct = (rect.height().toFloat() * 100f / h).coerceIn(0.8f, 100f - topPct)
+                                            val estFontPx = maxOf(8f, (rect.height().toFloat() * 340f / w))
+                                            val enc = android.text.TextUtils.htmlEncode(lineStr)
+                                            ocrHtml.append("<span class='ocr-line' style='left:")
+                                                .append(String.format(java.util.Locale.US, "%.2f", leftPct)).append("%;top:")
+                                                .append(String.format(java.util.Locale.US, "%.2f", topPct)).append("%;width:")
+                                                .append(String.format(java.util.Locale.US, "%.2f", widthPct)).append("%;height:")
+                                                .append(String.format(java.util.Locale.US, "%.2f", heightPct)).append("%;font-size:")
+                                                .append(String.format(java.util.Locale.US, "%.1f", estFontPx)).append("px;'>")
+                                                .append(enc).append("</span>")
+                                            pagePlain.append(lineStr).append('
+')
+                                        }
+                                    }
+                                }
+                            } catch (_: Throwable) {}
                             bmp.recycle()
-                            sb.append("<div class='pg'><div class='lbl'>Page ${i + 1}</div><img src='${imgFile.name}'/></div>")
+
+                            val pageTextStr = pagePlain.toString().trim()
+                            if (pageTextStr.isNotEmpty()) {
+                                allPagesText.append("--- Page ${i + 1} ---
+").append(pageTextStr).append("
+
+")
+                            }
+                            sb.append("<div class='pg'>")
+                            sb.append("<div class='pg-bar'><span class='lbl'>Page ${i + 1}</span><div>")
+                            sb.append("<button class='btn btn-sec' style='margin-right:6px;' onclick='toggleTxt($i)'>📝 Select Text</button>")
+                            sb.append("<button class='btn' onclick='copyPage($i)'>📋 Copy</button>")
+                            sb.append("</div></div>")
+                            sb.append("<div class='pg-wrap'><img src='${imgFile.name}'/><div class='ocr-layer'>$ocrHtml</div></div>")
+                            sb.append("<pre id='txt_$i' class='txt-box'>" + android.text.TextUtils.htmlEncode(pageTextStr.ifEmpty { "No selectable text detected on this page." }) + "</pre>")
+                            sb.append("</div>")
                         }
+                        try { recognizer.close() } catch (_: Throwable) {}
                         renderer.close()
                         pfd.close()
-                        sb.append("</body></html>")
+                        sb.append("<script>")
+                        sb.append("function toggleTxt(i){var e=document.getElementById('txt_'+i);if(e)e.style.display=(e.style.display==='block'?'none':'block');}")
+                        sb.append("function copyPage(i){var e=document.getElementById('txt_'+i);var t=e?e.innerText:'';if(window.ShershaVideoBridge&&ShershaVideoBridge.copyPdfText){ShershaVideoBridge.copyPdfText(t);}else if(navigator.clipboard){navigator.clipboard.writeText(t);}}")
+                        sb.append("function copyAllPdf(){var all=[];document.querySelectorAll('.txt-box').forEach(function(e,idx){if(e.innerText&&e.innerText.indexOf('No selectable text')===-1)all.push('--- Page '+(idx+1)+' ---
+'+e.innerText);});var t=all.join('
+
+');if(window.ShershaVideoBridge&&ShershaVideoBridge.copyPdfText){ShershaVideoBridge.copyPdfText(t);}else if(navigator.clipboard){navigator.clipboard.writeText(t);}}")
+                        sb.append("</script></body></html>")
                         runOnUiThread {
                             tab.webView.loadDataWithBaseURL("file://${viewDir.absolutePath}/", sb.toString(), "text/html", "UTF-8", null)
                         }

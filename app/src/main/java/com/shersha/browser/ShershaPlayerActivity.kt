@@ -291,60 +291,64 @@ class ShershaPlayerActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#090B14"))
         }
 
-        // Header (Animated Logo on Top + Single-Line Shimmer Title Below)
+        // Header (Animated Logo Left + Shimmer Title Right + Action Row Below, Stats Hidden)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(16), dp(14), dp(16), dp(10))
             setBackgroundColor(Color.parseColor("#0D1020"))
+        }
+        val brandRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
         val logo = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
         }
-        loadAnimatedPlayerLogo(logo, dp(22).toFloat())
-        header.addView(logo, LinearLayout.LayoutParams(dp(78), dp(78)))
+        loadAnimatedPlayerLogo(logo, dp(14).toFloat())
+        brandRow.addView(logo, LinearLayout.LayoutParams(dp(50), dp(50)).apply {
+            rightMargin = dp(12)
+        })
 
         val tvTitle = TextView(this).apply {
             text = "Shersha Player"
             setTextColor(Color.WHITE)
-            textSize = 23f
+            textSize = 22f
             setTypeface(Typeface.DEFAULT_BOLD)
             isSingleLine = true
             maxLines = 1
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(2))
+            gravity = Gravity.CENTER_VERTICAL
         }
         startTitleShimmer(tvTitle)
-        header.addView(tvTitle)
+        brandRow.addView(tvTitle, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ))
+        header.addView(brandRow)
 
         tvStats = TextView(this).apply {
-            text = "Scanning videos..."
-            setTextColor(Color.parseColor("#94A3B8"))
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(10))
+            text = ""
+            visibility = View.GONE
         }
         header.addView(tvStats)
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
         }
         btnPinSettings = TextView(this).apply {
             text = "🔑 PIN"
             setTextColor(Color.parseColor("#F59E0B"))
-            textSize = 12f
+            textSize = 11.5f
             setTypeface(Typeface.DEFAULT_BOLD)
             background = pillBg("#1A2038", "#334155", 16)
-            setPadding(dp(12), dp(7), dp(12), dp(7))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener { showSetupOrChangePinDialog() }
         }
         val btnPrivacy = TextView(this).apply {
             text = "🛡"
             setTextColor(Color.parseColor("#38BDF8"))
-            textSize = 14f
+            textSize = 13f
             background = pillBg("#1A2038", "#334155", 16)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(dp(9), dp(5), dp(9), dp(5))
             setOnClickListener {
                 val wv = android.webkit.WebView(this@ShershaPlayerActivity).apply {
                     loadUrl("file:///android_asset/privacy_policy.html")
@@ -356,21 +360,36 @@ class ShershaPlayerActivity : AppCompatActivity() {
                     .show()
             }
         }
+        val btnShare = TextView(this).apply {
+            text = "⚡ Share"
+            setTextColor(Color.parseColor("#38BDF8"))
+            textSize = 11.5f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            background = pillBg("#0F2438", "#0284C7", 16)
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            setOnClickListener {
+                startActivity(Intent(this@ShershaPlayerActivity, ShershaShareActivity::class.java))
+            }
+        }
         actionRow.addView(btnPrivacy, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { rightMargin = dp(8) })
+        ).apply { rightMargin = dp(6) })
 
         actionRow.addView(btnPinSettings, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { rightMargin = dp(8) })
+        ).apply { rightMargin = dp(6) })
+
+        actionRow.addView(btnShare, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = dp(6) })
 
         btnSort = TextView(this).apply {
             text = "⇅ Newest"
             setTextColor(Color.parseColor("#E2E8F0"))
-            textSize = 12f
+            textSize = 11.5f
             setTypeface(Typeface.DEFAULT_BOLD)
             background = pillBg("#1A2038", "#334155", 16)
-            setPadding(dp(12), dp(7), dp(12), dp(7))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener { showSortDialog() }
         }
         actionRow.addView(btnSort)
@@ -378,17 +397,19 @@ class ShershaPlayerActivity : AppCompatActivity() {
         val btnRefresh = TextView(this).apply {
             text = "↻"
             setTextColor(Color.parseColor("#06B6D4"))
-            textSize = 16f
+            textSize = 15f
             setTypeface(Typeface.DEFAULT_BOLD)
             background = pillBg("#1A2038", "#334155", 16)
-            setPadding(dp(12), dp(5), dp(12), dp(5))
+            setPadding(dp(10), dp(4), dp(10), dp(4))
             setOnClickListener { loadVideosAsync() }
         }
         actionRow.addView(btnRefresh, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { leftMargin = dp(8) })
+        ).apply { leftMargin = dp(6) })
 
-        header.addView(actionRow)
+        header.addView(actionRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
         root.addView(header)
 
         // Search Bar
@@ -915,6 +936,19 @@ class ShershaPlayerActivity : AppCompatActivity() {
         }
 
         addRow("▶  Play Video", "#38BDF8") { openVideo(item) }
+        addRow("⚡  Send via Shersha Share", "#06B6D4") {
+            val shareUri = if (item.filePath.isNotBlank() && File(item.filePath).exists()) {
+                Uri.fromFile(File(item.filePath))
+            } else {
+                item.uri
+            }
+            startActivity(Intent(this, ShershaShareActivity::class.java).apply {
+                action = Intent.ACTION_SEND
+                type = "video/*"
+                putExtra(Intent.EXTRA_STREAM, shareUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        }
         addRow("✏️  Rename File") { showRenameDialog(item) }
         if (!item.isVault) {
             addRow("📋  Copy to Folder") { showFolderPickerDialog(item, isMove = false) }
