@@ -327,8 +327,7 @@ class MainActivity : AppCompatActivity() {
         val incomingUri = intent?.data
         val incomingUrl = intent?.dataString
         if (incomingUri != null && (incomingUri.scheme == "content" || incomingUri.scheme == "file")) {
-            if (tabs.isEmpty()) createNewTab(isPrivate = true, initialUrl = null)
-            else switchToTab(currentTabIndex)
+            createNewTab(isPrivate = false, initialUrl = null)
             openLocalMediaUri(incomingUri, intent?.type)
         } else if (tabs.isNotEmpty() && currentTabIndex in tabs.indices) {
             switchToTab(currentTabIndex)
@@ -379,7 +378,7 @@ class MainActivity : AppCompatActivity() {
         val uri = intent.data
         val url = intent.dataString
         if (uri != null && (uri.scheme == "content" || uri.scheme == "file")) {
-            if (tabs.isEmpty()) createNewTab(isPrivate = true, initialUrl = null)
+            createNewTab(isPrivate = false, initialUrl = null)
             openLocalMediaUri(uri, intent.type)
         } else if (!url.isNullOrBlank()) {
             createNewTab(isPrivate = true, initialUrl = url)
@@ -501,6 +500,61 @@ class MainActivity : AppCompatActivity() {
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("PDF Text", clean))
                 Toast.makeText(this@MainActivity, "PDF text copied!", Toast.LENGTH_SHORT).show()
             }
+        }
+
+        @JavascriptInterface
+        fun extractPdfPageText(imgPath: String, pageIdx: Int, copyImmediately: Boolean) {
+            Thread {
+                try {
+                    val file = java.io.File(imgPath)
+                    if (!file.exists()) {
+                        runOnUiThread {
+                            Toast.makeText(this@MainActivity, "Page image not found", Toast.LENGTH_SHORT).show()
+                        }
+                        return@Thread
+                    }
+                    val bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: return@Thread
+                    val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                    recognizer.process(InputImage.fromBitmap(bmp, 0))
+                        .addOnSuccessListener { visionText ->
+                            val out = StringBuilder()
+                            visionText.textBlocks.forEach { block ->
+                                block.lines.forEach { line ->
+                                    val t = line.text.trim()
+                                    if (t.isNotEmpty()) out.append(t).append('\n')
+                                }
+                            }
+                            val resultText = out.toString().trim()
+                            try { recognizer.close() } catch (_: Throwable) {}
+                            bmp.recycle()
+                            runOnUiThread {
+                                if (copyImmediately) {
+                                    if (resultText.isEmpty()) {
+                                        Toast.makeText(this@MainActivity, "No text found on Page ${pageIdx + 1}", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("PDF Page Text", resultText))
+                                        Toast.makeText(this@MainActivity, "Page ${pageIdx + 1} text copied!", Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    val safe = resultText.ifEmpty { "No selectable text detected on this page." }
+                                    val jsText = org.json.JSONObject.quote(safe)
+                                    tabRef.webView.evaluateJavascript(
+                                        "(function(){var e=document.getElementById('txt_${pageIdx}');if(e){e.innerText=$jsText;e.style.display='block';}})();",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                        .addOnFailureListener {
+                            try { recognizer.close() } catch (_: Throwable) {}
+                            bmp.recycle()
+                            runOnUiThread {
+                                Toast.makeText(this@MainActivity, "Could not read text on Page ${pageIdx + 1}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                } catch (_: Throwable) {}
+            }.start()
         }
 
         @JavascriptInterface
@@ -738,7 +792,7 @@ class MainActivity : AppCompatActivity() {
                     view?.loadUrl(targetUrl)
                     return true
                 }
-                if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
+                if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://") && !targetUrl.startsWith("file://")) {
                     return true
                 }
                 return false
@@ -1094,6 +1148,10 @@ class MainActivity : AppCompatActivity() {
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = true
             allowContentAccess = true
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = true
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
@@ -1724,9 +1782,20 @@ class MainActivity : AppCompatActivity() {
             startActivity(vp)
             return
         }
-        val tab = currentTab() ?: return
+        // Always switch to a clean WebView tab so PDF is never hidden behind GeckoView
+        val cur = currentTab()
+        val tab = if (cur == null || cur.isGeckoMode || (!cur.isHome && cur.url.startsWith("http"))) {
+            createNewTab(isPrivate = false, initialUrl = null)
+            currentTab() ?: return
+        } else {
+            cur
+        }
         tab.isHome = false
+        tab.isGeckoMode = false
+        tab.geckoView?.visibility = View.GONE
         binding.homeDashboard.visibility = View.GONE
+        tab.webView.visibility = View.VISIBLE
+        tab.webView.bringToFront()
 
         tab.title = name
         tab.url = name
@@ -1744,34 +1813,33 @@ class MainActivity : AppCompatActivity() {
                         contentResolver.openInputStream(uri)?.use { inp ->
                             java.io.FileOutputStream(tmpPdf).use { fos -> inp.copyTo(fos) }
                         }
+                        if (!tmpPdf.exists() || tmpPdf.length() == 0L) {
+                            throw java.io.IOException("PDF file is empty or unreadable")
+                        }
                         val pfd = android.os.ParcelFileDescriptor.open(tmpPdf, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
                         val renderer = PdfRenderer(pfd)
-                        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                         val sb = StringBuilder()
-                        sb.append("<html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=8,user-scalable=yes'>")
+                        sb.append("<!DOCTYPE html><html><head><meta charset='UTF-8'>")
+                        sb.append("<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=8,user-scalable=yes'>")
                         sb.append("<style>")
-                        sb.append("*{box-sizing:border-box;} body{margin:0;padding:12px;background:#090B14;color:#E8ECF4;font-family:sans-serif;}")
-                        sb.append(".hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#13172B;border:1px solid #262D47;border-radius:10px;padding:10px 12px;margin-bottom:14px;position:sticky;top:6px;z-index:20;}")
-                        sb.append(".hdr-title{font-size:14px;font-weight:700;color:#FF7722;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}")
-                        sb.append(".btn{background:#1D4ED8;color:#fff;border:none;border-radius:8px;padding:7px 11px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;}")
+                        sb.append("*{box-sizing:border-box;} body{margin:0;padding:10px;background:#090B14;color:#E8ECF4;font-family:sans-serif;}")
+                        sb.append(".hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#13172B;border:1px solid #262D47;border-radius:10px;padding:10px 12px;margin-bottom:12px;position:sticky;top:4px;z-index:20;}")
+                        sb.append(".hdr-title{font-size:13px;font-weight:700;color:#FF7722;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}")
+                        sb.append(".btn{background:#1D4ED8;color:#fff;border:none;border-radius:8px;padding:7px 10px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;}")
                         sb.append(".btn-sec{background:#1E293B;color:#38BDF8;border:1px solid #334155;}")
-                        sb.append(".pg{margin-bottom:16px;background:#111526;border:1px solid #1E2540;border-radius:10px;padding:8px;}")
-                        sb.append(".pg-bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:8px;}")
+                        sb.append(".pg{margin-bottom:14px;background:#111526;border:1px solid #1E2540;border-radius:10px;padding:8px;}")
+                        sb.append(".pg-bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;gap:6px;}")
                         sb.append(".lbl{font-size:12px;color:#94A3B8;font-weight:600;}")
-                        sb.append(".pg-wrap{position:relative;width:100%;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.55);}")
-                        sb.append(".pg-wrap img{width:100%;height:auto;display:block;-webkit-user-select:none;user-select:none;}")
-                        sb.append(".ocr-layer{position:absolute;inset:0;z-index:5;}")
-                        sb.append(".ocr-line{position:absolute;color:rgba(0,0,0,0.005);-webkit-user-select:text;user-select:text;line-height:1.05;white-space:pre;overflow:hidden;}")
-                        sb.append(".ocr-line::selection{background:rgba(56,189,248,0.38);color:transparent;}")
-                        sb.append(".txt-box{display:none;margin-top:10px;background:#0B0E1A;border:1px solid #334155;border-radius:8px;padding:10px;color:#E2E8F0;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text;text-align:left;}")
+                        sb.append(".pg-wrap{width:100%;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 3px 12px rgba(0,0,0,0.55);}")
+                        sb.append(".pg-wrap img{width:100%;height:auto;display:block;}")
+                        sb.append(".txt-box{display:none;margin-top:8px;background:#0B0E1A;border:1px solid #334155;border-radius:8px;padding:10px;color:#E2E8F0;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text;text-align:left;}")
                         sb.append("</style></head><body>")
-                        sb.append("<div class='hdr'><div class='hdr-title'>" + android.text.TextUtils.htmlEncode(name) + " (" + renderer.pageCount + "p)</div><button class='btn' onclick='copyAllPdf()'>📋 Copy All Text</button></div>")
+                        sb.append("<div class='hdr'><div class='hdr-title'>" + android.text.TextUtils.htmlEncode(name) + " (" + renderer.pageCount + " pages)</div></div>")
                         val pageCount = minOf(renderer.pageCount, 60)
-                        val allPagesText = StringBuilder()
                         for (i in 0 until pageCount) {
                             val page = renderer.openPage(i)
-                            val maxDim = 3200f
-                            val fitScale = minOf(3.5f, maxDim / maxOf(page.width, page.height).toFloat())
+                            val maxDim = 2200f
+                            val fitScale = minOf(2.8f, maxDim / maxOf(page.width, page.height).toFloat())
                             val w = (page.width * fitScale).toInt().coerceAtLeast(600)
                             val h = (page.height * fitScale).toInt().coerceAtLeast(600)
                             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1779,70 +1847,33 @@ class MainActivity : AppCompatActivity() {
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             page.close()
                             val imgFile = java.io.File(viewDir, "p_${ts}_$i.png")
-                            java.io.FileOutputStream(imgFile).use { fos -> bmp.compress(Bitmap.CompressFormat.PNG, 100, fos) }
-
-                            val ocrHtml = StringBuilder()
-                            val pagePlain = StringBuilder()
-                            try {
-                                val latch = java.util.concurrent.CountDownLatch(1)
-                                var visionText: com.google.mlkit.vision.text.Text? = null
-                                recognizer.process(InputImage.fromBitmap(bmp, 0))
-                                    .addOnSuccessListener { res ->
-                                        visionText = res
-                                        latch.countDown()
-                                    }
-                                    .addOnFailureListener {
-                                        latch.countDown()
-                                    }
-                                latch.await(4, java.util.concurrent.TimeUnit.SECONDS)
-                                visionText?.textBlocks?.forEach { block ->
-                                    block.lines.forEach { line ->
-                                        val rect = line.boundingBox
-                                        val lineStr = line.text.trim()
-                                        if (rect != null && lineStr.isNotEmpty()) {
-                                            val leftPct = (rect.left.toFloat() * 100f / w).coerceIn(0f, 99f)
-                                            val topPct = (rect.top.toFloat() * 100f / h).coerceIn(0f, 99f)
-                                            val widthPct = (rect.width().toFloat() * 100f / w).coerceIn(1f, 100f - leftPct)
-                                            val heightPct = (rect.height().toFloat() * 100f / h).coerceIn(0.8f, 100f - topPct)
-                                            val estFontPx = maxOf(8f, (rect.height().toFloat() * 340f / w))
-                                            val enc = android.text.TextUtils.htmlEncode(lineStr)
-                                            ocrHtml.append("<span class='ocr-line' style='left:")
-                                                .append(String.format(java.util.Locale.US, "%.2f", leftPct)).append("%;top:")
-                                                .append(String.format(java.util.Locale.US, "%.2f", topPct)).append("%;width:")
-                                                .append(String.format(java.util.Locale.US, "%.2f", widthPct)).append("%;height:")
-                                                .append(String.format(java.util.Locale.US, "%.2f", heightPct)).append("%;font-size:")
-                                                .append(String.format(java.util.Locale.US, "%.1f", estFontPx)).append("px;'>")
-                                                .append(enc).append("</span>")
-                                            pagePlain.append(lineStr).append('\n')
-                                        }
-                                    }
-                                }
-                            } catch (_: Throwable) {}
+                            java.io.FileOutputStream(imgFile).use { fos -> bmp.compress(Bitmap.CompressFormat.PNG, 95, fos) }
                             bmp.recycle()
-
-                            val pageTextStr = pagePlain.toString().trim()
-                            if (pageTextStr.isNotEmpty()) {
-                                allPagesText.append("--- Page ${i + 1} ---\n").append(pageTextStr).append("\n\n")
-                            }
+                            val safePath = imgFile.absolutePath.replace(Regex("[^a-zA-Z0-9/_.-]"), "")
                             sb.append("<div class='pg'>")
-                            sb.append("<div class='pg-bar'><span class='lbl'>Page ${i + 1}</span><div>")
-                            sb.append("<button class='btn btn-sec' style='margin-right:6px;' onclick='toggleTxt($i)'>📝 Select Text</button>")
-                            sb.append("<button class='btn' onclick='copyPage($i)'>📋 Copy</button>")
+                            sb.append("<div class='pg-bar'><span class='lbl'>Page ${i + 1} / ${renderer.pageCount}</span><div>")
+                            sb.append("<button class='btn btn-sec' style='margin-right:6px;' onclick="readTxt('$safePath',$i,false)">📝 Select Text</button>")
+                            sb.append("<button class='btn' onclick="readTxt('$safePath',$i,true)">📋 Copy</button>")
                             sb.append("</div></div>")
-                            sb.append("<div class='pg-wrap'><img src='${imgFile.name}'/><div class='ocr-layer'>$ocrHtml</div></div>")
-                            sb.append("<pre id='txt_$i' class='txt-box'>" + android.text.TextUtils.htmlEncode(pageTextStr.ifEmpty { "No selectable text detected on this page." }) + "</pre>")
+                            sb.append("<div class='pg-wrap'><img src='${imgFile.name}' alt='Page ${i + 1}'/></div>")
+                            sb.append("<pre id='txt_$i' class='txt-box'></pre>")
                             sb.append("</div>")
                         }
-                        try { recognizer.close() } catch (_: Throwable) {}
                         renderer.close()
                         pfd.close()
                         sb.append("<script>")
-                        sb.append("function toggleTxt(i){var e=document.getElementById('txt_'+i);if(e)e.style.display=(e.style.display==='block'?'none':'block');}")
-                        sb.append("function copyPage(i){var e=document.getElementById('txt_'+i);var t=e?e.innerText:'';if(window.ShershaVideoBridge&&ShershaVideoBridge.copyPdfText){ShershaVideoBridge.copyPdfText(t);}else if(navigator.clipboard){navigator.clipboard.writeText(t);}}")
-                        sb.append("function copyAllPdf(){var all=[];document.querySelectorAll('.txt-box').forEach(function(e,idx){if(e.innerText&&e.innerText.indexOf('No selectable text')===-1)all.push('--- Page '+(idx+1)+' ---\\n'+e.innerText);});var t=all.join('\\n\\n');if(window.ShershaVideoBridge&&ShershaVideoBridge.copyPdfText){ShershaVideoBridge.copyPdfText(t);}else if(navigator.clipboard){navigator.clipboard.writeText(t);}}")
+                        sb.append("function readTxt(p,i,copyNow){var e=document.getElementById('txt_'+i);if(!copyNow&&e&&e.style.display==='block'){e.style.display='none';return;}if(!copyNow&&e){e.innerText='Extracting text...';e.style.display='block';}if(window.ShershaVideoBridge&&ShershaVideoBridge.extractPdfPageText){ShershaVideoBridge.extractPdfPageText(p,i,copyNow);}}")
                         sb.append("</script></body></html>")
+                        val htmlFile = java.io.File(viewDir, "pdf_${ts}.html")
+                        htmlFile.writeText(sb.toString(), Charsets.UTF_8)
                         runOnUiThread {
-                            tab.webView.loadDataWithBaseURL("file://${viewDir.absolutePath}/", sb.toString(), "text/html", "UTF-8", null)
+                            tab.isHome = false
+                            tab.isGeckoMode = false
+                            tab.geckoView?.visibility = View.GONE
+                            binding.homeDashboard.visibility = View.GONE
+                            tab.webView.visibility = View.VISIBLE
+                            tab.webView.bringToFront()
+                            tab.webView.loadUrl("file://${htmlFile.absolutePath}")
                         }
                     }
                     mime.startsWith("image/") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") -> {
@@ -1851,8 +1882,12 @@ class MainActivity : AppCompatActivity() {
                             java.io.FileOutputStream(imgFile).use { fos -> inp.copyTo(fos) }
                         }
                         val html = "<html><head><meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=6,user-scalable=yes'><style>body{margin:0;background:#0F111A;display:flex;justify-content:center;align-items:center;min-height:100vh;}img{max-width:100%;height:auto;}</style></head><body><img src='${imgFile.name}'/></body></html>"
+                        val imgHtmlFile = java.io.File(viewDir, "img_${ts}.html")
+                        imgHtmlFile.writeText(html, Charsets.UTF_8)
                         runOnUiThread {
-                            tab.webView.loadDataWithBaseURL("file://${viewDir.absolutePath}/", html, "text/html", "UTF-8", null)
+                            tab.webView.visibility = View.VISIBLE
+                            tab.webView.bringToFront()
+                            tab.webView.loadUrl("file://${imgHtmlFile.absolutePath}")
                         }
                     }
                     else -> {
