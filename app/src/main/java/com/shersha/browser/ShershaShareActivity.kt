@@ -146,8 +146,10 @@ class ShershaShareActivity : AppCompatActivity() {
         private const val TCP_RECV_PORT = 8990
         private const val HTTP_RECV_PORT = 8991
         private const val UDP_DISCOVERY_PORT = 8992
-        private const val BUFFER_SIZE = 1024 * 1024 // 1 MB zero-copy / chunk size
-        private const val PARALLEL_STREAMS = 6
+        private const val BUFFER_SIZE = 4 * 1024 * 1024 // 4 MB ultra-fast chunk size
+        private const val PARALLEL_STREAMS = 8 // 8-stream BDP saturation for Wi-Fi 6/6E/7
+        private const val SOCKET_BUF_SIZE = 16 * 1024 * 1024 // 16 MB TCP window buffer
+        private const val ZERO_COPY_SLICE = 16L * 1024L * 1024L // 16 MB FileChannel.transferTo slice
         private const val RESUME_PREFS = "shersha_share_resume"
     }
 
@@ -728,6 +730,36 @@ class ShershaShareActivity : AppCompatActivity() {
             }
         }
         mainContainer.addView(tvQueueBadge)
+
+        val turboBadge = TextView(this).apply {
+            val linkInfo = try {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                @Suppress("DEPRECATION")
+                val wi = wm.connectionInfo
+                val spd = if (wi != null && wi.linkSpeed > 0) "${wi.linkSpeed} Mbps Link" else "5/6 GHz Ready"
+                val band = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && wi != null) {
+                    when {
+                        wi.frequency >= 5925 -> "Wi-Fi 6E/7 (6 GHz)"
+                        wi.frequency >= 4900 -> "5 GHz"
+                        wi.frequency >= 2400 -> "2.4 GHz"
+                        else -> "Direct"
+                    }
+                } else "Direct"
+                "$band • $spd"
+            } catch (_: Throwable) { "5/6 GHz Ready" }
+            text = "⚡ 8-Stream Zero-Copy • 16 MB Buffers • $linkInfo"
+            textSize = 11f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.parseColor("#38BDF8"))
+            gravity = Gravity.CENTER
+            background = makeGlassCard("#0EA5E9", "#081426", 14)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        mainContainer.addView(turboBadge)
 
         progressCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1604,7 +1636,8 @@ class ShershaShareActivity : AppCompatActivity() {
     private fun handleHttpSendClient(socket: Socket) {
         try {
             socket.tcpNoDelay = true
-            socket.sendBufferSize = 4 * 1024 * 1024
+            socket.sendBufferSize = SOCKET_BUF_SIZE
+                    try { socket.trafficClass = 0xB8 } catch (_: Throwable) {}
             socket.setPerformancePreferences(0, 1, 2)
             val input = socket.getInputStream().bufferedReader()
             val reqLine = input.readLine() ?: return
@@ -1989,7 +2022,8 @@ class ShershaShareActivity : AppCompatActivity() {
             try {
                 val sock = Socket()
                 sock.tcpNoDelay = true
-                sock.sendBufferSize = 4 * 1024 * 1024
+                sock.sendBufferSize = SOCKET_BUF_SIZE
+                try { sock.trafficClass = 0xB8 } catch (_: Throwable) {}
                 sock.setPerformancePreferences(0, 1, 2)
                 sock.connect(InetSocketAddress(host, port), 8000)
                 val dos = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), BUFFER_SIZE))
@@ -2042,7 +2076,8 @@ class ShershaShareActivity : AppCompatActivity() {
     private fun receiveFilesZeroCopyEncryptedTcp(sock: Socket) {
         try {
             sock.tcpNoDelay = true
-            sock.receiveBufferSize = 4 * 1024 * 1024
+            sock.receiveBufferSize = SOCKET_BUF_SIZE
+                try { sock.trafficClass = 0xB8 } catch (_: Throwable) {}
             sock.setPerformancePreferences(0, 1, 2)
             val dis = DataInputStream(BufferedInputStream(sock.getInputStream(), BUFFER_SIZE))
             val magic = dis.readInt()
@@ -2114,7 +2149,8 @@ class ShershaShareActivity : AppCompatActivity() {
     private fun handleHttpUploadClient(socket: Socket) {
         try {
             socket.tcpNoDelay = true
-            socket.receiveBufferSize = 4 * 1024 * 1024
+            socket.receiveBufferSize = SOCKET_BUF_SIZE
+                try { socket.trafficClass = 0xB8 } catch (_: Throwable) {}
             socket.setPerformancePreferences(0, 1, 2)
             val rawIn = BufferedInputStream(socket.getInputStream(), BUFFER_SIZE)
             val headerBytes = ByteArray(16384)
@@ -2210,7 +2246,7 @@ class ShershaShareActivity : AppCompatActivity() {
                     var pos = startByte
                     var rem = length
                     while (rem > 0 && !isTransferCancelled.get()) {
-                        val transferred = ch.transferTo(pos, minOf(rem, BUFFER_SIZE.toLong()), outCh)
+                        val transferred = ch.transferTo(pos, minOf(rem, ZERO_COPY_SLICE), outCh)
                         if (transferred <= 0) break
                         pos += transferred
                         rem -= transferred
@@ -2257,7 +2293,7 @@ class ShershaShareActivity : AppCompatActivity() {
             FileInputStream(File(fp)).channel.use { ch ->
                 val outCh = Channels.newChannel(out)
                 while (sent < total && !isTransferCancelled.get()) {
-                    val transferred = ch.transferTo(sent, minOf(BUFFER_SIZE.toLong(), total - sent), outCh)
+                    val transferred = ch.transferTo(sent, minOf(ZERO_COPY_SLICE, total - sent), outCh)
                     if (transferred <= 0) break
                     sent += transferred
                     updateProgressUi(item.name, idx, totalCount, sent, total, t0)
@@ -2319,8 +2355,13 @@ class ShershaShareActivity : AppCompatActivity() {
 
     private fun calcSpeedStr(bytes: Long, elapsedMs: Long): String {
         val sec = (elapsedMs / 1000.0).coerceAtLeast(0.1)
-        val mbps = (bytes / (1024.0 * 1024.0)) / sec
-        return String.format(Locale.US, "%.1f MB/s", mbps)
+        val mBps = (bytes / (1024.0 * 1024.0)) / sec
+        val mBitps = (bytes * 8.0 / 1_000_000.0) / sec
+        return if (mBitps >= 1000.0) {
+            String.format(Locale.US, "⚡ %.2f Gbps • %.1f MB/s", mBitps / 1000.0, mBps)
+        } else {
+            String.format(Locale.US, "%.1f MB/s • %.0f Mbps", mBps, mBitps)
+        }
     }
 
     // ==================== UDP BROADCAST BEACON (WIFI + HOTSPOT) ====================
