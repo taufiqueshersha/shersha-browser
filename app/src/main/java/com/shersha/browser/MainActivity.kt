@@ -271,16 +271,38 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            val inner = binding.homeDashboard.getChildAt(0)
-            if (inner is LinearLayout) {
-                inner.addView(themeBtn, 0, LinearLayout.LayoutParams(
+            val helpBtn = TextView(this).apply {
+                tag = "ambition_help_btn"
+                text = "❓ Guide"
+                textSize = 11.5f
+                setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+                setTextColor(Color.parseColor("#38BDF8"))
+                background = AmbitionTheme.makePill("#0284C7", "#660E1326", 40f * dp)
+                setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
+                setOnClickListener { TutorialOverlay.show(this@MainActivity, "browser") }
+            }
+            val topBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                addView(helpBtn, LinearLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (8 * dp).toInt() })
+                addView(themeBtn, LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+            }
+            val inner = binding.homeDashboard.getChildAt(0)
+            if (inner is LinearLayout) {
+                inner.addView(topBar, 0, LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    gravity = android.view.Gravity.END
                     bottomMargin = (6 * dp).toInt()
                 })
             }
+            binding.homeDashboard.postDelayed({ TutorialOverlay.showIfFirstTime(this@MainActivity, "browser") }, 600L)
         }
     }
 

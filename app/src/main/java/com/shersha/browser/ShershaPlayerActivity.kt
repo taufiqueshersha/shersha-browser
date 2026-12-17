@@ -322,7 +322,16 @@ class ShershaPlayerActivity : AppCompatActivity() {
         brandRow.addView(tvTitle, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
         ))
+        val btnPlayerGuide = TextView(this).apply {
+            text = "❓"
+            textSize = 14f
+            background = pillBg("#1A2038", "#0284C7", 16)
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            setOnClickListener { TutorialOverlay.show(this@ShershaPlayerActivity, "player") }
+        }
+        brandRow.addView(btnPlayerGuide)
         header.addView(brandRow)
+        root.postDelayed({ TutorialOverlay.showIfFirstTime(this@ShershaPlayerActivity, "player") }, 500L)
 
         tvStats = TextView(this).apply {
             text = ""

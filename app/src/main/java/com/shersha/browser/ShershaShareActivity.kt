@@ -579,8 +579,32 @@ class ShershaShareActivity : AppCompatActivity() {
                 }
             }
         }
-        header.addView(btnShareTheme)
+        val ssCtrlRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        btnShareTheme.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = dp(8) }
+        val btnShareGuide = TextView(this).apply {
+            text = "❓ Guide"
+            textSize = 11f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.parseColor("#38BDF8"))
+            background = makeGlassCard("#0284C7", "#550E1326", 40)
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            setOnClickListener { TutorialOverlay.show(this@ShershaShareActivity, "share") }
+        }
+        ssCtrlRow.addView(btnShareTheme)
+        ssCtrlRow.addView(btnShareGuide)
+        header.addView(ssCtrlRow)
         mainContainer.addView(header)
+        rootFrame.postDelayed({ TutorialOverlay.showIfFirstTime(this@ShershaShareActivity, "share") }, 500L)
 
         // Hero Send & Receive Buttons
         val heroRow = LinearLayout(this).apply {
