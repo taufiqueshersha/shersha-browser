@@ -62,6 +62,21 @@ object FileDownloader {
         )
     }
 
+    private fun canResumeUri(context: Context, uriStr: String): Boolean {
+        if (uriStr.isBlank()) return false
+        return try {
+            val uri = Uri.parse(uriStr)
+            if (uri.scheme == "file") {
+                val p = uri.path ?: return false
+                java.io.File(p).let { it.exists() && it.canWrite() }
+            } else {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     fun resumeDownload(
         context: Context,
         prefs: PrivacyPrefs,
@@ -78,8 +93,8 @@ object FileDownloader {
             mimeType = record.mimeType,
             userAgent = userAgent,
             referer = record.pageUrl,
-            existingUri = record.uriString,
-            resumeFromBytes = record.bytesDownloaded,
+            existingUri = if (canResumeUri(context, record.uriString)) record.uriString else "",
+            resumeFromBytes = if (canResumeUri(context, record.uriString)) record.bytesDownloaded else 0L,
             audioUrl = record.audioUrl.ifBlank { null }
         )
     }
@@ -418,7 +433,7 @@ object FileDownloader {
                     throw Exception("HTTP $code")
                 }
 
-                val isPartialResume = (code == 206 && resumeFromBytes > 0L && existingUri.isNotBlank())
+                val isPartialResume = (code == 206 && resumeFromBytes > 0L && existingUri.isNotBlank() && canResumeUri(context, existingUri))
                 val (cleanName, resolvedMime) = if (isPartialResume) {
                     initialName to mimeType
                 } else {
@@ -1205,7 +1220,7 @@ object FileDownloader {
         var savedUriString = existingUri
         var outStream: OutputStream? = null
         try {
-            val isResume = (startFrom > 0L && existingUri.isNotBlank())
+            val isResume = (startFrom > 0L && existingUri.isNotBlank() && canResumeUri(context, existingUri))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = context.contentResolver
                 if (isResume) {
