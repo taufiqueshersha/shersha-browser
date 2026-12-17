@@ -514,7 +514,7 @@ class ShershaShareActivity : AppCompatActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = makeGlassCard(AmbitionTheme.getCurrent(this).accent, "#660F1324", 22)
+            background = makeGlassCard(AmbitionTheme.getCurrent(this@ShershaShareActivity).accent, "#660F1324", 22)
             setPadding(dp(16), dp(18), dp(16), dp(18))
         }
         val ivLogo = ImageView(this).apply {

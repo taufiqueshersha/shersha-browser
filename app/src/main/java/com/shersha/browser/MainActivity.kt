@@ -271,27 +271,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            val lp = android.widget.FrameLayout.LayoutParams(
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = android.view.Gravity.TOP or android.view.Gravity.END
-                topMargin = (14 * dp).toInt()
-                marginEnd = (14 * dp).toInt()
-            }
-            if (binding.homeDashboard is android.widget.FrameLayout) {
-                (binding.homeDashboard as android.widget.FrameLayout).addView(themeBtn, lp)
-            } else {
-                val inner = binding.homeDashboard.getChildAt(0)
-                if (inner is LinearLayout) {
-                    inner.addView(themeBtn, 0, LinearLayout.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        gravity = android.view.Gravity.END
-                        bottomMargin = (4 * dp).toInt()
-                    })
-                }
+            val inner = binding.homeDashboard.getChildAt(0)
+            if (inner is LinearLayout) {
+                inner.addView(themeBtn, 0, LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    gravity = android.view.Gravity.END
+                    bottomMargin = (6 * dp).toInt()
+                })
             }
         }
     }
