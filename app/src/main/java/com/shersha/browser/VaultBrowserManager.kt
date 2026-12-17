@@ -332,7 +332,7 @@ object VaultBrowserManager {
                 setPadding(0, d(28), 0, d(28))
             })
         } else {
-            items.forEach { it ->
+            items.forEach { histItem ->
                 val row = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     background = cardBg("#262D47", "#141930", 12 * dp)
@@ -342,25 +342,25 @@ object VaultBrowserManager {
                     ).apply { bottomMargin = d(8) }
                     setOnClickListener {
                         dlg.dismiss()
-                        onOpenUrl(it.url)
+                        onOpenUrl(histItem.url)
                     }
                 }
                 row.addView(TextView(context).apply {
-                    text = it.title
+                    text = histItem.title
                     textSize = 13.5f
                     setTypeface(Typeface.DEFAULT_BOLD)
                     setTextColor(Color.WHITE)
                     maxLines = 1
                 })
                 row.addView(TextView(context).apply {
-                    text = it.url
+                    text = histItem.url
                     textSize = 11f
                     setTextColor(Color.parseColor("#FBBF24"))
                     maxLines = 1
                 })
-                if (it.timeMs > 0L) {
+                if (histItem.timeMs > 0L) {
                     row.addView(TextView(context).apply {
-                        text = fmt.format(Date(it.timeMs))
+                        text = fmt.format(Date(histItem.timeMs))
                         textSize = 10f
                         setTextColor(Color.parseColor("#64748B"))
                     })
