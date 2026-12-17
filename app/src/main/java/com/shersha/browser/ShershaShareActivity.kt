@@ -146,10 +146,17 @@ class ShershaShareActivity : AppCompatActivity() {
         private const val TCP_RECV_PORT = 8990
         private const val HTTP_RECV_PORT = 8991
         private const val UDP_DISCOVERY_PORT = 8992
-        private const val BUFFER_SIZE = 4 * 1024 * 1024 // 4 MB ultra-fast chunk size
-        private const val PARALLEL_STREAMS = 8 // 8-stream BDP saturation for Wi-Fi 6/6E/7
+        private const val BUFFER_SIZE = 2 * 1024 * 1024 // 2 MB chunk (safe 64 MB RAM cap @ 32x Turbo)
+        private const val PARALLEL_STREAMS = 32 // 32x Turbo parallel streams for max Wi-Fi throughput
         private const val SOCKET_BUF_SIZE = 16 * 1024 * 1024 // 16 MB TCP window buffer
         private const val ZERO_COPY_SLICE = 16L * 1024L * 1024L // 16 MB FileChannel.transferTo slice
+
+        init {
+            try {
+                System.setProperty("http.keepAlive", "true")
+                System.setProperty("http.maxConnections", "64")
+            } catch (_: Throwable) {}
+        }
         private const val RESUME_PREFS = "shersha_share_resume"
     }
 
@@ -747,7 +754,7 @@ class ShershaShareActivity : AppCompatActivity() {
                 } else "Direct"
                 "$band • $spd"
             } catch (_: Throwable) { "5/6 GHz Ready" }
-            text = "⚡ 8-Stream Zero-Copy • 16 MB Buffers • $linkInfo"
+            text = "⚡ 32x Turbo Zero-Copy • 16 MB Sockets • $linkInfo"
             textSize = 11f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(Color.parseColor("#38BDF8"))
@@ -1623,7 +1630,7 @@ class ShershaShareActivity : AppCompatActivity() {
             try {
                 val ss = ServerSocket()
                 ss.reuseAddress = true
-                ss.bind(InetSocketAddress(HTTP_SEND_PORT))
+                ss.bind(InetSocketAddress(HTTP_SEND_PORT), 64)
                 httpSendServer = ss
                 while (!ss.isClosed) {
                     val client = ss.accept()
@@ -1877,8 +1884,13 @@ class ShershaShareActivity : AppCompatActivity() {
                             if (doneBitmap.get(cIdx)) minOf(BUFFER_SIZE.toLong(), expectedSize - cIdx.toLong() * BUFFER_SIZE) else 0L
                         })
                         val nextChunkIdx = java.util.concurrent.atomic.AtomicInteger(0)
-                        val latch = CountDownLatch(PARALLEL_STREAMS)
-                        for (sIdx in 0 until PARALLEL_STREAMS) {
+                        val activeStreams = when {
+                            expectedSize >= 32L * 1024L * 1024L -> minOf(PARALLEL_STREAMS, totalChunks)
+                            expectedSize >= 4L * 1024L * 1024L -> minOf(16, totalChunks)
+                            else -> minOf(4, totalChunks)
+                        }.coerceAtLeast(1)
+                        val latch = CountDownLatch(activeStreams)
+                        for (sIdx in 0 until activeStreams) {
                             ioExecutor.execute {
                                 try {
                                     val lBuf = ByteArray(BUFFER_SIZE)
@@ -1891,8 +1903,10 @@ class ShershaShareActivity : AppCompatActivity() {
                                             val cEnd = minOf(expectedSize - 1, cStart + BUFFER_SIZE - 1)
                                             val c = (URL("$baseUrl/file/$idx").openConnection() as HttpURLConnection).apply {
                                                 setRequestProperty("Range", "bytes=$cStart-$cEnd")
+                                                setRequestProperty("Connection", "keep-alive")
+                                                setRequestProperty("Accept-Encoding", "identity")
                                                 connectTimeout = 8000
-                                                readTimeout = 30000
+                                                readTimeout = 25000
                                             }
                                             var offset = cStart
                                             BufferedInputStream(c.inputStream, BUFFER_SIZE).use { ins ->
@@ -1985,7 +1999,7 @@ class ShershaShareActivity : AppCompatActivity() {
             try {
                 val ss = ServerSocket()
                 ss.reuseAddress = true
-                ss.bind(InetSocketAddress(TCP_RECV_PORT))
+                ss.bind(InetSocketAddress(TCP_RECV_PORT), 64)
                 tcpRecvServer = ss
                 while (!ss.isClosed) {
                     val sock = ss.accept()
@@ -2136,7 +2150,7 @@ class ShershaShareActivity : AppCompatActivity() {
             try {
                 val ss = ServerSocket()
                 ss.reuseAddress = true
-                ss.bind(InetSocketAddress(HTTP_RECV_PORT))
+                ss.bind(InetSocketAddress(HTTP_RECV_PORT), 64)
                 httpRecvServer = ss
                 while (!ss.isClosed) {
                     val client = ss.accept()
