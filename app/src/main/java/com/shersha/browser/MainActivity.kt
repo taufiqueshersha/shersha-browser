@@ -614,6 +614,10 @@ class MainActivity : AppCompatActivity() {
         wv.addJavascriptInterface(ShershaVideoBridge(tab), "ShershaVideoBridge")
 
         wv.setOnLongClickListener {
+            val curUrl = wv.url ?: ""
+            if (curUrl.contains("/cache/media_view/pdf_")) {
+                return@setOnLongClickListener false
+            }
             val result = wv.hitTestResult
             when (result.type) {
                 WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
@@ -1830,16 +1834,20 @@ class MainActivity : AppCompatActivity() {
                         sb.append(".pg{margin-bottom:14px;background:#111526;border:1px solid #1E2540;border-radius:10px;padding:8px;}")
                         sb.append(".pg-bar{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;gap:6px;}")
                         sb.append(".lbl{font-size:12px;color:#94A3B8;font-weight:600;}")
-                        sb.append(".pg-wrap{width:100%;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 3px 12px rgba(0,0,0,0.55);}")
+                        sb.append(".pg-wrap{position:relative;width:100%;background:#fff;border-radius:6px;overflow:hidden;box-shadow:0 3px 12px rgba(0,0,0,0.55);}")
+                        sb.append(".ocr-layer{position:absolute;inset:0;z-index:5;}")
+                        sb.append(".ocr-line{position:absolute;color:rgba(0,0,0,0.004);-webkit-user-select:text;user-select:text;line-height:1.0;white-space:pre;overflow:hidden;-webkit-touch-callout:default;}")
+                        sb.append(".ocr-line::selection{background:rgba(56,189,248,0.38);color:transparent;}")
                         sb.append(".pg-wrap img{width:100%;height:auto;display:block;}")
                         sb.append(".txt-box{display:none;margin-top:8px;background:#0B0E1A;border:1px solid #334155;border-radius:8px;padding:10px;color:#E2E8F0;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text;text-align:left;}")
                         sb.append("</style></head><body>")
                         sb.append("<div class='hdr'><div class='hdr-title'>" + android.text.TextUtils.htmlEncode(name) + " (" + renderer.pageCount + " pages)</div></div>")
                         val pageCount = minOf(renderer.pageCount, 60)
+                        val renderedPages = mutableListOf<String>()
                         for (i in 0 until pageCount) {
                             val page = renderer.openPage(i)
-                            val maxDim = 2200f
-                            val fitScale = minOf(2.8f, maxDim / maxOf(page.width, page.height).toFloat())
+                            val maxDim = 2600f
+                            val fitScale = minOf(3.0f, maxDim / maxOf(page.width, page.height).toFloat())
                             val w = (page.width * fitScale).toInt().coerceAtLeast(600)
                             val h = (page.height * fitScale).toInt().coerceAtLeast(600)
                             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -1847,15 +1855,16 @@ class MainActivity : AppCompatActivity() {
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                             page.close()
                             val imgFile = java.io.File(viewDir, "p_${ts}_$i.png")
-                            java.io.FileOutputStream(imgFile).use { fos -> bmp.compress(Bitmap.CompressFormat.PNG, 95, fos) }
+                            java.io.FileOutputStream(imgFile).use { fos -> bmp.compress(Bitmap.CompressFormat.PNG, 100, fos) }
                             bmp.recycle()
+                            renderedPages.add(imgFile.absolutePath)
                             val safePath = imgFile.absolutePath.replace(Regex("[^a-zA-Z0-9/_.-]"), "")
                             sb.append("<div class='pg'>")
                             sb.append("<div class='pg-bar'><span class='lbl'>Page ${i + 1} / ${renderer.pageCount}</span><div>")
                             sb.append("<button class='btn btn-sec' style='margin-right:6px;' onclick=\"readTxt('$safePath',$i,false)\">📝 Select Text</button>")
                             sb.append("<button class='btn' onclick=\"readTxt('$safePath',$i,true)\">📋 Copy</button>")
                             sb.append("</div></div>")
-                            sb.append("<div class='pg-wrap'><img src='${imgFile.name}' alt='Page ${i + 1}'/></div>")
+                            sb.append("<div class='pg-wrap'><img src='${imgFile.name}' alt='Page ${i + 1}'/><div id='ocr_$i' class='ocr-layer'></div></div>")
                             sb.append("<pre id='txt_$i' class='txt-box'></pre>")
                             sb.append("</div>")
                         }
@@ -1874,6 +1883,68 @@ class MainActivity : AppCompatActivity() {
                             tab.webView.visibility = View.VISIBLE
                             tab.webView.bringToFront()
                             tab.webView.loadUrl("file://${htmlFile.absolutePath}")
+                            // Asynchronously inject invisible selectable text overlay over each PDF page
+                            Thread {
+                                try {
+                                    Thread.sleep(700L)
+                                    val rec = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                                    renderedPages.forEachIndexed { idx, imgPath ->
+                                        try {
+                                            val f = java.io.File(imgPath)
+                                            if (!f.exists()) return@forEachIndexed
+                                            val b = android.graphics.BitmapFactory.decodeFile(f.absolutePath) ?: return@forEachIndexed
+                                            val bw = b.width.coerceAtLeast(1)
+                                            val bh = b.height.coerceAtLeast(1)
+                                            val latch = java.util.concurrent.CountDownLatch(1)
+                                            val layerSb = StringBuilder()
+                                            val plainSb = StringBuilder()
+                                            rec.process(InputImage.fromBitmap(b, 0))
+                                                .addOnSuccessListener { vt ->
+                                                    vt.textBlocks.forEach { block ->
+                                                        block.lines.forEach { line ->
+                                                            val r = line.boundingBox
+                                                            val t = line.text.trim()
+                                                            if (r != null && t.isNotEmpty()) {
+                                                                val lPct = (r.left * 100f / bw).coerceIn(0f, 99f)
+                                                                val tPct = (r.top * 100f / bh).coerceIn(0f, 99f)
+                                                                val wPct = (r.width() * 100f / bw).coerceIn(1f, 100f - lPct)
+                                                                val hPct = (r.height() * 100f / bh).coerceIn(0.8f, 100f - tPct)
+                                                                val fPx = maxOf(8f, (r.height() * 340f / bw))
+                                                                val enc = android.text.TextUtils.htmlEncode(t)
+                                                                layerSb.append("<span class='ocr-line' style='left:")
+                                                                    .append(String.format(java.util.Locale.US, "%.2f", lPct)).append("%;top:")
+                                                                    .append(String.format(java.util.Locale.US, "%.2f", tPct)).append("%;width:")
+                                                                    .append(String.format(java.util.Locale.US, "%.2f", wPct)).append("%;height:")
+                                                                    .append(String.format(java.util.Locale.US, "%.2f", hPct)).append("%;font-size:")
+                                                                    .append(String.format(java.util.Locale.US, "%.1f", fPx)).append("px;'>")
+                                                                    .append(enc).append("</span>")
+                                                                plainSb.append(t).append('\n')
+                                                            }
+                                                        }
+                                                    }
+                                                    latch.countDown()
+                                                }
+                                                .addOnFailureListener { latch.countDown() }
+                                            latch.await(6, java.util.concurrent.TimeUnit.SECONDS)
+                                            b.recycle()
+                                            val htmlFrag = layerSb.toString()
+                                            if (htmlFrag.isNotEmpty()) {
+                                                val jsHtml = org.json.JSONObject.quote(htmlFrag)
+                                                val jsPlain = org.json.JSONObject.quote(plainSb.toString().trim())
+                                                runOnUiThread {
+                                                    if (!isFinishing && !isDestroyed && currentTab() == tab) {
+                                                        tab.webView.evaluateJavascript(
+                                                            "(function(){var l=document.getElementById('ocr_$idx');if(l)l.innerHTML=$jsHtml;var p=document.getElementById('txt_$idx');if(p&&!p.innerText)p.innerText=$jsPlain;})();",
+                                                            null
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } catch (_: Throwable) {}
+                                    }
+                                    try { rec.close() } catch (_: Throwable) {}
+                                } catch (_: Throwable) {}
+                            }.start()
                         }
                     }
                     mime.startsWith("image/") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png") || lowerName.endsWith(".webp") -> {
