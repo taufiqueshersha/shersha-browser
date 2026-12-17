@@ -496,10 +496,11 @@ class ShershaShareActivity : AppCompatActivity() {
             else -> "2.4GHz"
         }
         val aware = if (hasAware) "NAN+" else ""
-        return "$band • ${aware}P2P • BLE • 6x Streams • SHA-256"
+        return "$band • ${aware}P2P • BLE • 32x Turbo • SHA-256"
     }
 
     private fun buildMainUi() {
+        AmbitionTheme.apply(this, rootFrame)
         val scroll = ScrollView(this).apply {
             isFillViewport = true
         }
@@ -513,7 +514,7 @@ class ShershaShareActivity : AppCompatActivity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = makeGlassCard("#2D3561", "#0F1324", 22)
+            background = makeGlassCard(AmbitionTheme.getCurrent(this).accent, "#660F1324", 22)
             setPadding(dp(16), dp(18), dp(16), dp(18))
         }
         val ivLogo = ImageView(this).apply {
@@ -559,6 +560,26 @@ class ShershaShareActivity : AppCompatActivity() {
         header.addView(tvTitle)
         header.addView(tvCapabilityBadge)
         header.addView(tvIpBadge)
+        val btnShareTheme = TextView(this).apply {
+            text = "🎨 Change Theme"
+            textSize = 11f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = makeGlassCard(AmbitionTheme.getCurrent(this@ShershaShareActivity).accent, "#550E1326", 40)
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+            setOnClickListener {
+                AmbitionTheme.showThemePicker(this@ShershaShareActivity) { preset ->
+                    AmbitionTheme.apply(this@ShershaShareActivity, rootFrame)
+                    header.background = makeGlassCard(preset.accent, "#660F1324", 22)
+                    background = makeGlassCard(preset.accent, "#550E1326", 40)
+                }
+            }
+        }
+        header.addView(btnShareTheme)
         mainContainer.addView(header)
 
         // Hero Send & Receive Buttons
@@ -592,7 +613,7 @@ class ShershaShareActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
             })
             addView(TextView(this@ShershaShareActivity).apply {
-                text = "Zero-Copy 6x Turbo"
+                text = "32x Turbo Zero-Copy"
                 textSize = 11f
                 setTextColor(Color.parseColor("#E0F2FE"))
                 gravity = Gravity.CENTER

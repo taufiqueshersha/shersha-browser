@@ -253,6 +253,47 @@ class MainActivity : AppCompatActivity() {
         loadAnimatedLogo(binding.ivHomeLogo, 22f * dp)
         startTitleShimmer(binding.tvSplashTitle)
         startTitleShimmer(binding.tvHomeTitle)
+        AmbitionTheme.apply(this, binding.homeDashboard)
+        // Add sleek floating 🎨 Theme button on top-right of Home Screen
+        if (binding.homeDashboard.findViewWithTag<View>("ambition_theme_btn") == null) {
+            val themeBtn = TextView(this).apply {
+                tag = "ambition_theme_btn"
+                text = "🎨 Theme"
+                textSize = 11.5f
+                setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+                setTextColor(Color.WHITE)
+                background = AmbitionTheme.makePill(AmbitionTheme.getCurrent(this@MainActivity).accent, "#660E1326", 40f * dp)
+                setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
+                setOnClickListener {
+                    AmbitionTheme.showThemePicker(this@MainActivity) { preset ->
+                        AmbitionTheme.apply(this@MainActivity, binding.homeDashboard)
+                        background = AmbitionTheme.makePill(preset.accent, "#660E1326", 40f * dp)
+                    }
+                }
+            }
+            val lp = android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = android.view.Gravity.TOP or android.view.Gravity.END
+                topMargin = (14 * dp).toInt()
+                marginEnd = (14 * dp).toInt()
+            }
+            if (binding.homeDashboard is android.widget.FrameLayout) {
+                (binding.homeDashboard as android.widget.FrameLayout).addView(themeBtn, lp)
+            } else {
+                val inner = binding.homeDashboard.getChildAt(0)
+                if (inner is LinearLayout) {
+                    inner.addView(themeBtn, 0, LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        gravity = android.view.Gravity.END
+                        bottomMargin = (4 * dp).toInt()
+                    })
+                }
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

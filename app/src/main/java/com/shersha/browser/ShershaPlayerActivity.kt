@@ -288,14 +288,14 @@ class ShershaPlayerActivity : AppCompatActivity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#090B14"))
         }
+        AmbitionTheme.apply(this, root)
 
         // Header (Animated Logo Left + Shimmer Title Right + Action Row Below, Stats Hidden)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(10))
-            setBackgroundColor(Color.parseColor("#0D1020"))
+            setBackgroundColor(Color.parseColor("#660D1020"))
         }
         val brandRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -371,6 +371,22 @@ class ShershaPlayerActivity : AppCompatActivity() {
                 startActivity(Intent(this@ShershaPlayerActivity, ShershaShareActivity::class.java))
             }
         }
+        val btnTheme = TextView(this).apply {
+            text = "🎨"
+            textSize = 13f
+            background = pillBg("#1A2038", AmbitionTheme.getCurrent(this@ShershaPlayerActivity).accent, 16)
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            setOnClickListener {
+                AmbitionTheme.showThemePicker(this@ShershaPlayerActivity) { preset ->
+                    AmbitionTheme.apply(this@ShershaPlayerActivity, root)
+                    background = pillBg("#1A2038", preset.accent, 16)
+                }
+            }
+        }
+        actionRow.addView(btnTheme, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = dp(6) })
+
         actionRow.addView(btnPrivacy, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { rightMargin = dp(6) })
