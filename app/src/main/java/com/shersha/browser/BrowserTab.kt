@@ -21,5 +21,6 @@ data class BrowserTab(
     var geckoView: GeckoView? = null,
     var geckoSession: GeckoSession? = null,
     var geckoCanGoBack: Boolean = false,
-    var geckoCanGoForward: Boolean = false
+    var geckoCanGoForward: Boolean = false,
+    var isVault: Boolean = false
 )

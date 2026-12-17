@@ -891,7 +891,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     } catch (_: Throwable) {}
                 }
-                if (prefs.shieldsEnabled && !isGovReq && AdBlocker.isBlocked(reqUrl)) {
+                if ((prefs.shieldsEnabled || tab.isVault) && !isGovReq && AdBlocker.isBlocked(reqUrl)) {
                     prefs.totalAdsBlocked++
                     tab.blockedCount++
                     val nowMs = System.currentTimeMillis()
@@ -1075,7 +1075,10 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 binding.swipeRefresh.isRefreshing = false
                 syncAdBlockPassState(triggerExpiryAd = true)
-                if (!url.isNullOrBlank() && !tab.isHome) prefs.addHistory(tab.title, url)
+                if (!url.isNullOrBlank() && !tab.isHome) {
+                        if (tab.isVault) VaultBrowserManager.addHistory(this@MainActivity, tab.title, url)
+                        else prefs.addHistory(tab.title, url)
+                    }
                 if (url?.contains("snapyt.app", ignoreCase = true) == true && !pendingSnapYtUrl.isNullOrBlank()) {
                     val ytTarget = pendingSnapYtUrl!!
                     pendingSnapYtUrl = null
@@ -1690,8 +1693,15 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun createNewTab(isPrivate: Boolean = true, initialUrl: String? = null) {
-        val (_, tab) = createConfiguredWebView(isPrivate)
+    private fun createNewTab(isPrivate: Boolean = true, initialUrl: String? = null, isVault: Boolean = false) {
+        val (_, tab) = createConfiguredWebView(if (isVault) true else isPrivate)
+        tab.isVault = isVault
+        if (isVault) {
+            tab.title = "Vault Tab"
+            tab.webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            tab.webView.settings.setGeolocationEnabled(false)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(tab.webView, false)
+        }
         tab.isHome = initialUrl.isNullOrBlank()
         tabs.add(tab)
         switchToTab(tabs.size - 1)
@@ -1704,6 +1714,17 @@ class MainActivity : AppCompatActivity() {
         if (index !in tabs.indices) return
         currentTabIndex = index
         val tab = tabs[index]
+        if (tab.isVault && !VaultBrowserManager.isUnlocked) {
+            VaultBrowserManager.requireUnlocked(this) {
+                switchToTab(index)
+            }
+            return
+        }
+        if (tab.isVault) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
         (tab.webView.context as? MutableContextWrapper)?.baseContext = this
 
         if (tab.webView.parent == null) {
@@ -2945,7 +2966,7 @@ class MainActivity : AppCompatActivity() {
                             tab.geckoSession?.setActive(true)
                         }
                         if (success && tab.url.startsWith("http") && !tab.isHome) {
-                            prefs.addHistory(tab.title, tab.url)
+                            if (tab.isVault) VaultBrowserManager.addHistory(this, tab.title, tab.url) else prefs.addHistory(tab.title, tab.url)
                         }
                         persistSession()
                     }
@@ -3816,10 +3837,89 @@ class MainActivity : AppCompatActivity() {
         val btnCloseAll = sheetView.findViewById<Button>(R.id.btnCloseAllTabs)
         val btnAddPrivate = sheetView.findViewById<Button>(R.id.btnAddPrivateTab)
         val btnAddNormal = sheetView.findViewById<Button>(R.id.btnAddNormalTab)
+        val btnAddVault = sheetView.findViewById<Button>(R.id.btnAddVaultTab)
 
-        tvTitle.text = "Open Tabs (${tabs.size})"
+        val vaultTabsCount = tabs.count { it.isVault }
+        val visibleCount = if (VaultBrowserManager.isUnlocked) tabs.size else tabs.count { !it.isVault } + if (vaultTabsCount > 0) 1 else 0
+        tvTitle.text = "Open Tabs ($visibleCount)"
+
+        if (vaultTabsCount > 0 && !VaultBrowserManager.isUnlocked) {
+            val lockedCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.bg_tab_card)
+                val dp = resources.displayMetrics.density
+                setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8 * dp).toInt() }
+                addView(TextView(this@MainActivity).apply {
+                    text = "🔒  Locked Vault ($vaultTabsCount hidden tab${if (vaultTabsCount > 1) "s" else ""}) — Tap to Unlock"
+                    textSize = 13.5f
+                    setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+                    setTextColor(Color.parseColor("#FBBF24"))
+                })
+                setOnClickListener {
+                    dialog.dismiss()
+                    VaultBrowserManager.requireUnlocked(this@MainActivity) {
+                        showTabsBottomSheet()
+                    }
+                }
+            }
+            container.addView(lockedCard)
+        } else if (VaultBrowserManager.isUnlocked) {
+            val dp = resources.displayMetrics.density
+            val vaultBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, (10 * dp).toInt())
+            }
+            fun mkMiniBtn(label: String, colorHex: String, onTap: () -> Unit): TextView {
+                return TextView(this).apply {
+                    text = label
+                    textSize = 11f
+                    setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+                    setTextColor(Color.parseColor(colorHex))
+                    background = AmbitionTheme.makePill(colorHex, "#181E36", 20f * dp)
+                    setPadding((10 * dp).toInt(), (5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = (6 * dp).toInt() }
+                    setOnClickListener { onTap() }
+                }
+            }
+            vaultBar.addView(mkMiniBtn("📜 History", "#FBBF24") {
+                dialog.dismiss()
+                VaultBrowserManager.showVaultHistoryDialog(this) { url ->
+                    val existing = tabs.indexOfFirst { it.isVault }
+                    if (existing >= 0) {
+                        switchToTab(existing)
+                        loadInput(url)
+                    } else {
+                        createNewTab(isPrivate = true, initialUrl = url, isVault = true)
+                    }
+                }
+            })
+            vaultBar.addView(mkMiniBtn("🔑 PIN", "#38BDF8") {
+                dialog.dismiss()
+                VaultBrowserManager.showSetPinDialog(this, isChange = true)
+            })
+            vaultBar.addView(mkMiniBtn("🔒 Lock", "#F87171") {
+                VaultBrowserManager.lock()
+                val cur = currentTab()
+                if (cur?.isVault == true) {
+                    val safeIdx = tabs.indexOfFirst { !it.isVault }
+                    if (safeIdx >= 0) switchToTab(safeIdx)
+                    else createNewTab(isPrivate = true)
+                }
+                dialog.dismiss()
+                Toast.makeText(this, "Vault Locked!", Toast.LENGTH_SHORT).show()
+            })
+            container.addView(vaultBar)
+        }
 
         tabs.forEachIndexed { idx, tab ->
+            if (tab.isVault && !VaultBrowserManager.isUnlocked) return@forEachIndexed
             val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
             val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
             val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
@@ -3831,12 +3931,17 @@ class MainActivity : AppCompatActivity() {
                 if (idx == currentTabIndex) R.drawable.bg_tab_card_active else R.drawable.bg_tab_card
             )
             badge.setColorFilter(
-                ContextCompat.getColor(
+                if (tab.isVault) Color.parseColor("#F59E0B")
+                else ContextCompat.getColor(
                     this,
                     if (tab.isPrivate) R.color.accent_purple else R.color.accent_orange
                 )
             )
-            titleTv.text = (if (tab.isPrivate) "[Private] " else "") + tab.title
+            titleTv.text = (when {
+                tab.isVault -> "🔒 [Vault] "
+                tab.isPrivate -> "[Private] "
+                else -> ""
+            }) + tab.title
             urlTv.text = if (tab.isHome || tab.url.isBlank()) "shersha://home" else tab.url
 
             root.setOnClickListener {
@@ -3888,6 +3993,13 @@ class MainActivity : AppCompatActivity() {
         btnAddNormal.setOnClickListener {
             createNewTab(isPrivate = false)
             dialog.dismiss()
+        }
+
+        btnAddVault.setOnClickListener {
+            dialog.dismiss()
+            VaultBrowserManager.requireUnlocked(this) {
+                createNewTab(isPrivate = true, isVault = true)
+            }
         }
 
         dialog.show()
@@ -4950,6 +5062,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         isActivityForeground = false
+        if (tabs.any { it.isVault }) {
+            VaultBrowserManager.lock()
+        }
         prefs.lastLaunchClean = true
         persistSession()
         super.onPause()

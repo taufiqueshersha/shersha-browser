@@ -77,4 +77,15 @@
             android:text="+ Normal Tab"
             android:textColor="#FFFFFF" />
     </LinearLayout>
+
+    <Button
+        android:id="@+id/btnAddVaultTab"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:layout_marginTop="8dp"
+        android:backgroundTint="#F59E0B"
+        android:text="🔒 Locked Vault Tab (Full Private + History Lock)"
+        android:textAllCaps="false"
+        android:textColor="#0B0E1D"
+        android:textStyle="bold" />
 </LinearLayout>
