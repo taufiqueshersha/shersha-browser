@@ -37,8 +37,17 @@ object FileDownloader {
 
     private const val DL_CHANNEL_ID = "shersha_downloads"
     private const val THREAD_COUNT = 16
+    private const val MAX_THREAD_COUNT = 32
+    private const val MIN_MULTI_BYTES = 256L * 1024L // 256 KB+: parallel turbo for all files!
     private const val CHUNK_BUFFER_BYTES = 4 * 1024 * 1024 // 4 MB per thread
     private const val SINGLE_BUFFER_BYTES = 8 * 1024 * 1024 // 8 MB direct stream buffer
+
+    init {
+        try {
+            System.setProperty("http.keepAlive", "true")
+            System.setProperty("http.maxConnections", "64")
+        } catch (_: Throwable) {}
+    }
     private val pauseFlags = ConcurrentHashMap<String, Boolean>()
 
     fun pauseDownload(prefs: PrivacyPrefs, id: String) {
@@ -324,10 +333,14 @@ object FileDownloader {
         rangeHeader: String? = null
     ): HttpURLConnection {
         return (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20000
-            readTimeout = 30000
+            connectTimeout = 10000
+            readTimeout = 20000
             instanceFollowRedirects = true
+            useCaches = false
             setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Connection", "keep-alive")
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("Cache-Control", "no-transform")
             val isGoogleVideo = url.contains("googlevideo.com", ignoreCase = true)
             if (!isGoogleVideo) {
                 if (referer.isNotBlank()) setRequestProperty("Referer", referer)
@@ -427,7 +440,7 @@ object FileDownloader {
                 // Use 8-thread segmented parallel download for new files > 4MB when server supports Range (206 or Accept-Ranges)
                 val supportsRange = (code == 206 || acceptRanges.contains("bytes"))
                 val isGoogleVideo = finalUrl.contains("googlevideo.com", ignoreCase = true)
-                val useMultiThread = (!isGoogleVideo && !isPartialResume && totalBytes > 4L * 1024L * 1024L && supportsRange)
+                val useMultiThread = (!isGoogleVideo && !isPartialResume && totalBytes >= MIN_MULTI_BYTES && supportsRange)
 
                 // Always close probe connection before starting actual download (probe used Range: bytes=0-0)
                 if (!isPartialResume) {
@@ -1361,10 +1374,15 @@ object FileDownloader {
                 channel = raf.channel
             }
 
+            val activeThreads = when {
+                totalBytes >= 32L * 1024L * 1024L -> MAX_THREAD_COUNT
+                totalBytes >= 4L * 1024L * 1024L -> THREAD_COUNT
+                else -> 4
+            }
             val downloadedTotal = AtomicLong(0L)
             val failed = AtomicBoolean(false)
-            val latch = CountDownLatch(THREAD_COUNT)
-            val partSize = totalBytes / THREAD_COUNT
+            val latch = CountDownLatch(activeThreads)
+            val partSize = totalBytes / activeThreads
 
             // Progress monitor thread
             val monitorDone = AtomicBoolean(false)
@@ -1372,7 +1390,7 @@ object FileDownloader {
                 var lastBytes = 0L
                 var lastTime = System.currentTimeMillis()
                 while (!monitorDone.get()) {
-                    try { Thread.sleep(900) } catch (_: Exception) {}
+                    try { Thread.sleep(600) } catch (_: Exception) {}
                     if (monitorDone.get()) break
                     val cur = downloadedTotal.get()
                     val now = System.currentTimeMillis()
@@ -1380,36 +1398,48 @@ object FileDownloader {
                     val speedMb = ((cur - lastBytes) / (1024.0 * 1024.0)) / sec
                     lastBytes = cur
                     lastTime = now
-                    updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, cur, totalBytes, speedMb, "8x Parallel")
+                    updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, cur, totalBytes, speedMb, "${activeThreads}x Turbo")
                 }
             }.start()
 
-            for (i in 0 until THREAD_COUNT) {
+            for (i in 0 until activeThreads) {
                 val start = i * partSize
-                val end = if (i == THREAD_COUNT - 1) totalBytes - 1 else (start + partSize - 1)
+                val end = if (i == activeThreads - 1) totalBytes - 1 else (start + partSize - 1)
                 Thread {
+                    var writePos = start
+                    var segDone = false
+                    var attempt = 0
                     try {
-                        val c = openConn(url, userAgent, referer, "bytes=$start-$end")
-                        if (c.responseCode !in 200..299 && c.responseCode != 206) {
-                            failed.set(true)
-                            return@Thread
-                        }
-                        val inp = BufferedInputStream(c.inputStream, CHUNK_BUFFER_BYTES)
-                        val buf = ByteArray(CHUNK_BUFFER_BYTES)
-                        var writePos = start
-                        while (true) {
-                            if (pauseFlags[dlId] == true || failed.get()) break
-                            val read = inp.read(buf)
-                            if (read == -1) break
-                            val bb = ByteBuffer.wrap(buf, 0, read)
-                            while (bb.hasRemaining()) {
-                                writePos += channel.write(bb, writePos)
+                        while (!segDone && attempt < 3 && pauseFlags[dlId] != true && !failed.get()) {
+                            attempt++
+                            try {
+                                val c = openConn(url, userAgent, referer, "bytes=$writePos-$end")
+                                if (c.responseCode !in 200..299 && c.responseCode != 206) {
+                                    c.disconnect()
+                                    if (attempt >= 3) failed.set(true)
+                                    continue
+                                }
+                                val inp = BufferedInputStream(c.inputStream, CHUNK_BUFFER_BYTES)
+                                val buf = ByteArray(CHUNK_BUFFER_BYTES)
+                                while (true) {
+                                    if (pauseFlags[dlId] == true || failed.get()) break
+                                    val read = inp.read(buf)
+                                    if (read == -1) break
+                                    val bb = ByteBuffer.wrap(buf, 0, read)
+                                    while (bb.hasRemaining()) {
+                                        writePos += channel.write(bb, writePos)
+                                    }
+                                    downloadedTotal.addAndGet(read.toLong())
+                                }
+                                c.disconnect()
+                                if (writePos > end || pauseFlags[dlId] == true || failed.get()) {
+                                    segDone = true
+                                }
+                            } catch (_: Exception) {
+                                if (attempt >= 3) failed.set(true)
+                                else try { Thread.sleep(250L * attempt) } catch (_: Exception) {}
                             }
-                            downloadedTotal.addAndGet(read.toLong())
                         }
-                        c.disconnect()
-                    } catch (_: Exception) {
-                        failed.set(true)
                     } finally {
                         latch.countDown()
                     }
