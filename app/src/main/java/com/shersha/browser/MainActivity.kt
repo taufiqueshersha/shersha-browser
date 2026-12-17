@@ -1715,7 +1715,7 @@ class MainActivity : AppCompatActivity() {
         currentTabIndex = index
         val tab = tabs[index]
         if (tab.isVault && !VaultBrowserManager.isUnlocked) {
-            VaultBrowserManager.requireUnlocked(this) {
+            VaultBrowserManager.requireUnlocked(this@MainActivity) {
                 switchToTab(index)
             }
             return
@@ -2966,7 +2966,7 @@ class MainActivity : AppCompatActivity() {
                             tab.geckoSession?.setActive(true)
                         }
                         if (success && tab.url.startsWith("http") && !tab.isHome) {
-                            if (tab.isVault) VaultBrowserManager.addHistory(this, tab.title, tab.url) else prefs.addHistory(tab.title, tab.url)
+                            if (tab.isVault) VaultBrowserManager.addHistory(this@MainActivity, tab.title, tab.url) else prefs.addHistory(tab.title, tab.url)
                         }
                         persistSession()
                     }
@@ -3890,7 +3890,7 @@ class MainActivity : AppCompatActivity() {
             }
             vaultBar.addView(mkMiniBtn("📜 History", "#FBBF24") {
                 dialog.dismiss()
-                VaultBrowserManager.showVaultHistoryDialog(this) { url ->
+                VaultBrowserManager.showVaultHistoryDialog(this@MainActivity) { url ->
                     val existing = tabs.indexOfFirst { it.isVault }
                     if (existing >= 0) {
                         switchToTab(existing)
@@ -3902,7 +3902,7 @@ class MainActivity : AppCompatActivity() {
             })
             vaultBar.addView(mkMiniBtn("🔑 PIN", "#38BDF8") {
                 dialog.dismiss()
-                VaultBrowserManager.showSetPinDialog(this, isChange = true)
+                VaultBrowserManager.showSetPinDialog(this@MainActivity, isChange = true)
             })
             vaultBar.addView(mkMiniBtn("🔒 Lock", "#F87171") {
                 VaultBrowserManager.lock()
@@ -3997,7 +3997,7 @@ class MainActivity : AppCompatActivity() {
 
         btnAddVault.setOnClickListener {
             dialog.dismiss()
-            VaultBrowserManager.requireUnlocked(this) {
+            VaultBrowserManager.requireUnlocked(this@MainActivity) {
                 createNewTab(isPrivate = true, isVault = true)
             }
         }
