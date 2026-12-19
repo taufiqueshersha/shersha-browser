@@ -1,177 +1,106 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Privacy Policy — Shersha Browser &amp; Shersha Player</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Privacy Policy — Shersha Browser, Player &amp; Share by MD TAUFIQUE</title>
   <style>
-    :root {
-      --bg: #0b0e1a;
-      --card: #13182b;
-      --border: #262f4d;
-      --text: #e2e8f0;
-      --muted: #94a3b8;
-      --accent: #8b5cf6;
-      --cyan: #06b6d4;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.7;
-      padding: 24px 16px 48px;
-    }
-    .container {
-      max-width: 860px;
-      margin: 0 auto;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 32px 28px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
-    }
-    h1 {
-      margin: 0 0 8px;
-      font-size: 1.9rem;
-      color: #ffffff;
-    }
-    .subtitle {
-      color: var(--cyan);
-      font-weight: 600;
-      font-size: 0.95rem;
-      margin-bottom: 24px;
-    }
-    h2 {
-      margin-top: 28px;
-      margin-bottom: 10px;
-      font-size: 1.2rem;
-      color: #ffffff;
-      border-left: 4px solid var(--accent);
-      padding-left: 12px;
-    }
-    p, li {
-      color: var(--text);
-      font-size: 0.97rem;
-    }
-    ul {
-      padding-left: 20px;
-    }
-    li {
-      margin-bottom: 8px;
-    }
-    a {
-      color: var(--cyan);
-      text-decoration: none;
-    }
-    a:hover { text-decoration: underline; }
-    .contact-box {
-      background: #0e1324;
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 18px 20px;
-      margin-top: 14px;
-    }
-    .contact-box p {
-      margin: 6px 0;
-    }
-    .badge {
-      display: inline-block;
-      background: rgba(139, 92, 246, 0.18);
-      border: 1px solid rgba(139, 92, 246, 0.45);
-      color: #ddd6fe;
-      padding: 3px 10px;
-      border-radius: 999px;
-      font-size: 0.82rem;
-      font-weight: 600;
-      margin-bottom: 12px;
-    }
-    footer {
-      margin-top: 32px;
-      padding-top: 16px;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
-      font-size: 0.88rem;
-    }
+    *{box-sizing:border-box;}
+    body{margin:0;padding:24px 16px 48px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.65;color:#E2E8F0;background:radial-gradient(circle at 15% 15%,rgba(124,58,237,.22),transparent 42%),radial-gradient(circle at 85% 30%,rgba(6,182,212,.18),transparent 40%),#070914;}
+    .wrap{max-width:840px;margin:0 auto;}
+    .hero{background:linear-gradient(135deg,rgba(19,24,48,.92),rgba(11,14,29,.95));border:1px solid rgba(168,85,247,.45);border-radius:20px;padding:28px 24px;margin-bottom:20px;box-shadow:0 10px 34px rgba(0,0,0,.45);}
+    .badge{display:inline-block;padding:4px 12px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.6px;color:#C084FC;background:rgba(168,85,247,.16);border:1px solid rgba(168,85,247,.4);margin-bottom:10px;}
+    h1{margin:0 0 8px;font-size:28px;color:#FFFFFF;}
+    .meta{font-size:13px;color:#94A3B8;margin:0;}
+    .card{background:rgba(15,19,36,.9);border:1px solid #262D47;border-radius:16px;padding:20px 22px;margin-bottom:14px;}
+    h2{margin:0 0 8px;font-size:17px;color:#38BDF8;}
+    p,li{font-size:14px;color:#CBD5E1;margin:6px 0;}
+    ul{padding-left:20px;margin:6px 0;}
+    a{color:#22D3EE;text-decoration:none;font-weight:600;}
+    .apps{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:14px;}
+    .app-pill{background:#12172B;border:1px solid #2D3561;border-radius:12px;padding:12px;}
+    .app-pill strong{display:block;color:#FFFFFF;font-size:14px;margin-bottom:3px;}
+    .app-pill span{font-size:12px;color:#94A3B8;}
+    .contact{background:#12172B;border:1px solid rgba(56,189,248,.35);border-radius:12px;padding:14px 16px;margin-top:10px;}
+    .contact p{margin:4px 0;}
+    .footer{text-align:center;font-size:12.5px;color:#64748B;margin-top:24px;}
+    .footer strong{color:#E2E8F0;}
   </style>
 </head>
 <body>
-  <div class="container">
-    <span class="badge">Google Play Store Compliance</span>
-    <h1>Privacy Policy</h1>
-    <div class="subtitle">Shersha Browser &amp; Shersha Player (Package: com.shersha.browser) &bull; Effective Date: December 13, 2026</div>
-
-    <p>
-      <strong>Taufique Shersha</strong> (Proprietor: <strong>MD Taufique</strong>, Udyam Reg: <strong>UDYAM-BR-27-0001619</strong>,
-      GSTIN: <strong>10BWHPT2661L1ZC</strong>) built the <strong>Shersha Browser</strong> and <strong>Shersha Player</strong>
-      Android application as a privacy-focused web browser and offline media player. This Privacy Policy explains how information
-      is handled when you use our application.
-    </p>
-
-    <h2>1. Information Collection and Local Processing</h2>
-    <p>
-      We respect your privacy. <strong>Shersha Browser &amp; Shersha Player do not collect, store, or sell your personal browsing
-      history, bookmarks, passwords, or local media files on our own servers.</strong>
-    </p>
-    <ul>
-      <li><strong>Browsing Data:</strong> Tabs, bookmarks, browsing history, and site preferences are stored locally on your device and can be cleared anytime via <em>Shred All Browsing Data</em> or by enabling <em>Auto-Clear Data on Exit</em>.</li>
-      <li><strong>On-Device OCR:</strong> Auto-Captcha recognition uses Google ML Kit Text Recognition locally on your device. No page screenshots or captcha text are uploaded to our servers.</li>
-      <li><strong>Private Vault &amp; PIN:</strong> Videos you hide in Shersha Player&rsquo;s Private Vault and your Vault PIN are stored strictly in your device&rsquo;s private app storage.</li>
-    </ul>
-
-    <h2>2. App Permissions and How We Use Them</h2>
-    <ul>
-      <li><strong>Internet &amp; Network Access (<code>INTERNET</code>, <code>ACCESS_NETWORK_STATE</code>, <code>ACCESS_WIFI_STATE</code>):</strong> Required to load websites, stream media, and fetch optional app updates.</li>
-      <li><strong>Media &amp; Storage Access (<code>READ_MEDIA_VIDEO</code>, <code>READ_EXTERNAL_STORAGE</code>, <code>WRITE_EXTERNAL_STORAGE</code>, <code>MANAGE_EXTERNAL_STORAGE</code>):</strong> Used to save downloaded files and allow Shersha Player to list your device videos and perform user-initiated actions such as Play, Rename, Copy, Move, Hide to Private Vault, and Permanent Delete.</li>
-      <li><strong>Camera &amp; Microphone (<code>CAMERA</code>, <code>RECORD_AUDIO</code>, <code>MODIFY_AUDIO_SETTINGS</code>):</strong> Used only when you explicitly grant permission to a website (for example, video calls, document capture, or voice input) or use audio boost in the media player.</li>
-      <li><strong>Notifications &amp; Background Playback (<code>POST_NOTIFICATIONS</code>, <code>FOREGROUND_SERVICE</code>, <code>FOREGROUND_SERVICE_MEDIA_PLAYBACK</code>, <code>WAKE_LOCK</code>):</strong> Used to show download progress and background audio/video playback controls.</li>
-    </ul>
-
-    <h2>3. Third-Party Services &amp; Advertising</h2>
-    <p>
-      The app uses third-party libraries that may collect limited device or diagnostic information as governed by their own privacy policies:
-    </p>
-    <ul>
-      <li><strong>Google AdMob:</strong> Used to display advertisements and optional rewarded ads. AdMob may collect your device Advertising ID, IP address, and ad interaction data to serve and measure ads. See <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google Privacy &amp; Terms</a>.</li>
-      <li><strong>Mozilla GeckoView &amp; AndroidX Media3 / FFmpeg:</strong> Used locally on your device for web rendering and audio/video decoding.</li>
-      <li><strong>External Websites:</strong> When you visit third-party websites using Shersha Browser, those websites are governed by their own privacy policies and cookie practices.</li>
-    </ul>
-
-    <h2>4. Data Security &amp; Deletion</h2>
-    <p>
-      Because your browsing data, downloads, and Private Vault files reside on your device, you have full control over them.
-      You can delete browsing data inside the app at any time, delete/unhide media files inside Shersha Player, or uninstall
-      the application to remove all app-private data.
-    </p>
-
-    <h2>5. Children&rsquo;s Privacy</h2>
-    <p>
-      Shersha Browser &amp; Shersha Player are not directed to children under the age of 13. We do not knowingly collect
-      personally identifiable information from children. If you believe a child has provided personal data, please contact us
-      so we can assist promptly.
-    </p>
-
-    <h2>6. Changes to This Privacy Policy</h2>
-    <p>
-      We may update this Privacy Policy from time to time. Any changes will be posted on this page with an updated effective date.
-    </p>
-
-    <h2>7. Contact &amp; Grievance Officer</h2>
-    <p>If you have any questions, legal notices, or privacy requests, please contact us:</p>
-    <div class="contact-box">
-      <p><strong>Developer / Publisher:</strong> Taufique Shersha (Proprietor: MD Taufique)</p>
-      <p><strong>Udyam Registration No.:</strong> UDYAM-BR-27-0001619</p>
-      <p><strong>GSTIN:</strong> 10BWHPT2661L1ZC</p>
-      <p><strong>Support Email:</strong> <a href="mailto:taufiqueshersha@gmail.com">taufiqueshersha@gmail.com</a></p>
-      <p><strong>Legal &amp; Grievance Email:</strong> <a href="mailto:mdtaufiqueofficial@gmail.com">mdtaufiqueofficial@gmail.com</a></p>
-      <p><strong>Contact Number:</strong> <a href="tel:+919264212776">+91 9264212776</a></p>
-      <p><strong>Registered Address:</strong> Ward No 03, Village-Sij Tola, Post-Sadhubeli, Block-Kasba, District Purnia, Bihar 854304, India</p>
+  <div class="wrap">
+    <div class="hero">
+      <span class="badge">OFFICIAL PRIVACY POLICY</span>
+      <h1>Shersha Browser, Player &amp; Share</h1>
+      <p class="meta"><strong>Developer:</strong> MD TAUFIQUE &nbsp;•&nbsp; <strong>Package:</strong> com.shersha.browser &nbsp;•&nbsp; <strong>Effective Date:</strong> December 19, 2026</p>
+      <div class="apps">
+        <div class="app-pill"><strong>Shersha Browser</strong><span>Private browsing, Locked Vault Tab, Turbo Downloader &amp; HD PDF Reader</span></div>
+        <div class="app-pill"><strong>Shersha Player</strong><span>Offline HD video player with PIN-locked Private Vault</span></div>
+        <div class="app-pill"><strong>Shersha Share</strong><span>High-speed offline peer-to-peer encrypted file transfer</span></div>
+      </div>
     </div>
 
-    <footer>
-      &copy; 2026 Taufique Shersha. All rights reserved.
-    </footer>
+    <div class="card">
+      <h2>1. Overview &amp; Privacy Commitment</h2>
+      <p>The Shersha Suite (<strong>Shersha Browser</strong>, <strong>Shersha Player</strong>, and <strong>Shersha Share</strong>), developed and published by <strong>MD TAUFIQUE</strong>, is built with a privacy-first architecture. We do not sell, rent, or trade your personal information, browsing history, media files, or transferred documents.</p>
+    </div>
+
+    <div class="card">
+      <h2>2. Data Stored Locally on Your Device</h2>
+      <ul>
+        <li><strong>Shersha Browser:</strong> Bookmarks, browsing history, open tabs, downloads, Ambition Theme settings, first-run guide state, and temporary PDF viewer cache are stored strictly on your device.</li>
+        <li><strong>Locked Vault Tab:</strong> Vault tabs and separate Vault browsing history are protected on-device with a salted SHA-256 PIN lock, auto-lock when leaving the app, screenshot/screen-recording blocking (<code>FLAG_SECURE</code>), disabled third-party cookies, disabled geolocation, and no-cache loading. Neither your PIN nor Vault history is transmitted to any server.</li>
+        <li><strong>Shersha Player:</strong> Local video folders, playback preferences, and your PIN-protected Private Vault remain solely on your device and are never uploaded externally.</li>
+        <li><strong>Shersha Share:</strong> Selected files, transfer logs, and resume state remain local. Transfers happen directly between devices over local Wi-Fi, Hotspot, or Wi-Fi Direct.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>3. Permissions &amp; Purposes</h2>
+      <ul>
+        <li><strong>Storage / Media Access:</strong> Used to save downloads, open PDFs and documents, list local videos in Shersha Player, and send or receive files in Shersha Share.</li>
+        <li><strong>Camera:</strong> Used only for scanning QR codes in Shersha Share or on websites where you explicitly grant permission.</li>
+        <li><strong>Microphone:</strong> Used only when a website you visit explicitly requests voice or audio input.</li>
+        <li><strong>Location / Nearby Devices / Bluetooth / Wi-Fi:</strong> Used strictly for offline peer discovery (BLE, mDNS, Wi-Fi Direct) in Shersha Share. We do not track, log, or store your GPS location.</li>
+        <li><strong>Notifications:</strong> Used to show download progress, completion alerts, and active file transfer status.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>4. Offline Transfer Security (Shersha Share)</h2>
+      <p>Direct peer-to-peer transfers use local networking with <strong>AES-256-GCM</strong> encryption and per-chunk <strong>SHA-256</strong> integrity verification. Transferred files never pass through cloud servers operated by MD TAUFIQUE.</p>
+    </div>
+
+    <div class="card">
+      <h2>5. Advertising &amp; Third-Party Services (Google AdMob)</h2>
+      <p><strong>Shersha Browser</strong> displays advertisements served by <strong>Google AdMob</strong> to support ongoing development and optional ad-free VIP passes. Google AdMob may automatically collect and process certain technical data — such as Advertising ID, coarse IP-based location, device diagnostics, and ad interaction metrics — as described in <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's Privacy Policy</a> and <a href="https://support.google.com/admob/answer/6128543" target="_blank" rel="noopener">AdMob Data Disclosure</a>. Websites you visit in the browser operate under their own privacy policies.</p>
+    </div>
+
+    <div class="card">
+      <h2>6. Data Retention, Control &amp; Deletion</h2>
+      <p>Because Shersha Suite stores browsing data, downloads, Vault history, and media records locally on your device, you retain full control at all times. You can clear browsing history, tabs, or Vault history inside the app, remove files from Private Vault, or uninstall the app to permanently delete all app-private data. We do not maintain cloud user accounts or remote databases of your browsing activity.</p>
+    </div>
+
+    <div class="card">
+      <h2>7. Children's Privacy</h2>
+      <p>Our applications are not directed to children under 13 and do not knowingly collect personally identifiable information from children. If you believe personal data was inadvertently shared through a third-party service, please contact the developer below.</p>
+    </div>
+
+    <div class="card">
+      <h2>8. Policy Updates, Contact &amp; Grievance Officer</h2>
+      <p>We may update this Privacy Policy whenever new features or regulatory requirements apply. Any updates will be published on this page with a revised effective date.</p>
+      <div class="contact">
+        <p><strong>Developer / Publisher:</strong> Taufique Shersha (Proprietor: MD Taufique)</p>
+        <p><strong>Udyam Registration No.:</strong> UDYAM-BR-27-0001619</p>
+        <p><strong>GSTIN:</strong> 10BWHPT2661L1ZC</p>
+        <p><strong>Support Email:</strong> <a href="mailto:taufiqueshersha@gmail.com">taufiqueshersha@gmail.com</a></p>
+        <p><strong>Legal &amp; Grievance Email:</strong> <a href="mailto:mdtaufiqueofficial@gmail.com">mdtaufiqueofficial@gmail.com</a></p>
+        <p><strong>Contact Number:</strong> <a href="tel:+919264212776">+91 9264212776</a></p>
+        <p><strong>Registered Address:</strong> Ward No 03, Village-Sij Tola, Post-Sadhubeli, Block-Kasba, District Purnia, Bihar 854304, India</p>
+      </div>
+    </div>
+
+    <div class="footer">&copy; 2026 <strong>TAUFIQUE SHERSHA</strong> &nbsp;•&nbsp; Shersha Browser, Shersha Player &amp; Shersha Share. All rights reserved.</div>
   </div>
 </body>
 </html>
