@@ -927,21 +927,26 @@ class MainActivity : AppCompatActivity() {
                 error: android.net.http.SslError?
             ) {
                 val errUrl = error?.url ?: tab.url
-                if (errUrl.contains(".gov.in", true) || errUrl.contains(".nic.in", true)) {
-                    handler?.proceed()
-                    return
-                }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) {
                         handler?.cancel()
                         return@runOnUiThread
                     }
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("SSL Certificate Notice")
-                        .setMessage("Is website ($errUrl) ka SSL certificate verify nahi ho paya. Kya aap phir bhi open karna chahte hain?")
-                        .setPositiveButton("Continue Anyway") { _, _ -> handler?.proceed() }
-                        .setNegativeButton("Cancel") { _, _ -> handler?.cancel() }
-                        .show()
+                    if (BuildConfig.IS_PLAY_STORE) {
+                        handler?.cancel()
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Secure Connection Error")
+                            .setMessage("Is website ($errUrl) ka SSL certificate verify nahi ho paya. Security ke liye connection block kar diya gaya hai.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    } else {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("SSL Certificate Notice")
+                            .setMessage("Is website ($errUrl) ka SSL certificate verify nahi ho paya. Kya aap phir bhi open karna chahte hain?")
+                            .setPositiveButton("Continue Anyway") { _, _ -> handler?.proceed() }
+                            .setNegativeButton("Cancel") { _, _ -> handler?.cancel() }
+                            .show()
+                    }
                 }
             }
 
@@ -1774,7 +1779,7 @@ class MainActivity : AppCompatActivity() {
             gv.bringToFront()
             gv.requestLayout()
             gv.invalidate()
-            try { if (gv.session != tab.geckoSession) gv.setSession(tab.geckoSession!!) } catch (_: Exception) {}
+            try { tab.geckoSession?.let { sess -> if (gv.session != sess) gv.setSession(sess) } } catch (_: Exception) {}
             tab.geckoSession?.setActive(true)
         } else {
             tab.geckoView?.visibility = View.INVISIBLE
@@ -2181,12 +2186,27 @@ class MainActivity : AppCompatActivity() {
                 error: android.net.http.SslError?
             ) {
                 val errUrl = error?.url ?: ""
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("SSL Certificate Notice")
-                    .setMessage("Is website ($errUrl) ka SSL certificate verify nahi ho paya. Kya aap phir bhi open karna chahte hain?")
-                    .setPositiveButton("Continue Anyway") { _, _ -> handler?.proceed() }
-                    .setNegativeButton("Cancel") { _, _ -> handler?.cancel() }
-                    .show()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) {
+                        handler?.cancel()
+                        return@runOnUiThread
+                    }
+                    if (BuildConfig.IS_PLAY_STORE) {
+                        handler?.cancel()
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Secure Connection Error")
+                            .setMessage("Is website ($errUrl) ka SSL certificate verify nahi ho paya. Security ke liye connection block kar diya gaya hai.")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    } else {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("SSL Certificate Notice")
+                            .setMessage("Is website ($errUrl) ka SSL certificate verify nahi ho paya. Kya aap phir bhi open karna chahte hain?")
+                            .setPositiveButton("Continue Anyway") { _, _ -> handler?.proceed() }
+                            .setNegativeButton("Cancel") { _, _ -> handler?.cancel() }
+                            .show()
+                    }
+                }
             }
         }
 
@@ -2393,8 +2413,8 @@ class MainActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 )
             }
-            if (tab.geckoSession != null && existing.session != tab.geckoSession) {
-                existing.setSession(tab.geckoSession!!)
+            tab.geckoSession?.let { sess ->
+                if (existing.session != sess) existing.setSession(sess)
             }
             return existing
         }
@@ -2406,8 +2426,8 @@ class MainActivity : AppCompatActivity() {
             gv,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
-        if (tab.geckoSession != null) {
-            gv.setSession(tab.geckoSession!!)
+        tab.geckoSession?.let { sess ->
+            gv.setSession(sess)
         }
         tab.geckoView = gv
         return gv
@@ -3078,7 +3098,7 @@ class MainActivity : AppCompatActivity() {
             gv.bringToFront()
             gv.requestLayout()
             gv.invalidate()
-            try { if (gv.session != tab.geckoSession) gv.setSession(tab.geckoSession!!) } catch (_: Exception) {}
+            try { tab.geckoSession?.let { sess -> if (gv.session != sess) gv.setSession(sess) } } catch (_: Exception) {}
             tab.geckoSession?.setActive(true)
             gv.post {
                 if (currentTab() == tab && !tab.isHome && tab.isGeckoMode) {
@@ -4064,7 +4084,7 @@ class MainActivity : AppCompatActivity() {
                 val jobName = tab.title.ifBlank { "Shersha_Page" }
                 if (tab.isGeckoMode && tab.geckoSession != null) {
                     Toast.makeText(this, "Generating PDF...", Toast.LENGTH_SHORT).show()
-                    tab.geckoSession!!.saveAsPdf().then(
+                    tab.geckoSession?.saveAsPdf()?.then(
                         GeckoResult.OnValueListener<java.io.InputStream, Void> { pdfStream ->
                             try {
                                 val pdfFile = File(cacheDir, "shersha_print_${System.currentTimeMillis()}.pdf")
