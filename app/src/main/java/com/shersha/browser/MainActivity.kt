@@ -395,7 +395,7 @@ class MainActivity : AppCompatActivity() {
                     val (_, t) = createConfiguredWebView(true)
                     t.isHome = isHome || u.isBlank()
                     t.url = u
-                    t.isGeckoMode = !t.isHome && (u.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault)
+                    t.isGeckoMode = !t.isHome && !isEciPortal(u) && (u.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault)
                     tabs.add(t)
                 }
                 switchToTab(targetIdx)
@@ -1758,6 +1758,7 @@ class MainActivity : AppCompatActivity() {
         }
         try { CookieManager.getInstance().flush() } catch (_: Exception) {}
 
+        if (isEciPortal(tab.url)) { tab.isGeckoMode = false }
         if (tab.isGeckoMode && (tab.geckoSession == null || tab.geckoSession?.isOpen != true) && !tab.isHome && tab.url.startsWith("http")) {
             tab.geckoSession = null
             loadIntoGeckoTab(tab, tab.url, makeVisible = true)
@@ -1773,6 +1774,7 @@ class MainActivity : AppCompatActivity() {
             gv.bringToFront()
             gv.requestLayout()
             gv.invalidate()
+            try { if (gv.session != tab.geckoSession) gv.setSession(tab.geckoSession!!) } catch (_: Exception) {}
             tab.geckoSession?.setActive(true)
         } else {
             tab.geckoView?.visibility = View.INVISIBLE
@@ -2806,7 +2808,7 @@ class MainActivity : AppCompatActivity() {
         "developed", "fields", "marked", "with", "required", "must", "registered", "your",
         "account", "signin", "sign", "close", "tabs", "open", "standard", "private",
         "aboutus", "ushelp", "kalyan", "loginid", "fback", "uidaiv", "repe", "smartpds",
-        "fsa2013", "inid", "cember", "cemberv", "december", "nfsa", "verified", "yojana"
+        "fsa2013", "inid", "cember", "cemberv", "december", "nfsa", "verified", "yojana", "ecinet", "signup", "signup2", "appstore", "getiton", "getit", "googleplay", "playstore", "titon", "requestotp", "citizen", "service", "services", "overseas", "elector", "resident", "updates", "mobile", "email", "epic", "epicno", "donothave", "download", "from"
     )
 
     private fun isValidCaptchaCandidate(s: String): Boolean {
@@ -2835,7 +2837,13 @@ class MainActivity : AppCompatActivity() {
                             .distinct()
                         val normSet = normCandidates.map { it.lowercase() }.toSet()
                         val invOnly = invCandidates.filter { it.lowercase() !in normSet }
-                        val ranked = (invOnly + invCandidates + normCandidates).distinct()
+                        val combined = (invOnly + invCandidates + normCandidates).distinct()
+                        val ranked = combined.sortedByDescending { c ->
+                            val hasDigit = c.any { it.isDigit() }
+                            val hasLetter = c.any { it.isLetter() }
+                            val goodLen = c.length in 5..6
+                            (if (hasDigit && hasLetter) 100 else 0) + (if (goodLen) 20 else 0)
+                        }
                         onResult(ranked)
                     }
                     .addOnFailureListener {
@@ -3070,6 +3078,7 @@ class MainActivity : AppCompatActivity() {
             gv.bringToFront()
             gv.requestLayout()
             gv.invalidate()
+            try { if (gv.session != tab.geckoSession) gv.setSession(tab.geckoSession!!) } catch (_: Exception) {}
             tab.geckoSession?.setActive(true)
             gv.post {
                 if (currentTab() == tab && !tab.isHome && tab.isGeckoMode) {
