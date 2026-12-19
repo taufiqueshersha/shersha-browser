@@ -449,6 +449,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnShields.setOnClickListener { showShieldsBottomSheet() }
+        binding.btnShields.setOnLongClickListener { ShershaFirewall.showFirewallDashboard(this); true }
         binding.btnVpnToggle.setOnClickListener { toggleVpnMode() }
         binding.btnBurnData.setOnClickListener { shredAllData() }
         binding.btnReload.setOnClickListener {
@@ -890,6 +891,10 @@ class MainActivity : AppCompatActivity() {
                             return WebResourceResponse("text/html", "UTF-8", java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
                         }
                     } catch (_: Throwable) {}
+                }
+                ShershaFirewall.checkAndBlockRequest(this@MainActivity, reqUrl, request?.isForMainFrame == true)?.let { fwResp ->
+                    tab.blockedCount++
+                    return fwResp
                 }
                 if ((prefs.shieldsEnabled || tab.isVault) && !isGovReq && AdBlocker.isBlocked(reqUrl)) {
                     prefs.totalAdsBlocked++
@@ -3868,6 +3873,27 @@ class MainActivity : AppCompatActivity() {
             tab?.let { if (!it.isHome) it.webView.reload() }
         }
         swExit.setOnCheckedChangeListener { _, checked -> prefs.clearOnExit = checked }
+
+        if (view is ViewGroup) {
+            val targetParent = (view.getChildAt(0) as? LinearLayout) ?: view
+            val fwBtn = Button(this).apply {
+                text = if (ShershaFirewall.isEnabled(this@MainActivity)) "Open Shersha Firewall (ACTIVE)" else "Open Shersha Firewall (PAUSED)"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#059669"))
+                    cornerRadius = 28f
+                }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(32, 18, 32, 24)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    ShershaFirewall.showFirewallDashboard(this@MainActivity)
+                }
+            }
+            targetParent.addView(fwBtn)
+        }
 
         dialog.show()
     }
