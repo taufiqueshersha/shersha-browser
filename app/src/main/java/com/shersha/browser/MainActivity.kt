@@ -141,6 +141,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var pendingCompressTargetKb: Int = 100
+    private val formCompressPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            ShershaFormTools.compressSelectedUri(this, uri, pendingCompressTargetKb)
+        }
+    }
+
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
@@ -3941,6 +3950,26 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             targetParent.addView(fwBtn)
+            val formBtn = Button(this).apply {
+                text = "Form Tools (Highlight / Draft / Compress)"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#B45309"))
+                    cornerRadius = 28f
+                }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(32, 0, 32, 24)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    ShershaFormTools.showDashboard(this@MainActivity, currentTab(), pendingCompressTargetKb) { kb ->
+                        pendingCompressTargetKb = kb
+                        formCompressPickerLauncher.launch(arrayOf("image/*", "application/pdf"))
+                    }
+                }
+            }
+            targetParent.addView(formBtn)
         }
 
         dialog.show()
@@ -4436,6 +4465,32 @@ class MainActivity : AppCompatActivity() {
         view.findViewById<View>(R.id.menuRowShred).setOnClickListener {
             dialog.dismiss()
             shredAllData()
+        }
+        val menuShredParent = view.findViewById<View>(R.id.menuRowShred)?.parent as? LinearLayout
+        if (menuShredParent != null) {
+            val formToolsBtn = Button(this).apply {
+                text = "Shersha Form Tools (Highlight / Draft / Compress)"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#B45309"))
+                    cornerRadius = 24f
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    setMargins(28, 12, 28, 18)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    ShershaFormTools.showDashboard(this@MainActivity, currentTab(), pendingCompressTargetKb) { kb ->
+                        pendingCompressTargetKb = kb
+                        formCompressPickerLauncher.launch(arrayOf("image/*", "application/pdf"))
+                    }
+                }
+            }
+            menuShredParent.addView(formToolsBtn, 0)
         }
 
         dialog.show()
