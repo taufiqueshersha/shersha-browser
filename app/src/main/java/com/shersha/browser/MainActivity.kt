@@ -3027,7 +3027,7 @@ class MainActivity : AppCompatActivity() {
                     val bodyStream = response.body
                     if (bodyStream != null) {
                         runOnUiThread {
-                            Toast.makeText(this@MainActivity, "16x Ultra Download: $fname", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@MainActivity, "32x Turbo Download: $fname", Toast.LENGTH_SHORT).show()
                         }
                         FileDownloader.saveStreamDownload(
                             context = applicationContext,
@@ -3073,8 +3073,56 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onNewSession(s: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-                    s.loadUri(uri)
-                    return null
+                    val result = GeckoResult<GeckoSession>()
+                    runOnUiThread {
+                        try {
+                            createNewTab(
+                                isPrivate = tab.isPrivate,
+                                initialUrl = null,
+                                isVault = tab.isVault
+                            )
+                            val childTab = currentTab() ?: throw IllegalStateException("No child tab")
+                            childTab.isHome = false
+                            childTab.isGeckoMode = true
+                            childTab.url = if (uri.startsWith("http")) uri else tab.url
+                            val childSettings = GeckoSessionSettings.Builder()
+                                .userAgentMode(
+                                    if (useDesktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                                    else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                                )
+                                .viewportMode(
+                                    if (useDesktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                                    else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+                                )
+                                .allowJavascript(true)
+                                .useTrackingProtection(false)
+                                .build()
+                            val childSession = GeckoSession(childSettings)
+                            childSession.contentDelegate = s.contentDelegate
+                            childSession.navigationDelegate = s.navigationDelegate
+                            childSession.promptDelegate = createGeckoPromptDelegate()
+                            childTab.geckoSession = childSession
+                            val gv = getOrCreateGeckoViewForTab(childTab)
+                            gv.setBackgroundColor(Color.WHITE)
+                            childTab.webView.visibility = View.GONE
+                            gv.visibility = View.VISIBLE
+                            gv.bringToFront()
+                            tabs.forEach { other ->
+                                if (other != childTab) {
+                                    other.webView.visibility = View.INVISIBLE
+                                    other.geckoView?.visibility = View.INVISIBLE
+                                }
+                            }
+                            binding.homeDashboard.visibility = View.GONE
+                            binding.etUrl.setText(childTab.url)
+                            updateHttpsIcon(childTab.url)
+                            result.complete(childSession)
+                        } catch (_: Exception) {
+                            if (uri.startsWith("http")) s.loadUri(uri)
+                            result.complete(null)
+                        }
+                    }
+                    return result
                 }
             }
             session.promptDelegate = createGeckoPromptDelegate()
