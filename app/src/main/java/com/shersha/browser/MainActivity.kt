@@ -1060,7 +1060,12 @@ class MainActivity : AppCompatActivity() {
                 if (!isGovPage && (prefs.desktopMode || isAutoDesktopSite(tab.url))) {
                     view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
                 }
-                if (isAutoDesktopSite(tab.url) || prefs.desktopMode) {
+                if (isEciPortal(tab.url)) {
+                    view?.settings?.userAgentString = mobileUa
+                    if (!tab.isVault && view != null) {
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
+                    }
+                } else if (isAutoDesktopSite(tab.url) || prefs.desktopMode) {
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
                 tab.isMediaPlaying = false
@@ -1101,7 +1106,7 @@ class MainActivity : AppCompatActivity() {
                     if (!isGovSite) {
                         view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
                     }
-                    if (url?.contains("smartpds.nic.in", true) != true) {
+                    if (url?.contains("smartpds.nic.in", true) != true && !isEciPortal(url)) {
                         view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                     }
                 }
@@ -3104,6 +3109,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isEciPortal(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return url.contains("eci.gov.in", ignoreCase = true)
+    }
+
     private fun isAutoDesktopSite(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         return url.contains("serviceonline.bihar.gov.in", ignoreCase = true) ||
@@ -3703,7 +3713,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (url.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault || tab.isGeckoMode) {
+        if (!isEciPortal(url) && (url.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault || tab.isGeckoMode)) {
             loadIntoGeckoTab(tab, url, makeVisible = true)
             return
         }
@@ -3725,8 +3735,14 @@ class MainActivity : AppCompatActivity() {
         val desktopTag2 = if (isAutoDesktopSite(url) || prefs.desktopMode) " • PC Mode" else ""
         binding.tvModeBadge.text = "${if (tab.isPrivate) "Private" else "Standard"}$desktopTag2 • Shields ${if (prefs.shieldsEnabled) "ON" else "OFF"}"
         updateFloatingCaptchaVisibility(tab)
-        val useDesktop = isAutoDesktopSite(url) || prefs.desktopMode
+        val eciSite = isEciPortal(url)
+        val useDesktop = !eciSite && (isAutoDesktopSite(url) || prefs.desktopMode)
         tab.webView.settings.userAgentString = if (useDesktop) desktopUa else mobileUa
+        if (eciSite && !tab.isVault) {
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(tab.webView, true)
+            tab.webView.settings.cacheMode = WebSettings.LOAD_DEFAULT
+        }
         tab.webView.settings.useWideViewPort = true
         tab.webView.settings.loadWithOverviewMode = true
         tab.webView.settings.textZoom = 100
