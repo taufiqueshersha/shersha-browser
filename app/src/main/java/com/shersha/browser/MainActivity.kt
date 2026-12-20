@@ -921,14 +921,32 @@ class MainActivity : AppCompatActivity() {
                     return AdBlocker.emptyResponse()
                 }
 
-                if (VideoDetector.isVideoUrl(reqUrl) && reqUrl != null) {
-                    val cleaned = VideoDetector.cleanStreamUrl(reqUrl)
-                    val quality = VideoDetector.inferQuality(cleaned)
-                    val ext = VideoDetector.inferExt(cleaned)
-                    runOnUiThread {
-                        if (tab.detectedVideos.none { it.url == cleaned }) {
-                            tab.detectedVideos.add(DetectedVideo(cleaned, quality, ext))
-                            updateVideoButtonUi()
+                if (reqUrl != null && (reqUrl.startsWith("http://") || reqUrl.startsWith("https://"))) {
+                    val lowReq = reqUrl.lowercase()
+                    val isStaticSkip = lowReq.contains(".js?") || lowReq.endsWith(".js") ||
+                        lowReq.contains(".css?") || lowReq.endsWith(".css") ||
+                        lowReq.contains(".woff") || lowReq.contains(".ttf") ||
+                        lowReq.contains(".png") || lowReq.contains(".jpg") ||
+                        lowReq.contains(".jpeg") || lowReq.contains(".webp") ||
+                        lowReq.contains(".svg") || lowReq.contains(".gif") ||
+                        lowReq.contains(".ts?") || lowReq.endsWith(".ts") ||
+                        lowReq.contains(".m4s?") || lowReq.endsWith(".m4s")
+                    val hasRangeMedia = !isStaticSkip && request?.requestHeaders?.entries?.any {
+                        it.key.equals("Range", ignoreCase = true) && it.value.startsWith("bytes=")
+                    } == true
+                    val acceptVideo = !isStaticSkip && request?.requestHeaders?.entries?.any {
+                        it.key.equals("Accept", ignoreCase = true) && (it.value.contains("video/") || it.value.contains("audio/"))
+                    } == true
+
+                    if (VideoDetector.isVideoUrl(reqUrl) || hasRangeMedia || acceptVideo) {
+                        val cleaned = VideoDetector.cleanStreamUrl(reqUrl)
+                        val quality = VideoDetector.inferQuality(cleaned)
+                        val ext = VideoDetector.inferExt(cleaned)
+                        runOnUiThread {
+                            if (tab.detectedVideos.none { it.url == cleaned }) {
+                                tab.detectedVideos.add(DetectedVideo(cleaned, quality, ext))
+                                updateVideoButtonUi()
+                            }
                         }
                     }
                 }

@@ -31,10 +31,13 @@ object VideoDetector {
             lower.contains(".m3u8?") ||
             lower.contains(".mp3?") ||
             lower.contains(".m4a?") ||
+            lower.contains("m3u8") && lower.contains("http") ||
+            lower.contains("/hls_playlist") ||
             lower.contains("mime=video") ||
             lower.contains("mime%3dvideo") ||
             lower.contains("mime=audio") ||
-            lower.contains("mime%3daudio")
+            lower.contains("mime%3daudio") ||
+            lower.contains("type=video")
     }
 
     fun isYouTubeWatchUrl(url: String?): Boolean {
@@ -392,41 +395,86 @@ object VideoDetector {
         }
     }
 
-    const val VIDEO_SCAN_JS = "" +
-        "(function(){" +
-        "try{" +
-        "if(window.ytInitialPlayerResponse&&window.ytInitialPlayerResponse.streamingData){" +
-        "  var fmts=window.ytInitialPlayerResponse.streamingData.formats||[];" +
-        "  for(var i=0;i<fmts.length;i++){" +
-        "    if(fmts[i].url&&window.ShershaVideoBridge){" +
-        "      window.ShershaVideoBridge.onVideoFound(fmts[i].url,fmts[i].width||0,fmts[i].height||0);" +
-        "    }" +
-        "  }" +
-        "}" +
-        "function report(v){" +
-        "  if(!v)return;" +
-        "  var s=v.currentSrc||v.src||'';" +
-        "  if(s&&!s.startsWith('blob:')&&window.ShershaVideoBridge){" +
-        "    window.ShershaVideoBridge.onVideoFound(s,v.videoWidth||0,v.videoHeight||0);" +
-        "  }" +
-        "  var sources=v.querySelectorAll('source');" +
-        "  for(var i=0;i<sources.length;i++){" +
-        "    var ss=sources[i].src||'';" +
-        "    if(ss&&!ss.startsWith('blob:')&&window.ShershaVideoBridge){" +
-        "      window.ShershaVideoBridge.onVideoFound(ss,v.videoWidth||0,v.videoHeight||0);" +
-        "    }" +
-        "  }" +
-        "}" +
-        "var vids=document.querySelectorAll('video');" +
-        "for(var i=0;i<vids.length;i++){" +
-        "  report(vids[i]);" +
-        "  if(!vids[i].dataset.shershaHooked){" +
-        "    vids[i].dataset.shershaHooked='1';" +
-        "    vids[i].addEventListener('play',function(){report(this);});" +
-        "    vids[i].addEventListener('loadedmetadata',function(){report(this);});" +
-        "  }" +
-        "}" +
-        "}catch(e){}})();"
+    const val VIDEO_SCAN_JS = "(function(){\n" +
+        "try{\n" +
+        "  var B=window.ShershaVideoBridge;\n" +
+        "  if(!B)return;\n" +
+        "  var MEDIA_RE=/\\.(mp4|webm|mkv|mov|m4v|avi|flv|m3u8|mp3|m4a|aac|ogg|opus)(\\?|#|$)|\\/hls_playlist|mime=video|mime%3dvideo|mime=audio/i;\n" +
+        "  var SKIP_RE=/\\.(ts|m4s|cmfv|cmfa|js|css|png|jpg|jpeg|gif|webp|svg|woff|woff2|ico)(\\?|#|$)/i;\n" +
+        "  function send(u,w,h){\n" +
+        "    try{\n" +
+        "      if(!u||typeof u!=='string')return;\n" +
+        "      if(u.indexOf('blob:')===0||u.indexOf('data:')===0)return;\n" +
+        "      if(u.indexOf('http')!==0){\n" +
+        "        try{u=new URL(u,location.href).href;}catch(e){return;}\n" +
+        "      }\n" +
+        "      if(SKIP_RE.test(u))return;\n" +
+        "      B.onVideoFound(u,w||0,h||0);\n" +
+        "    }catch(e){}\n" +
+        "  }\n" +
+        "  function checkUrl(u){\n" +
+        "    try{\n" +
+        "      if(!u||typeof u!=='string')return;\n" +
+        "      if(SKIP_RE.test(u))return;\n" +
+        "      if(MEDIA_RE.test(u))send(u,0,0);\n" +
+        "    }catch(e){}\n" +
+        "  }\n" +
+        "  function reportEl(el){\n" +
+        "    if(!el)return;\n" +
+        "    var s=el.currentSrc||el.src||'';\n" +
+        "    if(s&&s.indexOf('blob:')!==0)send(s,el.videoWidth||0,el.videoHeight||0);\n" +
+        "    if(el.querySelectorAll){\n" +
+        "      var ss=el.querySelectorAll('source');\n" +
+        "      for(var i=0;i<ss.length;i++){\n" +
+        "        var src=ss[i].src||'';\n" +
+        "        if(src&&src.indexOf('blob:')!==0)send(src,el.videoWidth||0,el.videoHeight||0);\n" +
+        "      }\n" +
+        "    }\n" +
+        "  }\n" +
+        "  function scanDoc(doc){\n" +
+        "    if(!doc||!doc.querySelectorAll)return;\n" +
+        "    var els=doc.querySelectorAll('video,audio');\n" +
+        "    for(var i=0;i<els.length;i++)reportEl(els[i]);\n" +
+        "    var ifr=doc.querySelectorAll('iframe');\n" +
+        "    for(var j=0;j<ifr.length;j++){\n" +
+        "      try{if(ifr[j].contentDocument)scanDoc(ifr[j].contentDocument);}catch(e){}\n" +
+        "    }\n" +
+        "  }\n" +
+        "  if(window.ytInitialPlayerResponse&&window.ytInitialPlayerResponse.streamingData){\n" +
+        "    var fmts=window.ytInitialPlayerResponse.streamingData.formats||[];\n" +
+        "    for(var k=0;k<fmts.length;k++){\n" +
+        "      if(fmts[k].url)send(fmts[k].url,fmts[k].width||0,fmts[k].height||0);\n" +
+        "    }\n" +
+        "  }\n" +
+        "  scanDoc(document);\n" +
+        "  if(!window.__shershaSniffHooked){\n" +
+        "    window.__shershaSniffHooked=true;\n" +
+        "    ['play','playing','loadedmetadata','canplay'].forEach(function(ev){\n" +
+        "      document.addEventListener(ev,function(e){\n" +
+        "        var t=e&&e.target;\n" +
+        "        if(t&&(t.tagName==='VIDEO'||t.tagName==='AUDIO')){reportEl(t);}\n" +
+        "      },true);\n" +
+        "    });\n" +
+        "    if(window.fetch){\n" +
+        "      var origFetch=window.fetch;\n" +
+        "      window.fetch=function(input,init){\n" +
+        "        try{\n" +
+        "          var u=(typeof input==='string')?input:(input&&input.url?input.url:'');\n" +
+        "          checkUrl(u);\n" +
+        "        }catch(e){}\n" +
+        "        return origFetch.apply(this,arguments);\n" +
+        "      };\n" +
+        "    }\n" +
+        "    if(window.XMLHttpRequest&&window.XMLHttpRequest.prototype){\n" +
+        "      var origOpen=window.XMLHttpRequest.prototype.open;\n" +
+        "      window.XMLHttpRequest.prototype.open=function(method,url){\n" +
+        "        try{checkUrl(url);}catch(e){}\n" +
+        "        return origOpen.apply(this,arguments);\n" +
+        "      };\n" +
+        "    }\n" +
+        "    setInterval(function(){scanDoc(document);},2000);\n" +
+        "  }\n" +
+        "}catch(e){}})();\n"
 
     const val BACKGROUND_PLAY_JS = "" +
         "(function(){" +
