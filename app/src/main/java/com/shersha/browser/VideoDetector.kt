@@ -341,22 +341,42 @@ object VideoDetector {
                 return emptyList()
             }
             val lines = body.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            val audioGroups = HashMap<String, String>()
+            val audioGroupDefault = HashSet<String>()
             var defaultAudioUrl: String? = null
             for (line in lines) {
                 if (line.startsWith("#EXT-X-MEDIA") && line.contains("TYPE=AUDIO")) {
                     val uriMatch = Regex("URI=\"([^\"]+)\"").find(line)
                     val rawA = uriMatch?.groupValues?.getOrNull(1)
                     if (!rawA.isNullOrBlank()) {
-                        defaultAudioUrl = try { URL(baseObj, rawA).toString() } catch (_: Exception) { rawA }
+                        val absA = try { URL(baseObj, rawA).toString() } catch (_: Exception) { rawA }
+                        val gid = Regex("GROUP-ID=\"([^\"]+)\"").find(line)?.groupValues?.getOrNull(1)
+                        val isDef = line.contains("DEFAULT=YES", ignoreCase = true)
+                        if (gid != null) {
+                            if (isDef || !audioGroups.containsKey(gid)) {
+                                audioGroups[gid] = absA
+                                if (isDef) audioGroupDefault.add(gid)
+                            }
+                        }
+                        if (defaultAudioUrl == null || isDef) {
+                            defaultAudioUrl = absA
+                        }
                     }
                 }
             }
             var pendingQuality: String? = null
+            var pendingAudioUrl: String? = null
             val seen = HashSet<String>()
             for (line in lines) {
                 if (line.startsWith("#EXT-X-STREAM-INF")) {
                     val resMatch = Regex("RESOLUTION=\\d+x(\\d+)").find(line)
                     val bwMatch = Regex("BANDWIDTH=(\\d+)").find(line)
+                    val audioGroupMatch = Regex("AUDIO=\"([^\"]+)\"").find(line)?.groupValues?.getOrNull(1)
+                    pendingAudioUrl = if (audioGroupMatch != null) {
+                        audioGroups[audioGroupMatch] ?: defaultAudioUrl
+                    } else {
+                        defaultAudioUrl
+                    }
                     val h = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
                     val bwMbps = bwMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.div(1_000_000.0) ?: 0.0
                     val bwTag = if (bwMbps >= 0.2) String.format(java.util.Locale.US, " • %.1f Mbps", bwMbps) else ""
@@ -374,9 +394,10 @@ object VideoDetector {
                     val fullUrl = try { URL(baseObj, line).toString() } catch (_: Exception) { line }
                     val key = "$pendingQuality|$fullUrl"
                     if (seen.add(key)) {
-                        result.add(DetectedVideo(fullUrl, pendingQuality, "m3u8", ua, defaultAudioUrl))
+                        result.add(DetectedVideo(fullUrl, pendingQuality, "m3u8", ua, pendingAudioUrl))
                     }
                     pendingQuality = null
+                    pendingAudioUrl = null
                 }
             }
         } catch (_: Exception) {

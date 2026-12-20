@@ -670,24 +670,56 @@ object FileDownloader {
         }.start()
     }
 
-    private fun fetchPlaylistSegments(playlistUrl: String, ua: String): Pair<String?, List<String>> {
-        val conn = openConn(playlistUrl, ua, "", null)
-        if (conn.responseCode !in 200..299) throw Exception("HTTP ${conn.responseCode}")
-        val lines = conn.inputStream.bufferedReader().readLines()
+    private data class HlsPlaylistResult(
+        val initUrl: String?,
+        val segs: List<String>,
+        val autoAudioUrl: String? = null
+    )
+
+    private fun fetchPlaylistSegments(
+        playlistUrl: String,
+        ua: String,
+        referer: String = "",
+        depth: Int = 0
+    ): HlsPlaylistResult {
+        val conn = openConn(playlistUrl, ua, referer, null)
+        if (conn.responseCode !in 200..299) {
+            conn.disconnect()
+            throw Exception("HTTP ${conn.responseCode}")
+        }
+        val body = conn.inputStream.bufferedReader().readText()
         conn.disconnect()
-        val baseUrl = playlistUrl.substringBeforeLast("/") + "/"
-        var initUrl: String? = null
-        val segs = mutableListOf<String>()
-        for (line in lines) {
-            val t = line.trim()
-            if (t.startsWith("#EXT-X-MAP")) {
-                val u = Regex("URI=\"([^\"]+)\"").find(t)?.groupValues?.getOrNull(1)
-                if (!u.isNullOrBlank()) initUrl = if (u.startsWith("http")) u else baseUrl + u
-            } else if (t.isNotEmpty() && !t.startsWith("#")) {
-                segs.add(if (t.startsWith("http")) t else baseUrl + t)
+
+        if (Regex("(SAMPLE-AES|cbcs|widevine|fairplay|playready|streamingkeydelivery)", RegexOption.IGNORE_CASE).containsMatchIn(body)) {
+            throw Exception("DRM protected stream cannot be downloaded")
+        }
+
+        // If this is a master playlist, pick best quality variant + matching audio track
+        if (depth < 2 && body.contains("#EXT-X-STREAM-INF")) {
+            val variants = VideoDetector.parseHlsVariants(playlistUrl, ua, referer)
+            val best = variants.firstOrNull()
+            if (best != null && best.url != playlistUrl) {
+                val sub = fetchPlaylistSegments(best.url, ua, referer, depth + 1)
+                return sub.copy(autoAudioUrl = sub.autoAudioUrl ?: best.audioUrl)
             }
         }
-        return initUrl to segs
+
+        val baseObj = URL(playlistUrl)
+        var initUrl: String? = null
+        val segs = mutableListOf<String>()
+        for (rawLine in body.lineSequence()) {
+            val t = rawLine.trim()
+            if (t.startsWith("#EXT-X-MAP")) {
+                val u = Regex("URI=\"([^\"]+)\"").find(t)?.groupValues?.getOrNull(1)
+                if (!u.isNullOrBlank()) {
+                    initUrl = try { URL(baseObj, u).toString() } catch (_: Exception) { u }
+                }
+            } else if (t.isNotEmpty() && !t.startsWith("#")) {
+                val abs = try { URL(baseObj, t).toString() } catch (_: Exception) { t }
+                segs.add(abs)
+            }
+        }
+        return HlsPlaylistResult(initUrl, segs, null)
     }
 
     private fun downloadSegmentsToFile(
@@ -697,6 +729,7 @@ object FileDownloader {
         segs: List<String>,
         outFile: File,
         ua: String,
+        referer: String,
         dlId: String,
         runToken: Long,
         onPartProgress: (Int, Int, Long, Double) -> Unit
@@ -712,7 +745,7 @@ object FileDownloader {
             val initTmp = File(segsDir, "seg_${prefix}_init.tmp")
             if (!initPart.exists() || initPart.length() == 0L) {
                 if (initTmp.exists()) initTmp.delete()
-                val c = openConn(initUrl, ua, "", null)
+                val c = openConn(initUrl, ua, referer, null)
                 if (c.responseCode in 200..299) {
                     FileOutputStream(initTmp).use { fos ->
                         c.inputStream.copyTo(fos)
@@ -728,38 +761,55 @@ object FileDownloader {
             val partFile = File(segsDir, "seg_${prefix}_${i}.part")
             val tmpFile = File(segsDir, "seg_${prefix}_${i}.tmp")
             if (!partFile.exists() || partFile.length() == 0L) {
-                if (tmpFile.exists()) tmpFile.delete()
-                val c = openConn(segs[i], ua, "", null)
-                val code = c.responseCode
-                if (code !in 200..299) {
-                    c.disconnect()
-                    throw Exception("Part ${i + 1} HTTP $code")
-                }
                 var completed = false
-                FileOutputStream(tmpFile).use { fos ->
-                    val inp = BufferedInputStream(c.inputStream, 128 * 1024)
-                    while (true) {
-                        if (isCancelled(dlId, runToken)) {
-                            c.disconnect()
-                            return false
-                        }
-                        val r = inp.read(buf)
-                        if (r == -1) {
-                            completed = true
-                            break
-                        }
-                        fos.write(buf, 0, r)
-                        bytesSince += r
-                        totalBytesWritten += r
-                    }
-                    fos.flush()
-                }
-                c.disconnect()
-                if (completed) {
-                    tmpFile.renameTo(partFile)
-                } else {
+                var lastErr: Exception? = null
+                for (attempt in 1..3) {
+                    if (isCancelled(dlId, runToken)) return false
                     if (tmpFile.exists()) tmpFile.delete()
-                    return false
+                    var segBytes = 0L
+                    try {
+                        val c = openConn(segs[i], ua, referer, null)
+                        val code = c.responseCode
+                        if (code !in 200..299) {
+                            c.disconnect()
+                            throw Exception("Part ${i + 1} HTTP $code")
+                        }
+                        FileOutputStream(tmpFile).use { fos ->
+                            val inp = BufferedInputStream(c.inputStream, 128 * 1024)
+                            while (true) {
+                                if (isCancelled(dlId, runToken)) {
+                                    c.disconnect()
+                                    if (tmpFile.exists()) tmpFile.delete()
+                                    return false
+                                }
+                                val r = inp.read(buf)
+                                if (r == -1) {
+                                    completed = true
+                                    break
+                                }
+                                fos.write(buf, 0, r)
+                                segBytes += r
+                            }
+                            fos.flush()
+                        }
+                        c.disconnect()
+                        if (completed && tmpFile.length() > 0L) {
+                            bytesSince += segBytes
+                            totalBytesWritten += segBytes
+                            tmpFile.renameTo(partFile)
+                            break
+                        } else {
+                            completed = false
+                            if (tmpFile.exists()) tmpFile.delete()
+                        }
+                    } catch (e: Exception) {
+                        lastErr = e
+                        if (tmpFile.exists()) tmpFile.delete()
+                        if (attempt < 3) try { Thread.sleep(250L * attempt) } catch (_: Exception) {}
+                    }
+                }
+                if (!completed) {
+                    throw (lastErr ?: Exception("Part ${i + 1} failed"))
                 }
             } else {
                 totalBytesWritten += partFile.length()
@@ -833,6 +883,45 @@ object FileDownloader {
         return mime == "audio/mp4a-latm"
     }
 
+    private fun isMpegTsFile(file: File): Boolean {
+        return try {
+            if (!file.exists() || file.length() < 377L) return false
+            file.inputStream().use { inp ->
+                val head = ByteArray(377)
+                val n = inp.read(head)
+                n >= 377 && head[0] == 0x47.toByte() && head[188] == 0x47.toByte() && head[376] == 0x47.toByte()
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private class PtsNormalizer(private val defaultStepUs: Long) {
+        var basePts = -1L
+        var ptsOffset = 0L
+        var prevRawPts = -1L
+        var lastWrittenPts = -1L
+
+        fun next(rawPts: Long, sharedBase: Long = -1L): Long {
+            if (rawPts < 0L) {
+                val safe = (lastWrittenPts + defaultStepUs).coerceAtLeast(0L)
+                lastWrittenPts = safe
+                return safe
+            }
+            if (basePts < 0L) {
+                basePts = if (sharedBase >= 0L) sharedBase else rawPts
+            }
+            val normalized = rawPts - basePts
+            if (prevRawPts >= 0L && (rawPts < prevRawPts || (normalized + ptsOffset) <= lastWrittenPts)) {
+                ptsOffset = (lastWrittenPts + defaultStepUs) - normalized
+            }
+            val safe = (normalized + ptsOffset).coerceAtLeast(lastWrittenPts + 1L)
+            prevRawPts = rawPts
+            lastWrittenPts = safe
+            return safe
+        }
+    }
+
     private fun muxVideoAndAudioToFd(
         videoFile: File,
         audioFile: File?,
@@ -843,6 +932,7 @@ object FileDownloader {
         var vExt: MediaExtractor? = null
         var aExt: MediaExtractor? = null
         var muxStarted = false
+        var wroteVideoSamples = 0
         return try {
             muxer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && outFd != null) {
                 MediaMuxer(outFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -851,16 +941,20 @@ object FileDownloader {
             }
 
             vExt = MediaExtractor().apply { setDataSource(videoFile.absolutePath) }
+            var vTrackIn = -1
             var vTrack = -1
+            var aTrackInSame = -1
             var aTrackInV = -1
             for (i in 0 until vExt.trackCount) {
                 val fmt = vExt.getTrackFormat(i)
                 val mimeStr = fmt.getString(MediaFormat.KEY_MIME)?.lowercase() ?: ""
                 if (vTrack < 0 && isSupportedMp4VideoMime(mimeStr)) {
                     vExt.selectTrack(i)
+                    vTrackIn = i
                     vTrack = muxer.addTrack(fmt)
                 } else if (audioFile == null && aTrackInV < 0 && isSupportedMp4AudioMime(mimeStr)) {
                     vExt.selectTrack(i)
+                    aTrackInSame = i
                     aTrackInV = muxer.addTrack(fmt)
                 }
             }
@@ -884,40 +978,83 @@ object FileDownloader {
             muxer.start()
             muxStarted = true
 
+            val buf = ByteBuffer.allocate(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            val vPts = PtsNormalizer(33333L)
+            val aPts = PtsNormalizer(21333L)
+
             if (audioFile == null && aTrackInV >= 0) {
-                val buf = ByteBuffer.allocate(1024 * 1024)
-                val info = MediaCodec.BufferInfo()
-                var lastPtsV = -1L
-                var lastPtsA = -1L
+                // Single container (e.g. HLS MPEG-TS with video + audio): share common base PTS to keep A/V locked in sync
+                var commonBase = -1L
                 while (true) {
                     val trackIdx = vExt.sampleTrackIndex
                     if (trackIdx < 0) break
                     val size = vExt.readSampleData(buf, 0)
                     if (size < 0) break
-                    val isAudio = vExt.getTrackFormat(trackIdx).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-                    val outTrack = if (isAudio) aTrackInV else vTrack
-                    var pts = vExt.sampleTime
-                    if (outTrack == vTrack) {
-                        if (pts <= lastPtsV) pts = lastPtsV + 33333L
-                        lastPtsV = pts
-                    } else {
-                        if (pts <= lastPtsA) pts = lastPtsA + 21333L
-                        lastPtsA = pts
+                    val rawPts = vExt.sampleTime
+                    if (commonBase < 0L && rawPts >= 0L) {
+                        commonBase = rawPts
                     }
+                    val isVideo = (trackIdx == vTrackIn)
+                    val outTrack = if (isVideo) vTrack else aTrackInV
+                    val safePts = if (isVideo) vPts.next(rawPts, commonBase) else aPts.next(rawPts, commonBase)
                     info.offset = 0
                     info.size = size
-                    info.presentationTimeUs = pts
+                    info.presentationTimeUs = safePts
                     info.flags = vExt.sampleFlags
                     muxer.writeSampleData(outTrack, buf, info)
+                    if (isVideo) wroteVideoSamples++
                     vExt.advance()
                 }
+            } else if (aExt != null && aTrack >= 0) {
+                // Separate video + audio streams (HLS/DASH): interleave samples chronologically for smooth playback
+                var vDone = false
+                var aDone = false
+                while (!vDone || !aDone) {
+                    val vTime = if (!vDone && vExt.sampleTrackIndex >= 0) vExt.sampleTime else Long.MAX_VALUE
+                    val aTime = if (!aDone && aExt.sampleTrackIndex >= 0) aExt.sampleTime else Long.MAX_VALUE
+                    if (vTime == Long.MAX_VALUE && aTime == Long.MAX_VALUE) break
+                    if (vTime <= aTime) {
+                        val size = vExt.readSampleData(buf, 0)
+                        if (size < 0) {
+                            vDone = true
+                        } else {
+                            info.offset = 0
+                            info.size = size
+                            info.presentationTimeUs = vPts.next(vTime)
+                            info.flags = vExt.sampleFlags
+                            muxer.writeSampleData(vTrack, buf, info)
+                            wroteVideoSamples++
+                            if (!vExt.advance()) vDone = true
+                        }
+                    } else {
+                        val size = aExt.readSampleData(buf, 0)
+                        if (size < 0) {
+                            aDone = true
+                        } else {
+                            info.offset = 0
+                            info.size = size
+                            info.presentationTimeUs = aPts.next(aTime)
+                            info.flags = aExt.sampleFlags
+                            muxer.writeSampleData(aTrack, buf, info)
+                            if (!aExt.advance()) aDone = true
+                        }
+                    }
+                }
             } else {
-                copyTrackMonotonic(vExt, vTrack, muxer, 33333L)
-                if (aExt != null && aTrack >= 0) {
-                    copyTrackMonotonic(aExt, aTrack, muxer, 21333L)
+                while (true) {
+                    val size = vExt.readSampleData(buf, 0)
+                    if (size < 0) break
+                    info.offset = 0
+                    info.size = size
+                    info.presentationTimeUs = vPts.next(vExt.sampleTime)
+                    info.flags = vExt.sampleFlags
+                    muxer.writeSampleData(vTrack, buf, info)
+                    wroteVideoSamples++
+                    if (!vExt.advance()) break
                 }
             }
-            true
+            wroteVideoSamples > 0
         } catch (_: Exception) {
             false
         } finally {
@@ -936,12 +1073,14 @@ object FileDownloader {
         mime: String,
         videoFile: File,
         audioFile: File?
-    ): Pair<String, Long> {
+    ): Triple<String, Long, String> {
+        val baseTitle = cleanName.substringBeforeLast(".")
+        val mp4Name = "$baseTitle.mp4"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
-                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.DISPLAY_NAME, mp4Name)
+                put(MediaStore.Downloads.MIME_TYPE, "video/mp4")
                 put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
@@ -954,13 +1093,32 @@ object FileDownloader {
                     muxOk = muxVideoAndAudioToFd(videoFile, audioFile, pfd.fileDescriptor, null)
                 }
                 if (!muxOk) {
+                    // If raw MPEG-TS could not be remuxed into MP4, save as honest .ts instead of broken fake .mp4
+                    if (isMpegTsFile(videoFile)) {
+                        try { resolver.delete(uri, null, null) } catch (_: Exception) {}
+                        val tsName = "$baseTitle.ts"
+                        val tsVals = ContentValues().apply {
+                            put(MediaStore.Downloads.DISPLAY_NAME, tsName)
+                            put(MediaStore.Downloads.MIME_TYPE, "video/mp2t")
+                            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                            put(MediaStore.Downloads.IS_PENDING, 1)
+                        }
+                        val tsUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, tsVals)
+                            ?: throw Exception("Cannot create TS file in Downloads")
+                        resolver.openOutputStream(tsUri, "wt")?.use { os ->
+                            videoFile.inputStream().use { it.copyTo(os) }
+                        }
+                        val tsSize = resolver.openAssetFileDescriptor(tsUri, "r")?.use { it.length }?.takeIf { it > 0L }
+                            ?: videoFile.length()
+                        return Triple(tsUri.toString(), tsSize, tsName)
+                    }
                     resolver.openOutputStream(uri, "wt")?.use { os ->
                         videoFile.inputStream().use { it.copyTo(os) }
                     }
                 }
                 val size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }?.takeIf { it > 0L }
                     ?: videoFile.length()
-                return uriStr to size
+                return Triple(uriStr, size, mp4Name)
             } catch (e: Exception) {
                 try { resolver.delete(uri, null, null) } catch (_: Exception) {}
                 throw e
@@ -969,13 +1127,80 @@ object FileDownloader {
             @Suppress("DEPRECATION")
             val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             if (!dir.exists()) dir.mkdirs()
-            val outFile = File(dir, cleanName)
+            val outFile = File(dir, mp4Name)
             val muxOk = muxVideoAndAudioToFd(videoFile, audioFile, null, outFile)
             if (!muxOk || !outFile.exists() || outFile.length() == 0L) {
+                if (isMpegTsFile(videoFile)) {
+                    val tsName = "$baseTitle.ts"
+                    val tsFile = File(dir, tsName)
+                    videoFile.copyTo(tsFile, overwrite = true)
+                    return Triple(Uri.fromFile(tsFile).toString(), tsFile.length(), tsName)
+                }
                 videoFile.copyTo(outFile, overwrite = true)
             }
-            return Uri.fromFile(outFile).toString() to outFile.length()
+            return Triple(Uri.fromFile(outFile).toString(), outFile.length(), mp4Name)
         }
+    }
+
+    fun remuxExistingDownload(
+        context: Context,
+        prefs: PrivacyPrefs,
+        record: DownloadRecord,
+        onDone: ((Boolean, String) -> Unit)? = null
+    ) {
+        if (record.uriString.isBlank()) {
+            onDone?.invoke(false, "File path not found")
+            return
+        }
+        val runToken = startNewRun(record.id)
+        prefs.upsertDownload(record.copy(status = "Remuxing Audio+Video (MP4)…", isPaused = false))
+        Thread {
+            val tmpIn = File(context.cacheDir, "remux_in_${record.id}.bin")
+            try {
+                val srcUri = Uri.parse(record.uriString)
+                context.contentResolver.openInputStream(srcUri)?.use { inp ->
+                    FileOutputStream(tmpIn).use { fos -> inp.copyTo(fos) }
+                } ?: throw Exception("Cannot read downloaded file")
+
+                if (isCancelled(record.id, runToken)) return@Thread
+                val fixedBase = record.title.substringBeforeLast(".").removeSuffix("_fixed") + "_fixed.mp4"
+                val (savedUri, finalSize, savedName) = saveMuxedOrCopyToDownloads(
+                    context, fixedBase, "video/mp4", tmpIn, null
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && savedUri.isNotBlank()) {
+                    val vals = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                    context.contentResolver.update(Uri.parse(savedUri), vals, null, null)
+                }
+                val mb = String.format("%.1f MB", finalSize / (1024.0 * 1024.0))
+                val label = if (savedName.endsWith(".ts", true)) "Saved TS ($mb) • Play in Shersha Player" else "Remuxed • Smooth MP4 ($mb)"
+                prefs.upsertDownload(
+                    record.copy(
+                        title = savedName,
+                        mimeType = if (savedName.endsWith(".ts", true)) "video/mp2t" else "video/mp4",
+                        uriString = savedUri,
+                        status = label,
+                        progress = 100,
+                        bytesDownloaded = finalSize,
+                        totalBytes = finalSize,
+                        isPaused = false,
+                        isDone = true,
+                        timestamp = System.currentTimeMillis()
+                    )
+                )
+                onDone?.invoke(true, label)
+            } catch (e: Exception) {
+                prefs.upsertDownload(
+                    record.copy(
+                        status = "Remux failed: ${e.message?.take(36) ?: "Error"}",
+                        isDone = true
+                    )
+                )
+                onDone?.invoke(false, e.message ?: "Remux failed")
+            } finally {
+                try { if (tmpIn.exists()) tmpIn.delete() } catch (_: Exception) {}
+                clearRunToken(record.id, runToken)
+            }
+        }.start()
     }
 
     private fun downloadUrlToLocalFile(
@@ -1198,9 +1423,20 @@ object FileDownloader {
                 return
             }
 
-            val (savedUriString, finalSize) = saveMuxedOrCopyToDownloads(context, cleanName, mime, vFile, aFile)
             if (!isCancelled(dlId, runToken)) {
-                finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, videoUrl, mime, savedUriString, finalSize, finalSize, runToken)
+                prefs.upsertDownload(
+                    DownloadRecord(
+                        id = dlId, title = cleanName, url = videoUrl, mimeType = mime, uriString = "",
+                        status = "96% • Remuxing Video + Audio (MP4)…", progress = 96,
+                        bytesDownloaded = vFile.length() + aFile.length(), totalBytes = 0L, isPaused = false, isDone = false,
+                        timestamp = System.currentTimeMillis(), pageUrl = referer, audioUrl = audioUrl
+                    )
+                )
+            }
+            val (savedUriString, finalSize, savedName) = saveMuxedOrCopyToDownloads(context, cleanName, mime, vFile, aFile)
+            if (!isCancelled(dlId, runToken)) {
+                val finalMime = if (savedName.endsWith(".ts", true)) "video/mp2t" else "video/mp4"
+                finishMediaStore(context, prefs, nm, notifId, dlId, savedName, videoUrl, finalMime, savedUriString, finalSize, finalSize, runToken)
             }
         } catch (e: Exception) {
             keepCache = true
@@ -1229,11 +1465,14 @@ object FileDownloader {
         val partsDir = File(context.cacheDir, "hls_parts/$dlId").apply { mkdirs() }
         var isPausedNow = false
         try {
-            val (vInit, vSegs) = fetchPlaylistSegments(m3u8Url, userAgent)
+            val vPlaylist = fetchPlaylistSegments(m3u8Url, userAgent, referer)
+            val vInit = vPlaylist.initUrl
+            val vSegs = vPlaylist.segs
+            val effectiveAudioUrl = audioM3u8Url?.ifBlank { null } ?: vPlaylist.autoAudioUrl
             if (vSegs.isEmpty()) throw Exception("No video parts found")
 
             val rawVideoFile = File(partsDir, "video_merged.mp4")
-            val okVideo = downloadSegmentsToFile(partsDir, "v", vInit, vSegs, rawVideoFile, userAgent, dlId, runToken) { done, tot, bytes, spd ->
+            val okVideo = downloadSegmentsToFile(partsDir, "v", vInit, vSegs, rawVideoFile, userAgent, referer, dlId, runToken) { done, tot, bytes, spd ->
                 if (isCancelled(dlId, runToken)) return@downloadSegmentsToFile
                 val pct = ((done * 85) / tot.coerceAtLeast(1)).coerceIn(1, 85)
                 val mb = String.format("%.1f MB", bytes / (1024.0 * 1024.0))
@@ -1263,12 +1502,14 @@ object FileDownloader {
             }
 
             var rawAudioFile: File? = null
-            if (!audioM3u8Url.isNullOrBlank()) {
+            if (!effectiveAudioUrl.isNullOrBlank()) {
                 try {
-                    val (aInit, aSegs) = fetchPlaylistSegments(audioM3u8Url, userAgent)
+                    val aPlaylist = fetchPlaylistSegments(effectiveAudioUrl, userAgent, referer)
+                    val aInit = aPlaylist.initUrl
+                    val aSegs = aPlaylist.segs
                     if (aSegs.isNotEmpty()) {
                         val af = File(partsDir, "audio_merged.m4a")
-                        val okAudio = downloadSegmentsToFile(partsDir, "a", aInit, aSegs, af, userAgent, dlId, runToken) { done, tot, _, _ ->
+                        val okAudio = downloadSegmentsToFile(partsDir, "a", aInit, aSegs, af, userAgent, referer, dlId, runToken) { done, tot, _, _ ->
                             if (isCancelled(dlId, runToken)) return@downloadSegmentsToFile
                             val pct = 85 + ((done * 10) / tot.coerceAtLeast(1)).coerceIn(0, 10)
                             val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
@@ -1278,7 +1519,7 @@ object FileDownloader {
                                     status = "$pct% • Downloading Audio Parts ($done/$tot)…", progress = pct,
                                     bytesDownloaded = rawVideoFile.length(), totalBytes = 0L, isPaused = false,
                                     isDone = false, timestamp = System.currentTimeMillis(), pageUrl = prevPageUrl,
-                                    audioUrl = audioM3u8Url
+                                    audioUrl = effectiveAudioUrl
                                 )
                             )
                         }
@@ -1295,9 +1536,22 @@ object FileDownloader {
                 }
             }
 
-            val (savedUriString, finalSize) = saveMuxedOrCopyToDownloads(context, cleanName, mime, rawVideoFile, rawAudioFile)
             if (!isCancelled(dlId, runToken)) {
-                finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, savedUriString, finalSize, finalSize, runToken)
+                val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
+                prefs.upsertDownload(
+                    DownloadRecord(
+                        id = dlId, title = cleanName, url = m3u8Url, mimeType = mime, uriString = "",
+                        status = "96% • Remuxing Video + Audio (MP4)…", progress = 96,
+                        bytesDownloaded = rawVideoFile.length(), totalBytes = 0L, isPaused = false,
+                        isDone = false, timestamp = System.currentTimeMillis(), pageUrl = prevPageUrl,
+                        audioUrl = effectiveAudioUrl ?: ""
+                    )
+                )
+            }
+            val (savedUriString, finalSize, savedName) = saveMuxedOrCopyToDownloads(context, cleanName, mime, rawVideoFile, rawAudioFile)
+            if (!isCancelled(dlId, runToken)) {
+                val finalMime = if (savedName.endsWith(".ts", true)) "video/mp2t" else "video/mp4"
+                finishMediaStore(context, prefs, nm, notifId, dlId, savedName, m3u8Url, finalMime, savedUriString, finalSize, finalSize, runToken)
             }
         } finally {
             if (!isPausedNow) {

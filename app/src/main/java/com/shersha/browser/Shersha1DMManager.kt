@@ -635,6 +635,28 @@ object Shersha1DMManager {
                         }
                     })
                 }
+                val isVideoFile = rec.mimeType.startsWith("video/") ||
+                    Regex("\\.(mp4|mkv|webm|mov|m4v|ts|flv)$", RegexOption.IGNORE_CASE).containsMatchIn(rec.title)
+                if (rec.isDone && isVideoFile && rec.uriString.isNotBlank()) {
+                    btns.addView(Button(activity).apply {
+                        text = "Fix / Remux (Audio+Video)"
+                        isAllCaps = false
+                        textSize = 11f
+                        setTextColor(Color.WHITE)
+                        background = makeBg(activity, "#7C3AED", 8f)
+                        layoutParams = LinearLayout.LayoutParams(0, (32 * d).toInt(), 1f)
+                        setOnClickListener {
+                            Toast.makeText(activity, "Remuxing video for smooth playback & audio…", Toast.LENGTH_SHORT).show()
+                            FileDownloader.remuxExistingDownload(activity.applicationContext, prefs, rec) { ok, msg ->
+                                activity.runOnUiThread {
+                                    Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                    renderDownloads()
+                                }
+                            }
+                            renderDownloads()
+                        }
+                    })
+                }
                 if (btns.childCount > 0) card.addView(btns)
                 dlListBox.addView(card)
             }
