@@ -1296,6 +1296,27 @@ class MainActivity : AppCompatActivity() {
         referer: String = "",
         audioUrl: String? = null
     ) {
+        if (prefs.wifiOnlyDownloads && !Shersha1DMManager.isWifiConnected(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Wi-Fi Only Mode Active")
+                .setMessage("Abhi phone mobile data par hai. Kya aap phir bhi ye download shuru karna chahte hain?")
+                .setPositiveButton("Download Anyway") { _, _ ->
+                    Toast.makeText(this, "High-speed download started…", Toast.LENGTH_SHORT).show()
+                    FileDownloader.startDownload(
+                        context = applicationContext,
+                        prefs = prefs,
+                        url = url,
+                        filename = filename,
+                        mimeType = mimeType,
+                        userAgent = userAgent ?: if (prefs.desktopMode) desktopUa else mobileUa,
+                        referer = referer,
+                        audioUrl = audioUrl
+                    )
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
         Toast.makeText(this, "High-speed download started…", Toast.LENGTH_SHORT).show()
         FileDownloader.startDownload(
             context = applicationContext,
@@ -4253,6 +4274,30 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             targetParent.addView(formBtn)
+            val idmBtn = Button(this).apply {
+                text = "1DM Manager (+URL / Grabber / Queue)"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#FF5500"))
+                    cornerRadius = 28f
+                }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(32, 0, 32, 24)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    Shersha1DMManager.showDashboard(
+                        activity = this@MainActivity,
+                        prefs = prefs,
+                        tab = currentTab(),
+                        userAgent = if (prefs.desktopMode) desktopUa else mobileUa,
+                        onStartDownload = { u, f, m, ref -> startRealDownload(u, f, m, null, ref, null) },
+                        onRefreshExpiredLink = { pageUrl -> loadInput(pageUrl) }
+                    )
+                }
+            }
+            targetParent.addView(idmBtn)
         }
 
         dialog.show()
@@ -4774,6 +4819,33 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             menuShredParent.addView(formToolsBtn, 0)
+            val idmMenuBtn = Button(this).apply {
+                text = "Shersha 1DM Manager (+URL / Grabber / Queue)"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#FF5500"))
+                    cornerRadius = 24f
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    setMargins(28, 12, 28, 4)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    Shersha1DMManager.showDashboard(
+                        activity = this@MainActivity,
+                        prefs = prefs,
+                        tab = currentTab(),
+                        userAgent = if (prefs.desktopMode) desktopUa else mobileUa,
+                        onStartDownload = { u, f, m, ref -> startRealDownload(u, f, m, null, ref, null) },
+                        onRefreshExpiredLink = { pageUrl -> loadInput(pageUrl) }
+                    )
+                }
+            }
+            menuShredParent.addView(idmMenuBtn, 0)
         }
 
         dialog.show()
@@ -5551,6 +5623,9 @@ class MainActivity : AppCompatActivity() {
         BackgroundPlayService.stop(this)
         syncAdBlockPassState(triggerExpiryAd = true)
         restoreFromAutoOfflineIfNeeded()
+        Shersha1DMManager.checkClipboardForSmartDownload(this, prefs) { u, f, m, ref ->
+            startRealDownload(u, f, m, null, ref, null)
+        }
         currentTab()?.let { t ->
             if (t.isGeckoMode && !t.isHome) {
                 if (t.geckoSession == null || t.geckoSession?.isOpen != true) {

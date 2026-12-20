@@ -324,6 +324,42 @@ class PrivacyPrefs(context: Context) {
         get() = prefs.getString("admob_interstitial_id", "") ?: ""
         set(value) = prefs.edit().putString("admob_interstitial_id", value.trim()).apply()
 
+    var wifiOnlyDownloads: Boolean
+        get() = prefs.getBoolean("wifi_only_downloads", false)
+        set(value) = prefs.edit().putBoolean("wifi_only_downloads", value).apply()
+
+    var smartClipboardDownload: Boolean
+        get() = prefs.getBoolean("smart_clipboard_download", true)
+        set(value) = prefs.edit().putBoolean("smart_clipboard_download", value).apply()
+
+    var lastClipboardPromptUrl: String
+        get() = prefs.getString("last_clipboard_prompt_url", "") ?: ""
+        set(value) = prefs.edit().putString("last_clipboard_prompt_url", value).apply()
+
+    fun saveAllDownloads(list: List<DownloadRecord>) {
+        val arr = JSONArray()
+        list.forEach { d ->
+            arr.put(
+                JSONObject()
+                    .put("id", d.id)
+                    .put("title", d.title)
+                    .put("url", d.url)
+                    .put("mimeType", d.mimeType)
+                    .put("uriString", d.uriString)
+                    .put("status", d.status)
+                    .put("progress", d.progress)
+                    .put("bytesDownloaded", d.bytesDownloaded)
+                    .put("totalBytes", d.totalBytes)
+                    .put("isPaused", d.isPaused)
+                    .put("isDone", d.isDone)
+                    .put("timestamp", d.timestamp)
+                    .put("pageUrl", d.pageUrl)
+                    .put("audioUrl", d.audioUrl)
+            )
+        }
+        prefs.edit().putString("downloads_v3_json", arr.toString()).apply()
+    }
+
     fun clearDownloads() {
         prefs.edit().putString("downloads_v3_json", "[]").apply()
     }
