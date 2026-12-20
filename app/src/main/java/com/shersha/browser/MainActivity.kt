@@ -172,12 +172,12 @@ class MainActivity : AppCompatActivity() {
             val data = result.data
             val uris = mutableListOf<Uri>()
             if (data?.clipData != null) {
-                val count = data.clipData!!.itemCount
-                for (i in 0 until count) uris.add(data.clipData!!.getItemAt(i).uri)
+                val cd = data.clipData
+                if (cd != null) { for (i in 0 until cd.itemCount) uris.add(cd.getItemAt(i).uri) }
             } else if (data?.data != null) {
-                uris.add(data.data!!)
+                data.data?.let { uris.add(it) }
             } else if (cameraPhotoUri != null) {
-                uris.add(cameraPhotoUri!!)
+                cameraPhotoUri?.let { uris.add(it) }
             }
             if (uris.isNotEmpty()) {
                 gPrompt.second.complete(gPrompt.first.confirm(applicationContext, uris.toTypedArray()))
@@ -200,9 +200,9 @@ class MainActivity : AppCompatActivity() {
                 uris.add(data.clipData!!.getItemAt(i).uri)
             }
         } else if (data?.data != null) {
-            uris.add(data.data!!)
+            data.data?.let { uris.add(it) }
         } else if (cameraPhotoUri != null) {
-            uris.add(cameraPhotoUri!!)
+            cameraPhotoUri?.let { uris.add(it) }
         }
         cb.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
     }
@@ -1085,7 +1085,10 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 if (url?.startsWith("file://") == true || url == "about:blank") return
+                val prevBase = tab.url.substringBefore("#")
                 tab.url = url ?: ""
+                val newBase = tab.url.substringBefore("#")
+                val sameBasePage = prevBase.isNotBlank() && prevBase == newBase
                 val isGovPage = tab.url.contains(".gov.in", true) || tab.url.contains(".nic.in", true)
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
                     WebSettingsCompat.setAlgorithmicDarkeningAllowed(
@@ -1106,7 +1109,14 @@ class MainActivity : AppCompatActivity() {
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
                 tab.isMediaPlaying = false
-                tab.detectedVideos.clear()
+                if (!sameBasePage) {
+                    tab.detectedVideos.clear()
+                }
+                view?.postDelayed({
+                    if (!isFinishing && !isDestroyed && !tab.isHome && !tab.isGeckoMode) {
+                        view.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
+                    }
+                }, 600L)
                 if (currentTab() == tab) {
                     binding.etUrl.setText(tab.url)
                     updateHttpsIcon(tab.url)
@@ -1122,7 +1132,7 @@ class MainActivity : AppCompatActivity() {
                         else prefs.addHistory(tab.title, url)
                     }
                 if (url?.contains("snapyt.app", ignoreCase = true) == true && !pendingSnapYtUrl.isNullOrBlank()) {
-                    val ytTarget = pendingSnapYtUrl!!
+                    val ytTarget = pendingSnapYtUrl ?: return
                     pendingSnapYtUrl = null
                     val escaped = ytTarget.replace("'", "\'")
                     val js = "(function(){var inp=document.querySelector('input[type=text],input[type=url],input');if(inp){inp.value='$escaped';inp.dispatchEvent(new Event('input',{bubbles:true}));var btn=document.querySelector('button[type=submit],button');if(btn){setTimeout(function(){btn.click();},350);}}})();"
@@ -1505,7 +1515,7 @@ class MainActivity : AppCompatActivity() {
                                     if (u.scheme == "content") {
                                         contentResolver.delete(u, null, null)
                                     } else if (u.scheme == "file" && u.path != null) {
-                                        java.io.File(u.path!!).delete()
+                                        u.path?.let { java.io.File(it).delete() }
                                     }
                                 } catch (_: Exception) {}
                             }
@@ -1579,7 +1589,7 @@ class MainActivity : AppCompatActivity() {
                             try {
                                 val u = Uri.parse(rec.uriString)
                                 if (u.scheme == "content") contentResolver.delete(u, null, null)
-                                else if (u.scheme == "file" && u.path != null) java.io.File(u.path!!).delete()
+                                else if (u.scheme == "file" && u.path != null) u.path?.let { java.io.File(it).delete() }
                             } catch (_: Exception) {}
                         }
                         try { java.io.File(cacheDir, "hls_parts/${rec.id}").deleteRecursively() } catch (_: Exception) {}
@@ -1622,8 +1632,16 @@ class MainActivity : AppCompatActivity() {
         val isYt = !BuildConfig.IS_PLAY_STORE && isYtUrl
         val count = tab?.detectedVideos?.size ?: 0
         if (tab != null && !tab.isHome && (count > 0 || isYt)) {
+            val wasHidden = binding.btnDownloadVideo.visibility != View.VISIBLE
             binding.btnDownloadVideo.visibility = View.VISIBLE
-            binding.btnDownloadVideo.text = if (isYt) "Download YT" else "Download ($count)"
+            binding.btnDownloadVideo.bringToFront()
+            binding.btnDownloadVideo.text = if (isYt && count == 0) "Download YT" else "Download ($count)"
+            if (wasHidden) {
+                binding.btnDownloadVideo.alpha = 0f
+                binding.btnDownloadVideo.scaleX = 0.85f
+                binding.btnDownloadVideo.scaleY = 0.85f
+                binding.btnDownloadVideo.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220L).start()
+            }
         } else {
             binding.btnDownloadVideo.visibility = View.GONE
         }
@@ -2451,7 +2469,7 @@ class MainActivity : AppCompatActivity() {
                     view?.evaluateJavascript(VideoDetector.DESKTOP_VIEWPORT_JS, null)
                 }
                 if (url?.contains("snapyt.app", true) == true && !pendingSnapYtUrl.isNullOrBlank()) {
-                    val ytTarget = pendingSnapYtUrl!!
+                    val ytTarget = pendingSnapYtUrl ?: return
                     pendingSnapYtUrl = null
                     val escaped = ytTarget.replace("'", "\'")
                     val js = "(function(){var inp=document.querySelector('input[type=text],input[type=url],input');if(inp){inp.value='$escaped';inp.dispatchEvent(new Event('input',{bubbles:true}));var btn=document.querySelector('button[type=submit],button');if(btn){setTimeout(function(){btn.click();},350);}}})();"
@@ -3162,7 +3180,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (tab.isGeckoMode && tab.geckoView != null) {
-            val gv = tab.geckoView!!
+            val gv = tab.geckoView ?: return
             gv.capturePixels().then(GeckoResult.OnValueListener<Bitmap, Void> { bmp ->
                 if (bmp != null) {
                     scanBitmapForCaptchaCandidates(bmp) { candidates ->
@@ -4955,7 +4973,7 @@ class MainActivity : AppCompatActivity() {
                         currentUrl = loc
                     } else break
                 }
-                val total = conn!!.contentLengthLong.let { if (it > 0L) it else expectedSize }
+                val total = (conn?.contentLengthLong ?: -1L).let { if (it > 0L) it else expectedSize }
                 var lastNotifMs = 0L
                 var readTotal = 0L
                 conn.inputStream.use { inp ->

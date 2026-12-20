@@ -915,7 +915,7 @@ object FileDownloader {
                 val refreshed = VideoDetector.fetchYouTubeStreams(ytId, null, downloaded)
                 val match = if (isAudioTrack) {
                     refreshed.firstOrNull { it.ext == "m4a" }
-                        ?: refreshed.firstOrNull { !it.audioUrl.isNullOrBlank() }?.let { DetectedVideo(it.audioUrl!!, "Audio", "m4a", it.userAgent) }
+                        ?: refreshed.firstOrNull { !it.audioUrl.isNullOrBlank() }?.let { it.audioUrl?.let { aUrl -> DetectedVideo(aUrl, "Audio", "m4a", it.userAgent) } }
                 } else {
                     (if (itag != null) refreshed.firstOrNull { it.url.contains("itag=$itag") } else null)
                         ?: refreshed.firstOrNull { it.ext == "mp4" && !it.quality.contains("Video+Audio") }
@@ -980,7 +980,7 @@ object FileDownloader {
                             }
                         val match = if (isAudioTrack) {
                             refreshed.firstOrNull { it.ext == "m4a" }
-                                ?: refreshed.firstOrNull { !it.audioUrl.isNullOrBlank() }?.let { DetectedVideo(it.audioUrl!!, "Audio", "m4a", it.userAgent) }
+                                ?: refreshed.firstOrNull { !it.audioUrl.isNullOrBlank() }?.let { it.audioUrl?.let { aUrl -> DetectedVideo(aUrl, "Audio", "m4a", it.userAgent) } }
                         } else {
                             (if (itag != null) refreshed.firstOrNull { it.url.contains("itag=$itag") } else null)
                                 ?: refreshed.firstOrNull { it.ext == "mp4" && !it.quality.contains("Video+Audio") }

@@ -1670,7 +1670,7 @@ class ShershaShareActivity : AppCompatActivity() {
 
     // ==================== ULTRA-FAST HTTP SEND SERVER (6-STREAM RANGE + MANIFEST) ====================
     private fun startHttpSendServer() {
-        if (httpSendServer != null && !httpSendServer!!.isClosed) return
+        if (httpSendServer?.isClosed == false) return
         ioExecutor.execute {
             try {
                 val ss = ServerSocket()
@@ -1734,8 +1734,9 @@ class ShershaShareActivity : AppCompatActivity() {
                 var startByte = 0L
                 var endByte = if (totalLen > 0) totalLen - 1 else -1L
                 var isPartial = false
-                if (rangeHeader != null && totalLen > 0 && rangeHeader!!.startsWith("bytes=")) {
-                    val spec = rangeHeader!!.removePrefix("bytes=").split("-")
+                val rh = rangeHeader
+                if (rh != null && totalLen > 0 && rh.startsWith("bytes=")) {
+                    val spec = rh.removePrefix("bytes=").split("-")
                     startByte = spec.getOrNull(0)?.toLongOrNull() ?: 0L
                     endByte = spec.getOrNull(1)?.toLongOrNull()?.coerceAtMost(totalLen - 1) ?: (totalLen - 1)
                     if (startByte in 0..endByte) isPartial = true
@@ -2039,7 +2040,7 @@ class ShershaShareActivity : AppCompatActivity() {
 
     // ==================== ZERO-COPY & AES-256-GCM CHUNKED TCP TRANSPORT ====================
     private fun startTcpReceiveServer() {
-        if (tcpRecvServer != null && !tcpRecvServer!!.isClosed) return
+        if (tcpRecvServer?.isClosed == false) return
         ioExecutor.execute {
             try {
                 val ss = ServerSocket()
@@ -2190,7 +2191,7 @@ class ShershaShareActivity : AppCompatActivity() {
 
     // ==================== WEB UPLOAD RECEIVER (PC / IPHONE -> ANDROID) ====================
     private fun startHttpReceiveServer() {
-        if (httpRecvServer != null && !httpRecvServer!!.isClosed) return
+        if (httpRecvServer?.isClosed == false) return
         ioExecutor.execute {
             try {
                 val ss = ServerSocket()
@@ -2387,7 +2388,8 @@ class ShershaShareActivity : AppCompatActivity() {
             }
             val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {
-                val os = BufferedOutputStream(contentResolver.openOutputStream(uri)!!, 2 * 1024 * 1024)
+                val rawOs = contentResolver.openOutputStream(uri) ?: throw IllegalStateException("Cannot open output stream")
+                val os = BufferedOutputStream(rawOs, 2 * 1024 * 1024)
                 return Triple(os, uri, null)
             }
         }
