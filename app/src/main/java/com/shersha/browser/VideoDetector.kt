@@ -14,17 +14,27 @@ data class DetectedVideo(
 
 object VideoDetector {
 
-    private val videoExtensions = listOf(".mp4", ".webm", ".mkv", ".mov", ".m4v", ".m3u8")
+    private val videoExtensions = listOf(
+        ".mp4", ".webm", ".mkv", ".mov", ".m4v", ".avi", ".flv", ".m3u8",
+        ".mp3", ".m4a", ".aac", ".ogg", ".opus"
+    )
 
     fun isVideoUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val lower = url.lowercase()
-        val clean = lower.substringBefore("?")
+        if (lower.contains(".ts?") || lower.endsWith(".ts") || lower.contains(".m4s?") || lower.endsWith(".m4s")) return false
+        val clean = lower.substringBefore("?").substringBefore("#")
         if (videoExtensions.any { clean.endsWith(it) }) return true
         return lower.contains(".mp4?") ||
+            lower.contains(".webm?") ||
+            lower.contains(".mkv?") ||
             lower.contains(".m3u8?") ||
+            lower.contains(".mp3?") ||
+            lower.contains(".m4a?") ||
             lower.contains("mime=video") ||
-            lower.contains("mime%3dvideo")
+            lower.contains("mime%3dvideo") ||
+            lower.contains("mime=audio") ||
+            lower.contains("mime%3daudio")
     }
 
     fun isYouTubeWatchUrl(url: String?): Boolean {
@@ -313,23 +323,28 @@ object VideoDetector {
         }
     }
 
-    fun parseHlsVariants(masterUrl: String, ua: String = "Mozilla/5.0"): List<DetectedVideo> {
+    fun parseHlsVariants(masterUrl: String, ua: String = "Mozilla/5.0", referer: String = ""): List<DetectedVideo> {
         val result = mutableListOf<DetectedVideo>()
         try {
-            val conn = (URL(masterUrl).openConnection() as HttpURLConnection).apply {
+            val baseObj = URL(masterUrl)
+            val conn = (baseObj.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 6000
                 setRequestProperty("User-Agent", ua)
+                if (referer.isNotBlank()) setRequestProperty("Referer", referer)
             }
-            val lines = conn.inputStream.bufferedReader().readLines()
-            val baseUrl = masterUrl.substringBeforeLast("/") + "/"
+            val body = conn.inputStream.bufferedReader().readText()
+            if (Regex("(SAMPLE-AES|cbcs|widevine|fairplay|playready|streamingkeydelivery)", RegexOption.IGNORE_CASE).containsMatchIn(body)) {
+                return emptyList()
+            }
+            val lines = body.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
             var defaultAudioUrl: String? = null
             for (line in lines) {
                 if (line.startsWith("#EXT-X-MEDIA") && line.contains("TYPE=AUDIO")) {
                     val uriMatch = Regex("URI=\"([^\"]+)\"").find(line)
                     val rawA = uriMatch?.groupValues?.getOrNull(1)
                     if (!rawA.isNullOrBlank()) {
-                        defaultAudioUrl = if (rawA.startsWith("http")) rawA else baseUrl + rawA
+                        defaultAudioUrl = try { URL(baseObj, rawA).toString() } catch (_: Exception) { rawA }
                     }
                 }
             }
@@ -338,18 +353,24 @@ object VideoDetector {
             for (line in lines) {
                 if (line.startsWith("#EXT-X-STREAM-INF")) {
                     val resMatch = Regex("RESOLUTION=\\d+x(\\d+)").find(line)
+                    val bwMatch = Regex("BANDWIDTH=(\\d+)").find(line)
                     val h = resMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                    val bwMbps = bwMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()?.div(1_000_000.0) ?: 0.0
+                    val bwTag = if (bwMbps >= 0.2) String.format(java.util.Locale.US, " • %.1f Mbps", bwMbps) else ""
                     pendingQuality = when {
-                        h >= 4320 -> "8K UHD (${h}p • Parts)"
-                        h >= 2160 -> "4K UHD (${h}p • Parts)"
-                        h >= 1440 -> "2K QHD (${h}p • Parts)"
-                        h >= 1080 -> "Full HD (${h}p • Parts)"
-                        h > 0 -> "${h}p (Parts)"
-                        else -> "HLS Stream (Parts)"
+                        h >= 4320 -> "8K UHD (${h}p$bwTag)"
+                        h >= 2160 -> "4K UHD (${h}p$bwTag)"
+                        h >= 1440 -> "2K QHD (${h}p$bwTag)"
+                        h >= 1080 -> "Full HD (${h}p$bwTag)"
+                        h >= 720 -> "HD (${h}p$bwTag)"
+                        h >= 480 -> "SD (${h}p$bwTag)"
+                        h > 0 -> "${h}p$bwTag"
+                        else -> "HLS Stream$bwTag"
                     }
                 } else if (!line.startsWith("#") && line.isNotBlank() && pendingQuality != null) {
-                    val fullUrl = if (line.startsWith("http")) line else baseUrl + line
-                    if (seen.add(pendingQuality)) {
+                    val fullUrl = try { URL(baseObj, line).toString() } catch (_: Exception) { line }
+                    val key = "$pendingQuality|$fullUrl"
+                    if (seen.add(key)) {
                         result.add(DetectedVideo(fullUrl, pendingQuality, "m3u8", ua, defaultAudioUrl))
                     }
                     pendingQuality = null

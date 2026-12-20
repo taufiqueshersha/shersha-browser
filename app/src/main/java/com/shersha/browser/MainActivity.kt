@@ -1628,18 +1628,40 @@ class MainActivity : AppCompatActivity() {
 
         val videos = tab.detectedVideos.toList()
         if (videos.isEmpty()) {
-            Toast.makeText(this, "Play a video first to detect downloadable streams", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Pehle website par video play karo (DRM protected streams supported nahi hain)", Toast.LENGTH_SHORT).show()
             return
         }
 
-        val hlsItem = videos.firstOrNull { it.ext == "m3u8" }
-        if (hlsItem != null) {
-            Toast.makeText(this, "Checking available video qualities…", Toast.LENGTH_SHORT).show()
+        val hlsItems = videos.filter { it.ext == "m3u8" }.take(6)
+        if (hlsItems.isNotEmpty()) {
+            Toast.makeText(this, "Checking all available video qualities…", Toast.LENGTH_SHORT).show()
+            val ua = tab.webView.settings.userAgentString ?: "Mozilla/5.0"
             Thread {
-                val variants = VideoDetector.parseHlsVariants(hlsItem.url)
-                val allOptions = (videos.filter { it.ext != "m3u8" } + variants)
+                val parsedVariants = mutableListOf<DetectedVideo>()
+                hlsItems.forEach { h ->
+                    parsedVariants.addAll(VideoDetector.parseHlsVariants(h.url, ua, tab.url))
+                }
+                val combined = (videos.filter { it.ext != "m3u8" } + parsedVariants)
+                    .distinctBy { it.url }
                     .ifEmpty { videos }
-                runOnUiThread { presentQualityPicker(tab.title, allOptions, tab.url) }
+                val sorted = combined.sortedByDescending { v ->
+                    when {
+                        v.quality.contains("8K") || v.quality.contains("4320") -> 8000
+                        v.quality.contains("4K") || v.quality.contains("2160") -> 4000
+                        v.quality.contains("2K") || v.quality.contains("1440") -> 2000
+                        v.quality.contains("1080") -> 1080
+                        v.quality.contains("720") -> 720
+                        v.quality.contains("480") -> 480
+                        v.quality.contains("360") -> 360
+                        v.ext in listOf("m4a", "mp3", "aac", "ogg", "opus") -> 50
+                        else -> 200
+                    }
+                }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        presentQualityPicker(tab.title, sorted, tab.url)
+                    }
+                }
             }.start()
         } else {
             presentQualityPicker(tab.title, videos, tab.url)
@@ -1647,73 +1669,298 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun presentQualityPicker(pageTitle: String, options: List<DetectedVideo>, referer: String) {
+        val d = resources.displayMetrics.density
         val dialog = BottomSheetDialog(this)
-        val view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_search_engine, null)
-        dialog.setContentView(view)
+        val audioExts = setOf("m4a", "mp3", "aac", "ogg", "opus")
+        var currentFilter = "all"
 
-        val container = view.findViewById<LinearLayout>(R.id.seContainer)
-        // Update header text
-        val parent = container.parent as? LinearLayout
-        parent?.let { p ->
-            val headerRow = p.getChildAt(1) as? LinearLayout
-            val titleCol = headerRow?.getChildAt(1) as? LinearLayout
-            (titleCol?.getChildAt(0) as? TextView)?.text = "Download Video / Audio"
-            (titleCol?.getChildAt(1) as? TextView)?.text = pageTitle.take(48)
-            (headerRow?.getChildAt(0) as? ImageView)?.setImageResource(R.drawable.ic_download)
-        }
-
-        if (!BuildConfig.IS_PLAY_STORE && VideoDetector.isYouTubeWatchUrl(referer)) {
-            val snapCard = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
-            val sRoot = snapCard.findViewById<LinearLayout>(R.id.tabCardRoot)
-            val sBadge = snapCard.findViewById<ImageView>(R.id.ivTabBadge)
-            val sTitle = snapCard.findViewById<TextView>(R.id.tvTabTitle)
-            val sSub = snapCard.findViewById<TextView>(R.id.tvTabUrl)
-            val sClose = snapCard.findViewById<ImageButton>(R.id.btnCloseThisTab)
-            sRoot.setBackgroundResource(R.drawable.bg_tab_card)
-            sBadge.setImageResource(R.drawable.ic_download)
-            sBadge.setColorFilter(ContextCompat.getColor(this, R.color.accent_orange))
-            sTitle.text = "Fast 8K / 4K / MP3 via SnapYT (No 403)"
-            sSub.text = "Auto-opens SnapYT.app with this video link"
-            sClose.visibility = View.GONE
-            sRoot.setOnClickListener {
-                dialog.dismiss()
-                openInSnapYt(referer)
+        fun makeBg(hex: String, radiusDp: Float, strokeHex: String? = null): android.graphics.drawable.GradientDrawable {
+            return android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor(hex))
+                cornerRadius = radiusDp * d
+                if (strokeHex != null) setStroke((1 * d).toInt(), Color.parseColor(strokeHex))
             }
-            container.addView(snapCard)
         }
 
-        options.forEach { chosen ->
-            val card = LayoutInflater.from(this).inflate(R.layout.item_tab_card, container, false)
-            val root = card.findViewById<LinearLayout>(R.id.tabCardRoot)
-            val badge = card.findViewById<ImageView>(R.id.ivTabBadge)
-            val titleTv = card.findViewById<TextView>(R.id.tvTabTitle)
-            val subTv = card.findViewById<TextView>(R.id.tvTabUrl)
-            val closeBtn = card.findViewById<ImageButton>(R.id.btnCloseThisTab)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeBg("#0F111A", 20f, "#2C3147")
+            setPadding((16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt(), (18 * d).toInt())
+        }
 
-            root.setBackgroundResource(R.drawable.bg_tab_card)
-            badge.setImageResource(if (chosen.ext == "m4a") R.drawable.ic_music else R.drawable.ic_download)
-            badge.setColorFilter(
-                ContextCompat.getColor(
-                    this,
-                    if (chosen.ext == "m4a") R.color.accent_purple else R.color.accent_orange
-                )
-            )
-            titleTv.text = chosen.quality
-            subTv.text = "Format: .${chosen.ext.uppercase()} • Tap to Download"
-            closeBtn.visibility = View.GONE
-
-            root.setOnClickListener {
-                dialog.dismiss()
-                val safeTitle = pageTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)
-                val qTag = chosen.quality.substringBefore(" ").replace(Regex("[^a-zA-Z0-9]"), "")
-                val outExt = if (chosen.ext == "m3u8") "mp4" else chosen.ext
-                val fileName = "${safeTitle}_${qTag}.$outExt"
-                val mime = if (outExt == "m4a") "audio/mp4" else "video/$outExt"
-                startRealDownload(chosen.url, fileName, mime, chosen.userAgent, referer, chosen.audioUrl)
+        // Top handle
+        val handle = View(this).apply {
+            background = makeBg("#475569", 99f)
+            layoutParams = LinearLayout.LayoutParams((42 * d).toInt(), (4 * d).toInt()).apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                bottomMargin = (12 * d).toInt()
             }
-            container.addView(card)
+        }
+        root.addView(handle)
+
+        // Header
+        val host = try { android.net.Uri.parse(referer).host ?: "" } catch (_: Exception) { "" }
+        val header = TextView(this).apply {
+            text = "Detected Media & Qualities (${options.size})"
+            textSize = 17f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#F8FAFC"))
+        }
+        val sub = TextView(this).apply {
+            text = "${if (host.isNotBlank()) "$host • " else ""}${pageTitle.take(44)}"
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, (3 * d).toInt(), 0, (10 * d).toInt())
+        }
+        root.addView(header)
+        root.addView(sub)
+
+        // Filter & Action Row
+        val filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (10 * d).toInt()
+            }
+        }
+        val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        val chipDefs = listOf("all" to "All", "video" to "Video", "hls" to "HLS", "audio" to "Audio")
+        val chipButtons = mutableListOf<Pair<String, Button>>()
+
+        fun renderList() {
+            listContainer.removeAllViews()
+
+            if (!BuildConfig.IS_PLAY_STORE && VideoDetector.isYouTubeWatchUrl(referer)) {
+                val snapRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    background = makeBg("#1C2032", 12f, "#FF5500")
+                    setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt())
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = (8 * d).toInt()
+                    }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        openInSnapYt(referer)
+                    }
+                }
+                val txt = TextView(this).apply {
+                    text = "Fast 8K / 4K / MP3 via SnapYT (No 403)"
+                    textSize = 13f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(Color.parseColor("#FF8A4C"))
+                }
+                snapRow.addView(txt)
+                listContainer.addView(snapRow)
+            }
+
+            val filtered = options.filter { v ->
+                val isAudio = audioExts.contains(v.ext.lowercase())
+                val isHls = v.ext.equals("m3u8", ignoreCase = true)
+                when (currentFilter) {
+                    "video" -> !isAudio && !isHls
+                    "hls" -> isHls
+                    "audio" -> isAudio
+                    else -> true
+                }
+            }
+
+            if (filtered.isEmpty()) {
+                val empty = TextView(this).apply {
+                    text = "Is filter me koi stream nahi mila."
+                    textSize = 13f
+                    gravity = android.view.Gravity.CENTER
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    background = makeBg("#1C2032", 12f, "#334155")
+                    setPadding((14 * d).toInt(), (18 * d).toInt(), (14 * d).toInt(), (18 * d).toInt())
+                }
+                listContainer.addView(empty)
+                return
+            }
+
+            filtered.forEach { chosen ->
+                val isAudio = audioExts.contains(chosen.ext.lowercase())
+                val isHls = chosen.ext.equals("m3u8", ignoreCase = true)
+                val qUp = chosen.quality.uppercase()
+                val badgeHex = when {
+                    isAudio -> "#4F46E5"
+                    qUp.contains("8K") || qUp.contains("4K") || qUp.contains("2K") -> "#9333EA"
+                    qUp.contains("1080") -> "#0284C7"
+                    qUp.contains("720") -> "#059669"
+                    isHls -> "#D97706"
+                    else -> "#334155"
+                }
+                val badgeText = when {
+                    isAudio -> "AUDIO"
+                    qUp.contains("8K") -> "8K"
+                    qUp.contains("4K") -> "4K"
+                    qUp.contains("2K") -> "2K"
+                    qUp.contains("1080") -> "1080p"
+                    qUp.contains("720") -> "720p"
+                    qUp.contains("480") -> "480p"
+                    qUp.contains("360") -> "360p"
+                    isHls -> "HLS"
+                    else -> chosen.ext.uppercase().take(5)
+                }
+
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    background = makeBg("#1C2032", 12f, "#2C3147")
+                    setPadding((10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt(), (10 * d).toInt())
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = (8 * d).toInt()
+                    }
+                }
+
+                val badgeTv = TextView(this).apply {
+                    text = badgeText
+                    textSize = 11f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(Color.WHITE)
+                    gravity = android.view.Gravity.CENTER
+                    background = makeBg(badgeHex, 8f)
+                    layoutParams = LinearLayout.LayoutParams((58 * d).toInt(), (36 * d).toInt()).apply {
+                        marginEnd = (10 * d).toInt()
+                    }
+                }
+                card.addView(badgeTv)
+
+                val infoCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val titleTv = TextView(this).apply {
+                    text = chosen.quality
+                    textSize = 13f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(Color.parseColor("#F1F5F9"))
+                    maxLines = 1
+                }
+                val outExtLabel = if (isHls) "MP4 (HLS Parts)" else chosen.ext.uppercase()
+                val subTv = TextView(this).apply {
+                    text = "$outExtLabel • Fast Parallel Download"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#34D399"))
+                }
+                infoCol.addView(titleTv)
+                infoCol.addView(subTv)
+                card.addView(infoCol)
+
+                val btnCopy = Button(this).apply {
+                    text = "Copy"
+                    isAllCaps = false
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    background = makeBg("#2C3147", 8f)
+                    setPadding((8 * d).toInt(), 0, (8 * d).toInt(), 0)
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (34 * d).toInt()).apply {
+                        marginEnd = (6 * d).toInt()
+                    }
+                    setOnClickListener {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Stream URL", chosen.url))
+                        Toast.makeText(this@MainActivity, "Stream URL copied!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                card.addView(btnCopy)
+
+                val btnDl = Button(this).apply {
+                    text = "DL"
+                    isAllCaps = false
+                    textSize = 12f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    setTextColor(Color.WHITE)
+                    background = makeBg("#FF5500", 8f)
+                    setPadding((12 * d).toInt(), 0, (12 * d).toInt(), 0)
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (34 * d).toInt())
+                    setOnClickListener {
+                        dialog.dismiss()
+                        val safeTitle = pageTitle.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36).ifBlank { "Shersha_Video" }
+                        val qTag = chosen.quality.substringBefore(" ").replace(Regex("[^a-zA-Z0-9]"), "")
+                        val outExt = if (isHls) "mp4" else chosen.ext
+                        val fileName = "${safeTitle}_${qTag}.$outExt"
+                        val mime = if (isAudio) "audio/${if (outExt == "m4a") "mp4" else outExt}" else "video/$outExt"
+                        startRealDownload(chosen.url, fileName, mime, chosen.userAgent, referer, chosen.audioUrl)
+                    }
+                }
+                card.addView(btnDl)
+
+                card.setOnClickListener { btnDl.performClick() }
+                listContainer.addView(card)
+            }
         }
 
+        fun refreshChips() {
+            chipButtons.forEach { (key, b) ->
+                val active = key == currentFilter
+                b.background = makeBg(if (active) "#FF5500" else "#1E2235", 99f, if (active) "#FF7A33" else "#334155")
+                b.setTextColor(if (active) Color.WHITE else Color.parseColor("#CBD5E1"))
+            }
+        }
+
+        chipDefs.forEach { (key, label) ->
+            val b = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 11.5f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setPadding((10 * d).toInt(), (4 * d).toInt(), (10 * d).toInt(), (4 * d).toInt())
+                layoutParams = LinearLayout.LayoutParams(0, (32 * d).toInt(), 1f).apply {
+                    marginEnd = (6 * d).toInt()
+                }
+                setOnClickListener {
+                    currentFilter = key
+                    refreshChips()
+                    renderList()
+                }
+            }
+            chipButtons.add(key to b)
+            filterRow.addView(b)
+        }
+        refreshChips()
+        root.addView(filterRow)
+
+        val scroll = android.widget.ScrollView(this).apply {
+            addView(listContainer)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = (10 * d).toInt()
+            }
+        }
+        root.addView(scroll)
+
+        // Bottom actions row: Rescan / Clear / Close
+        val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnClear = Button(this).apply {
+            text = "Clear List"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(Color.parseColor("#F87171"))
+            background = makeBg("#1E2235", 10f, "#334155")
+            layoutParams = LinearLayout.LayoutParams(0, (38 * d).toInt(), 1f).apply { marginEnd = (8 * d).toInt() }
+            setOnClickListener {
+                currentTab()?.detectedVideos?.clear()
+                updateVideoButtonUi()
+                dialog.dismiss()
+                Toast.makeText(this@MainActivity, "Detected list cleared", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val btnClose = Button(this).apply {
+            text = "Close"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            background = makeBg("#2C3147", 10f)
+            layoutParams = LinearLayout.LayoutParams(0, (38 * d).toInt(), 1f)
+            setOnClickListener { dialog.dismiss() }
+        }
+        bottomRow.addView(btnClear)
+        bottomRow.addView(btnClose)
+        root.addView(bottomRow)
+
+        renderList()
+        dialog.setContentView(root)
         dialog.show()
     }
 
