@@ -49,15 +49,39 @@ object FileDownloader {
         } catch (_: Throwable) {}
     }
     private val pauseFlags = ConcurrentHashMap<String, Boolean>()
+    private val activeRunTokens = ConcurrentHashMap<String, Long>()
+    private val tokenSeq = AtomicLong(0L)
+
+    private fun startNewRun(dlId: String): Long {
+        val token = tokenSeq.incrementAndGet()
+        activeRunTokens[dlId] = token
+        pauseFlags[dlId] = false
+        return token
+    }
+
+    private fun isCancelled(dlId: String, runToken: Long): Boolean {
+        return pauseFlags[dlId] == true || activeRunTokens[dlId] != runToken
+    }
+
+    private fun isSuperseded(dlId: String, runToken: Long): Boolean {
+        val cur = activeRunTokens[dlId]
+        return cur != null && cur != runToken
+    }
+
+    private fun clearRunToken(dlId: String, runToken: Long) {
+        activeRunTokens.remove(dlId, runToken)
+    }
 
     fun pauseDownload(prefs: PrivacyPrefs, id: String) {
         pauseFlags[id] = true
+        activeRunTokens.remove(id)
         val rec = prefs.getDownloads().firstOrNull { it.id == id } ?: return
         val mb = String.format("%.1f MB", rec.bytesDownloaded / (1024.0 * 1024.0))
+        val pausedStatus = if (rec.totalBytes > 0L) "Paused (${rec.progress}% • $mb)" else "Paused ($mb)"
         prefs.upsertDownload(
             rec.copy(
                 isPaused = true,
-                status = "Paused (${rec.progress}% • $mb)"
+                status = pausedStatus
             )
         )
     }
@@ -83,7 +107,17 @@ object FileDownloader {
         record: DownloadRecord,
         userAgent: String
     ) {
-        pauseFlags[record.id] = false
+        if (activeRunTokens.containsKey(record.id) && pauseFlags[record.id] != true) {
+            return
+        }
+        val runToken = startNewRun(record.id)
+        prefs.upsertDownload(
+            record.copy(
+                isPaused = false,
+                status = "Resuming…",
+                timestamp = System.currentTimeMillis()
+            )
+        )
         runDownloadThread(
             context = context,
             prefs = prefs,
@@ -95,7 +129,8 @@ object FileDownloader {
             referer = record.pageUrl,
             existingUri = if (canResumeUri(context, record.uriString)) record.uriString else "",
             resumeFromBytes = if (canResumeUri(context, record.uriString)) record.bytesDownloaded else 0L,
-            audioUrl = record.audioUrl.ifBlank { null }
+            audioUrl = record.audioUrl.ifBlank { null },
+            runToken = runToken
         )
     }
 
@@ -111,6 +146,7 @@ object FileDownloader {
         val cleanName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .ifBlank { "Shersha_${System.currentTimeMillis()}" }
         val dlId = System.currentTimeMillis().toString()
+        val runToken = startNewRun(dlId)
         prefs.upsertDownload(
             DownloadRecord(
                 id = dlId,
@@ -161,14 +197,40 @@ object FileDownloader {
                 outStream.use { os ->
                     inputStream.use { inp ->
                         while (true) {
+                            if (isCancelled(dlId, runToken)) {
+                                os.flush()
+                                if (!isSuperseded(dlId, runToken)) {
+                                    val mb = String.format("%.1f MB", downloaded / (1024.0 * 1024.0))
+                                    val pct = if (totalBytes > 0) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99) else 0
+                                    prefs.upsertDownload(
+                                        DownloadRecord(
+                                            id = dlId,
+                                            title = cleanName,
+                                            url = pageUrl,
+                                            mimeType = mimeType,
+                                            uriString = destUri.toString(),
+                                            status = if (totalBytes > 0) "Paused ($pct% • $mb)" else "Paused ($mb)",
+                                            progress = pct,
+                                            bytesDownloaded = downloaded,
+                                            totalBytes = if (totalBytes > 0) totalBytes else 0L,
+                                            isPaused = true,
+                                            isDone = false,
+                                            timestamp = System.currentTimeMillis(),
+                                            pageUrl = pageUrl,
+                                            audioUrl = ""
+                                        )
+                                    )
+                                }
+                                return@Thread
+                            }
                             val r = inp.read(buf)
                             if (r == -1) break
                             os.write(buf, 0, r)
                             downloaded += r
                             val now = System.currentTimeMillis()
-                            if (now - lastUpdate > 300L) {
+                            if (now - lastUpdate > 300L && !isCancelled(dlId, runToken)) {
                                 lastUpdate = now
-                                val pct = if (totalBytes > 0) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99) else 50
+                                val pct = if (totalBytes > 0) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99) else 0
                                 val mb = String.format("%.1f MB", downloaded / (1024.0 * 1024.0))
                                 prefs.upsertDownload(
                                     DownloadRecord(
@@ -180,7 +242,7 @@ object FileDownloader {
                                         status = "Downloading ($mb)",
                                         progress = pct,
                                         bytesDownloaded = downloaded,
-                                        totalBytes = if (totalBytes > 0) totalBytes else downloaded,
+                                        totalBytes = if (totalBytes > 0) totalBytes else 0L,
                                         isPaused = false,
                                         isDone = false,
                                         timestamp = System.currentTimeMillis(),
@@ -217,24 +279,28 @@ object FileDownloader {
                 )
             } catch (e: Exception) {
                 try { inputStream.close() } catch (_: Exception) {}
-                prefs.upsertDownload(
-                    DownloadRecord(
-                        id = dlId,
-                        title = cleanName,
-                        url = pageUrl,
-                        mimeType = mimeType,
-                        uriString = "",
-                        status = "Failed: ${e.message?.take(40) ?: "Error"}",
-                        progress = 0,
-                        bytesDownloaded = 0L,
-                        totalBytes = 0L,
-                        isPaused = false,
-                        isDone = false,
-                        timestamp = System.currentTimeMillis(),
-                        pageUrl = pageUrl,
-                        audioUrl = ""
+                if (!isCancelled(dlId, runToken)) {
+                    prefs.upsertDownload(
+                        DownloadRecord(
+                            id = dlId,
+                            title = cleanName,
+                            url = pageUrl,
+                            mimeType = mimeType,
+                            uriString = "",
+                            status = "Failed: ${e.message?.take(40) ?: "Error"}",
+                            progress = 0,
+                            bytesDownloaded = 0L,
+                            totalBytes = 0L,
+                            isPaused = false,
+                            isDone = false,
+                            timestamp = System.currentTimeMillis(),
+                            pageUrl = pageUrl,
+                            audioUrl = ""
+                        )
                     )
-                )
+                }
+            } finally {
+                clearRunToken(dlId, runToken)
             }
         }.start()
     }
@@ -251,10 +317,14 @@ object FileDownloader {
     ) {
         val cleanName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_")
             .ifBlank { "Shersha_${System.currentTimeMillis()}" }
-        val dlId = System.currentTimeMillis().toString()
-        pauseFlags[dlId] = false
+        val activeSameUrl = prefs.getDownloads().firstOrNull {
+            !it.isDone && !it.isPaused && it.url == url && activeRunTokens.containsKey(it.id)
+        }
+        if (activeSameUrl != null) return
 
-        val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: ""
+        val dlId = System.currentTimeMillis().toString()
+        val runToken = startNewRun(dlId)
+
         prefs.upsertDownload(
             DownloadRecord(
                 id = dlId,
@@ -285,7 +355,8 @@ object FileDownloader {
             referer = referer,
             existingUri = "",
             resumeFromBytes = 0L,
-            audioUrl = audioUrl
+            audioUrl = audioUrl,
+            runToken = runToken
         )
     }
 
@@ -377,7 +448,8 @@ object FileDownloader {
         referer: String,
         existingUri: String,
         resumeFromBytes: Long,
-        audioUrl: String? = null
+        audioUrl: String? = null,
+        runToken: Long
     ) {
         Thread {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -385,15 +457,16 @@ object FileDownloader {
             val notifId = (dlId.takeLast(6).toIntOrNull() ?: 2001)
 
             try {
+                if (isCancelled(dlId, runToken)) return@Thread
                 if (url.contains(".m3u8", ignoreCase = true) || url.contains("/hls_playlist", ignoreCase = true)) {
                     runHlsSegmentedDownload(
-                        context, prefs, nm, notifId, dlId, initialName, url, audioUrl, mimeType, userAgent, referer
+                        context, prefs, nm, notifId, dlId, initialName, url, audioUrl, mimeType, userAgent, referer, runToken
                     )
                     return@Thread
                 }
                 if (!audioUrl.isNullOrBlank()) {
                     runDashMuxedDownload(
-                        context, prefs, nm, notifId, dlId, initialName, url, audioUrl, mimeType, userAgent, referer
+                        context, prefs, nm, notifId, dlId, initialName, url, audioUrl, mimeType, userAgent, referer, runToken
                     )
                     return@Thread
                 }
@@ -462,12 +535,14 @@ object FileDownloader {
                     try { probeConn.disconnect() } catch (_: Exception) {}
                 }
 
+                if (isCancelled(dlId, runToken)) return@Thread
+
                 if (useMultiThread) {
                     val ok = runMultiThreadDownload(
                         context, prefs, nm, notifId, dlId, cleanName, finalUrl,
-                        resolvedMime, userAgent, referer, totalBytes
+                        resolvedMime, userAgent, referer, totalBytes, runToken
                     )
-                    if (ok) return@Thread
+                    if (ok || isCancelled(dlId, runToken)) return@Thread
                 }
 
                 // For googlevideo.com (YouTube), download sequentially in 4MB Range chunks
@@ -480,9 +555,10 @@ object FileDownloader {
                         context, prefs, nm, notifId, dlId, cleanName, finalUrl, activeInitUrl,
                         resolvedMime, activeInitUa, referer, totalBytes,
                         existingUri = if (isPartialResume) existingUri else "",
-                        startFrom = if (isPartialResume) resumeFromBytes else 0L
+                        startFrom = if (isPartialResume) resumeFromBytes else 0L,
+                        runToken = runToken
                     )
-                    if (okChunked) return@Thread
+                    if (okChunked || isCancelled(dlId, runToken)) return@Thread
                 }
 
                 // Open a fresh full-stream connection for single-stream download / fallback
@@ -528,16 +604,19 @@ object FileDownloader {
 
                 val input = BufferedInputStream(streamConn.inputStream, SINGLE_BUFFER_BYTES)
                 val bufferedOut = BufferedOutputStream(outStream, SINGLE_BUFFER_BYTES)
-                val buffer = ByteArray(SINGLE_BUFFER_BYTES)
+                val buffer = ByteArray(256 * 1024)
                 var downloaded = if (isPartialResume) resumeFromBytes else 0L
                 var lastUiTime = 0L
                 var bytesSinceLast = 0L
 
                 bufferedOut.use { out ->
                     while (true) {
-                        if (pauseFlags[dlId] == true) {
+                        if (isCancelled(dlId, runToken)) {
                             out.flush()
-                            savePaused(prefs, nm, notifId, dlId, cleanName, finalUrl, resolvedMime, savedUriString, downloaded, totalBytes)
+                            try { streamConn.disconnect() } catch (_: Exception) {}
+                            if (!isSuperseded(dlId, runToken)) {
+                                savePaused(prefs, nm, notifId, dlId, cleanName, finalUrl, resolvedMime, savedUriString, downloaded, totalBytes, runToken)
+                            }
                             return@Thread
                         }
 
@@ -548,39 +627,45 @@ object FileDownloader {
                         bytesSinceLast += read
 
                         val now = System.currentTimeMillis()
-                        if (now - lastUiTime >= 900) {
+                        if (now - lastUiTime >= 750 && !isCancelled(dlId, runToken)) {
                             val elapsedSec = ((now - lastUiTime).coerceAtLeast(1)) / 1000.0
                             val speedMb = if (lastUiTime > 0) (bytesSinceLast / (1024.0 * 1024.0)) / elapsedSec else 0.0
                             lastUiTime = now
                             bytesSinceLast = 0L
-                            updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, finalUrl, resolvedMime, savedUriString, downloaded, totalBytes, speedMb, "4MB Stream")
+                            updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, finalUrl, resolvedMime, savedUriString, downloaded, totalBytes, speedMb, "4MB Stream", runToken)
                         }
                     }
                     out.flush()
                 }
 
-                finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, finalUrl, resolvedMime, savedUriString, downloaded, totalBytes)
+                if (!isCancelled(dlId, runToken)) {
+                    finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, finalUrl, resolvedMime, savedUriString, downloaded, totalBytes, runToken)
+                }
             } catch (e: Exception) {
-                val prev = prefs.getDownloads().firstOrNull { it.id == dlId }
-                prefs.upsertDownload(
-                    DownloadRecord(
-                        id = dlId,
-                        title = prev?.title ?: initialName,
-                        url = url,
-                        mimeType = prev?.mimeType ?: mimeType,
-                        uriString = prev?.uriString ?: existingUri,
-                        status = "Paused/Error (${e.message}) - Tap Resume",
-                        progress = prev?.progress ?: 0,
-                        bytesDownloaded = prev?.bytesDownloaded ?: resumeFromBytes,
-                        totalBytes = prev?.totalBytes ?: 0L,
-                        isPaused = true,
-                        isDone = false,
-                        timestamp = System.currentTimeMillis(),
-                        pageUrl = prev?.pageUrl ?: referer,
-                        audioUrl = prev?.audioUrl ?: (audioUrl ?: "")
+                if (!isCancelled(dlId, runToken)) {
+                    val prev = prefs.getDownloads().firstOrNull { it.id == dlId }
+                    prefs.upsertDownload(
+                        DownloadRecord(
+                            id = dlId,
+                            title = prev?.title ?: initialName,
+                            url = url,
+                            mimeType = prev?.mimeType ?: mimeType,
+                            uriString = prev?.uriString ?: existingUri,
+                            status = "Paused/Error (${e.message}) - Tap Resume",
+                            progress = prev?.progress ?: 0,
+                            bytesDownloaded = prev?.bytesDownloaded ?: resumeFromBytes,
+                            totalBytes = prev?.totalBytes ?: 0L,
+                            isPaused = true,
+                            isDone = false,
+                            timestamp = System.currentTimeMillis(),
+                            pageUrl = prev?.pageUrl ?: referer,
+                            audioUrl = prev?.audioUrl ?: (audioUrl ?: "")
+                        )
                     )
-                )
-                nm.cancel(notifId)
+                    nm.cancel(notifId)
+                }
+            } finally {
+                clearRunToken(dlId, runToken)
             }
         }.start()
     }
@@ -613,6 +698,7 @@ object FileDownloader {
         outFile: File,
         ua: String,
         dlId: String,
+        runToken: Long,
         onPartProgress: (Int, Int, Long, Double) -> Unit
     ): Boolean {
         val total = segs.size
@@ -638,7 +724,7 @@ object FileDownloader {
         }
 
         for (i in segs.indices) {
-            if (pauseFlags[dlId] == true) return false
+            if (isCancelled(dlId, runToken)) return false
             val partFile = File(segsDir, "seg_${prefix}_${i}.part")
             val tmpFile = File(segsDir, "seg_${prefix}_${i}.tmp")
             if (!partFile.exists() || partFile.length() == 0L) {
@@ -653,7 +739,7 @@ object FileDownloader {
                 FileOutputStream(tmpFile).use { fos ->
                     val inp = BufferedInputStream(c.inputStream, 128 * 1024)
                     while (true) {
-                        if (pauseFlags[dlId] == true) {
+                        if (isCancelled(dlId, runToken)) {
                             c.disconnect()
                             return false
                         }
@@ -899,6 +985,7 @@ object FileDownloader {
         dlId: String,
         referer: String,
         isAudioTrack: Boolean,
+        runToken: Long,
         onProgress: (Long, Long, Double) -> Unit
     ): Boolean {
         var activeUrl = fileUrl
@@ -961,7 +1048,7 @@ object FileDownloader {
         BufferedOutputStream(FileOutputStream(destFile, downloaded > 0L), 1024 * 1024).use { out ->
             if (total > 0L) {
                 while (downloaded < total) {
-                    if (pauseFlags[dlId] == true) { out.flush(); return false }
+                    if (isCancelled(dlId, runToken)) { out.flush(); return false }
                     var endByte = minOf(downloaded + chunkSize - 1L, total - 1L)
                     var c = openStreamPart(activeUrl, activeUa, downloaded, endByte)
                     var code = c.responseCode
@@ -1005,7 +1092,7 @@ object FileDownloader {
                     }
                     val inp = BufferedInputStream(c.inputStream, 256 * 1024)
                     while (true) {
-                        if (pauseFlags[dlId] == true) { out.flush(); c.disconnect(); return false }
+                        if (isCancelled(dlId, runToken)) { out.flush(); c.disconnect(); return false }
                         val r = inp.read(buf)
                         if (r == -1) break
                         out.write(buf, 0, r)
@@ -1034,7 +1121,7 @@ object FileDownloader {
                 }
                 val inp = BufferedInputStream(c.inputStream, 256 * 1024)
                 while (true) {
-                    if (pauseFlags[dlId] == true) { c.disconnect(); return false }
+                    if (isCancelled(dlId, runToken)) { c.disconnect(); return false }
                     val r = inp.read(buf)
                     if (r == -1) break
                     out.write(buf, 0, r)
@@ -1058,14 +1145,16 @@ object FileDownloader {
         audioUrl: String,
         mime: String,
         userAgent: String,
-        referer: String
+        referer: String,
+        runToken: Long
     ) {
         val dashDir = File(context.cacheDir, "dash_parts/$dlId").apply { mkdirs() }
         var keepCache = false
         try {
             val vFile = File(dashDir, "video.mp4")
             val aFile = File(dashDir, "audio.m4a")
-            val okV = downloadUrlToLocalFile(videoUrl, vFile, userAgent, dlId, referer, false) { dl, tot, spd ->
+            val okV = downloadUrlToLocalFile(videoUrl, vFile, userAgent, dlId, referer, false, runToken) { dl, tot, spd ->
+                if (isCancelled(dlId, runToken)) return@downloadUrlToLocalFile
                 val pct = if (tot > 0) ((dl * 80) / tot).toInt().coerceIn(1, 80) else 40
                 val mb = String.format("%.1f MB", dl / (1024.0 * 1024.0))
                 val spdStr = String.format("%.1f MB/s", spd)
@@ -1082,11 +1171,14 @@ object FileDownloader {
             }
             if (!okV) {
                 keepCache = true
-                savePaused(prefs, nm, notifId, dlId, cleanName, videoUrl, mime, "", vFile.length(), 0L)
+                if (!isSuperseded(dlId, runToken)) {
+                    savePaused(prefs, nm, notifId, dlId, cleanName, videoUrl, mime, "", vFile.length(), 0L, runToken)
+                }
                 return
             }
 
-            val okA = downloadUrlToLocalFile(audioUrl, aFile, userAgent, dlId, referer, true) { dl, tot, spd ->
+            val okA = downloadUrlToLocalFile(audioUrl, aFile, userAgent, dlId, referer, true, runToken) { dl, tot, spd ->
+                if (isCancelled(dlId, runToken)) return@downloadUrlToLocalFile
                 val pct = 80 + if (tot > 0) ((dl * 15) / tot).toInt().coerceIn(1, 15) else 10
                 val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
                 prefs.upsertDownload(
@@ -1100,12 +1192,16 @@ object FileDownloader {
             }
             if (!okA) {
                 keepCache = true
-                savePaused(prefs, nm, notifId, dlId, cleanName, videoUrl, mime, "", vFile.length(), 0L)
+                if (!isSuperseded(dlId, runToken)) {
+                    savePaused(prefs, nm, notifId, dlId, cleanName, videoUrl, mime, "", vFile.length(), 0L, runToken)
+                }
                 return
             }
 
             val (savedUriString, finalSize) = saveMuxedOrCopyToDownloads(context, cleanName, mime, vFile, aFile)
-            finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, videoUrl, mime, savedUriString, finalSize, finalSize)
+            if (!isCancelled(dlId, runToken)) {
+                finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, videoUrl, mime, savedUriString, finalSize, finalSize, runToken)
+            }
         } catch (e: Exception) {
             keepCache = true
             throw e
@@ -1127,7 +1223,8 @@ object FileDownloader {
         audioM3u8Url: String?,
         mime: String,
         userAgent: String,
-        referer: String
+        referer: String,
+        runToken: Long
     ) {
         val partsDir = File(context.cacheDir, "hls_parts/$dlId").apply { mkdirs() }
         var isPausedNow = false
@@ -1136,7 +1233,8 @@ object FileDownloader {
             if (vSegs.isEmpty()) throw Exception("No video parts found")
 
             val rawVideoFile = File(partsDir, "video_merged.mp4")
-            val okVideo = downloadSegmentsToFile(partsDir, "v", vInit, vSegs, rawVideoFile, userAgent, dlId) { done, tot, bytes, spd ->
+            val okVideo = downloadSegmentsToFile(partsDir, "v", vInit, vSegs, rawVideoFile, userAgent, dlId, runToken) { done, tot, bytes, spd ->
+                if (isCancelled(dlId, runToken)) return@downloadSegmentsToFile
                 val pct = ((done * 85) / tot.coerceAtLeast(1)).coerceIn(1, 85)
                 val mb = String.format("%.1f MB", bytes / (1024.0 * 1024.0))
                 val spdStr = String.format("%.1f MB/s", spd)
@@ -1158,7 +1256,9 @@ object FileDownloader {
             }
             if (!okVideo) {
                 isPausedNow = true
-                savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L)
+                if (!isSuperseded(dlId, runToken)) {
+                    savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L, runToken)
+                }
                 return
             }
 
@@ -1168,7 +1268,8 @@ object FileDownloader {
                     val (aInit, aSegs) = fetchPlaylistSegments(audioM3u8Url, userAgent)
                     if (aSegs.isNotEmpty()) {
                         val af = File(partsDir, "audio_merged.m4a")
-                        val okAudio = downloadSegmentsToFile(partsDir, "a", aInit, aSegs, af, userAgent, dlId) { done, tot, _, _ ->
+                        val okAudio = downloadSegmentsToFile(partsDir, "a", aInit, aSegs, af, userAgent, dlId, runToken) { done, tot, _, _ ->
+                            if (isCancelled(dlId, runToken)) return@downloadSegmentsToFile
                             val pct = 85 + ((done * 10) / tot.coerceAtLeast(1)).coerceIn(0, 10)
                             val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
                             prefs.upsertDownload(
@@ -1183,7 +1284,9 @@ object FileDownloader {
                         }
                         if (!okAudio) {
                             isPausedNow = true
-                            savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L)
+                            if (!isSuperseded(dlId, runToken)) {
+                                savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L, runToken)
+                            }
                             return
                         }
                         rawAudioFile = af
@@ -1193,7 +1296,9 @@ object FileDownloader {
             }
 
             val (savedUriString, finalSize) = saveMuxedOrCopyToDownloads(context, cleanName, mime, rawVideoFile, rawAudioFile)
-            finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, savedUriString, finalSize, finalSize)
+            if (!isCancelled(dlId, runToken)) {
+                finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, savedUriString, finalSize, finalSize, runToken)
+            }
         } finally {
             if (!isPausedNow) {
                 try { partsDir.deleteRecursively() } catch (_: Exception) {}
@@ -1215,7 +1320,8 @@ object FileDownloader {
         referer: String,
         totalBytes: Long,
         existingUri: String,
-        startFrom: Long
+        startFrom: Long,
+        runToken: Long
     ): Boolean {
         var savedUriString = existingUri
         var outStream: OutputStream? = null
@@ -1258,9 +1364,11 @@ object FileDownloader {
 
             BufferedOutputStream(outStream, 1024 * 1024).use { out ->
                 while (downloaded < totalBytes) {
-                    if (pauseFlags[dlId] == true) {
+                    if (isCancelled(dlId, runToken)) {
                         out.flush()
-                        savePaused(prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes)
+                        if (!isSuperseded(dlId, runToken)) {
+                            savePaused(prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes, runToken)
+                        }
                         return true
                     }
 
@@ -1310,10 +1418,12 @@ object FileDownloader {
 
                     val inp = BufferedInputStream(c.inputStream, 256 * 1024)
                     while (true) {
-                        if (pauseFlags[dlId] == true) {
+                        if (isCancelled(dlId, runToken)) {
                             out.flush()
                             c.disconnect()
-                            savePaused(prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes)
+                            if (!isSuperseded(dlId, runToken)) {
+                                savePaused(prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes, runToken)
+                            }
                             return true
                         }
                         val read = inp.read(buf)
@@ -1328,7 +1438,7 @@ object FileDownloader {
                             val spd = (bytesSinceLast / (1024.0 * 1024.0)) / sec
                             lastUiTime = now
                             bytesSinceLast = 0L
-                            updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes, spd, "Turbo Range")
+                            updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes, spd, "Turbo Range", runToken)
                         }
                     }
                     c.disconnect()
@@ -1337,7 +1447,9 @@ object FileDownloader {
                 out.flush()
             }
 
-            finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes)
+            if (!isCancelled(dlId, runToken)) {
+                finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, origUrl, mime, savedUriString, downloaded, totalBytes, runToken)
+            }
             return true
         } catch (e: Exception) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && savedUriString.isNotBlank() && startFrom == 0L) {
@@ -1358,7 +1470,8 @@ object FileDownloader {
         mime: String,
         userAgent: String,
         referer: String,
-        totalBytes: Long
+        totalBytes: Long,
+        runToken: Long
     ): Boolean {
         var pfd: ParcelFileDescriptor? = null
         var raf: RandomAccessFile? = null
@@ -1404,16 +1517,16 @@ object FileDownloader {
             Thread {
                 var lastBytes = 0L
                 var lastTime = System.currentTimeMillis()
-                while (!monitorDone.get()) {
-                    try { Thread.sleep(600) } catch (_: Exception) {}
-                    if (monitorDone.get()) break
+                while (!monitorDone.get() && !isCancelled(dlId, runToken)) {
+                    try { Thread.sleep(500) } catch (_: Exception) {}
+                    if (monitorDone.get() || isCancelled(dlId, runToken)) break
                     val cur = downloadedTotal.get()
                     val now = System.currentTimeMillis()
                     val sec = ((now - lastTime).coerceAtLeast(1)) / 1000.0
                     val speedMb = ((cur - lastBytes) / (1024.0 * 1024.0)) / sec
                     lastBytes = cur
                     lastTime = now
-                    updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, cur, totalBytes, speedMb, "${activeThreads}x Turbo")
+                    updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, cur, totalBytes, speedMb, "${activeThreads}x Turbo", runToken)
                 }
             }.start()
 
@@ -1425,7 +1538,7 @@ object FileDownloader {
                     var segDone = false
                     var attempt = 0
                     try {
-                        while (!segDone && attempt < 3 && pauseFlags[dlId] != true && !failed.get()) {
+                        while (!segDone && attempt < 3 && !isCancelled(dlId, runToken) && !failed.get()) {
                             attempt++
                             try {
                                 val c = openConn(url, userAgent, referer, "bytes=$writePos-$end")
@@ -1437,7 +1550,7 @@ object FileDownloader {
                                 val inp = BufferedInputStream(c.inputStream, CHUNK_BUFFER_BYTES)
                                 val buf = ByteArray(CHUNK_BUFFER_BYTES)
                                 while (true) {
-                                    if (pauseFlags[dlId] == true || failed.get()) break
+                                    if (isCancelled(dlId, runToken) || failed.get()) break
                                     val read = inp.read(buf)
                                     if (read == -1) break
                                     val bb = ByteBuffer.wrap(buf, 0, read)
@@ -1447,7 +1560,7 @@ object FileDownloader {
                                     downloadedTotal.addAndGet(read.toLong())
                                 }
                                 c.disconnect()
-                                if (writePos > end || pauseFlags[dlId] == true || failed.get()) {
+                                if (writePos > end || isCancelled(dlId, runToken) || failed.get()) {
                                     segDone = true
                                 }
                             } catch (_: Exception) {
@@ -1468,8 +1581,10 @@ object FileDownloader {
             pfd?.close()
             raf?.close()
 
-            if (pauseFlags[dlId] == true) {
-                savePaused(prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, downloadedTotal.get(), totalBytes)
+            if (isCancelled(dlId, runToken)) {
+                if (!isSuperseded(dlId, runToken)) {
+                    savePaused(prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, downloadedTotal.get(), totalBytes, runToken)
+                }
                 return true
             }
 
@@ -1480,7 +1595,9 @@ object FileDownloader {
                 return false
             }
 
-            finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, totalBytes, totalBytes)
+            if (!isCancelled(dlId, runToken)) {
+                finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, totalBytes, totalBytes, runToken)
+            }
             return true
         } catch (_: Exception) {
             try { pfd?.close() } catch (_: Exception) {}
@@ -1502,8 +1619,10 @@ object FileDownloader {
         downloaded: Long,
         totalBytes: Long,
         speedMb: Double,
-        modeTag: String
+        modeTag: String,
+        runToken: Long
     ) {
+        if (isCancelled(dlId, runToken)) return
         val pct = if (totalBytes > 0) ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 99) else 0
         val dlMb = String.format("%.1f MB", downloaded / (1024.0 * 1024.0))
         val totStr = if (totalBytes > 0) " / ${String.format("%.1f MB", totalBytes / (1024.0 * 1024.0))}" else ""
@@ -1549,11 +1668,14 @@ object FileDownloader {
         mime: String,
         savedUriString: String,
         downloaded: Long,
-        totalBytes: Long
+        totalBytes: Long,
+        runToken: Long
     ) {
-        val pct = if (totalBytes > 0) ((downloaded * 100) / totalBytes).toInt() else 0
+        if (isSuperseded(dlId, runToken)) return
+        val pct = if (totalBytes > 0) ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 99) else 0
         val mb = String.format("%.1f MB", downloaded / (1024.0 * 1024.0))
         val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: ""
+        val statusText = if (totalBytes > 0L) "Paused ($pct% • $mb)" else "Paused ($mb)"
         prefs.upsertDownload(
             DownloadRecord(
                 id = dlId,
@@ -1561,7 +1683,7 @@ object FileDownloader {
                 url = url,
                 mimeType = mime,
                 uriString = savedUriString,
-                status = "Paused ($pct% • $mb)",
+                status = statusText,
                 progress = pct,
                 bytesDownloaded = downloaded,
                 totalBytes = totalBytes,
@@ -1585,8 +1707,10 @@ object FileDownloader {
         mime: String,
         savedUriString: String,
         downloaded: Long,
-        totalBytes: Long
+        totalBytes: Long,
+        runToken: Long
     ) {
+        if (isCancelled(dlId, runToken)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && savedUriString.isNotBlank()) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.IS_PENDING, 0)
