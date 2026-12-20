@@ -4973,10 +4973,11 @@ class MainActivity : AppCompatActivity() {
                         currentUrl = loc
                     } else break
                 }
-                val total = (conn?.contentLengthLong ?: -1L).let { if (it > 0L) it else expectedSize }
+                val activeConn = conn ?: throw IllegalStateException("Connection failed")
+                val total = activeConn.contentLengthLong.let { if (it > 0L) it else expectedSize }
                 var lastNotifMs = 0L
                 var readTotal = 0L
-                conn.inputStream.use { inp ->
+                activeConn.inputStream.use { inp ->
                     java.io.FileOutputStream(partFile).use { out ->
                         val buf = ByteArray(65536)
                         while (true) {
