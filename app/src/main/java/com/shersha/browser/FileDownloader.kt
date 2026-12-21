@@ -1502,37 +1502,53 @@ object FileDownloader {
             }
 
             var rawAudioFile: File? = null
+            var audioSuffix = ""
             if (!effectiveAudioUrl.isNullOrBlank()) {
-                try {
-                    val aPlaylist = fetchPlaylistSegments(effectiveAudioUrl, userAgent, referer)
-                    val aInit = aPlaylist.initUrl
-                    val aSegs = aPlaylist.segs
-                    if (aSegs.isNotEmpty()) {
-                        val af = File(partsDir, "audio_merged.m4a")
-                        val okAudio = downloadSegmentsToFile(partsDir, "a", aInit, aSegs, af, userAgent, referer, dlId, runToken) { done, tot, _, _ ->
-                            if (isCancelled(dlId, runToken)) return@downloadSegmentsToFile
-                            val pct = 85 + ((done * 10) / tot.coerceAtLeast(1)).coerceIn(0, 10)
-                            val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
-                            prefs.upsertDownload(
-                                DownloadRecord(
-                                    id = dlId, title = cleanName, url = m3u8Url, mimeType = mime, uriString = "",
-                                    status = "$pct% • Downloading Audio Parts ($done/$tot)…", progress = pct,
-                                    bytesDownloaded = rawVideoFile.length(), totalBytes = 0L, isPaused = false,
-                                    isDone = false, timestamp = System.currentTimeMillis(), pageUrl = prevPageUrl,
-                                    audioUrl = effectiveAudioUrl
-                                )
-                            )
-                        }
-                        if (!okAudio) {
-                            isPausedNow = true
-                            if (!isSuperseded(dlId, runToken)) {
-                                savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L, runToken)
-                            }
-                            return
-                        }
-                        rawAudioFile = af
+                var audioOk = false
+                for (aAttempt in 1..2) {
+                    if (isCancelled(dlId, runToken)) {
+                        isPausedNow = true
+                        return
                     }
-                } catch (_: Exception) {
+                    try {
+                        val aPlaylist = fetchPlaylistSegments(effectiveAudioUrl, userAgent, referer)
+                        val aInit = aPlaylist.initUrl
+                        val aSegs = aPlaylist.segs
+                        if (aSegs.isNotEmpty()) {
+                            val af = File(partsDir, "audio_merged.m4a")
+                            val okAudio = downloadSegmentsToFile(partsDir, "a", aInit, aSegs, af, userAgent, referer, dlId, runToken) { done, tot, _, _ ->
+                                if (isCancelled(dlId, runToken)) return@downloadSegmentsToFile
+                                val pct = 85 + ((done * 10) / tot.coerceAtLeast(1)).coerceIn(0, 10)
+                                val prevPageUrl = prefs.getDownloads().firstOrNull { it.id == dlId }?.pageUrl ?: referer
+                                prefs.upsertDownload(
+                                    DownloadRecord(
+                                        id = dlId, title = cleanName, url = m3u8Url, mimeType = mime, uriString = "",
+                                        status = "$pct% • Downloading Audio Parts ($done/$tot)…", progress = pct,
+                                        bytesDownloaded = rawVideoFile.length(), totalBytes = 0L, isPaused = false,
+                                        isDone = false, timestamp = System.currentTimeMillis(), pageUrl = prevPageUrl,
+                                        audioUrl = effectiveAudioUrl
+                                    )
+                                )
+                            }
+                            if (!okAudio) {
+                                isPausedNow = true
+                                if (!isSuperseded(dlId, runToken)) {
+                                    savePaused(prefs, nm, notifId, dlId, cleanName, m3u8Url, mime, "", rawVideoFile.length(), 0L, runToken)
+                                }
+                                return
+                            }
+                            if (af.exists() && af.length() > 0L) {
+                                rawAudioFile = af
+                                audioOk = true
+                                break
+                            }
+                        }
+                    } catch (_: Exception) {
+                        if (aAttempt < 2) try { Thread.sleep(300L) } catch (_: Exception) {}
+                    }
+                }
+                if (!audioOk) {
+                    audioSuffix = " • No Audio"
                 }
             }
 
@@ -1551,7 +1567,7 @@ object FileDownloader {
             val (savedUriString, finalSize, savedName) = saveMuxedOrCopyToDownloads(context, cleanName, mime, rawVideoFile, rawAudioFile)
             if (!isCancelled(dlId, runToken)) {
                 val finalMime = if (savedName.endsWith(".ts", true)) "video/mp2t" else "video/mp4"
-                finishMediaStore(context, prefs, nm, notifId, dlId, savedName, m3u8Url, finalMime, savedUriString, finalSize, finalSize, runToken)
+                finishMediaStore(context, prefs, nm, notifId, dlId, savedName, m3u8Url, finalMime, savedUriString, finalSize, finalSize, runToken, audioSuffix)
             }
         } finally {
             if (!isPausedNow) {
@@ -1962,7 +1978,8 @@ object FileDownloader {
         savedUriString: String,
         downloaded: Long,
         totalBytes: Long,
-        runToken: Long
+        runToken: Long,
+        statusSuffix: String = ""
     ) {
         if (isCancelled(dlId, runToken)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && savedUriString.isNotBlank()) {
@@ -1981,7 +1998,7 @@ object FileDownloader {
                 url = url,
                 mimeType = mime,
                 uriString = savedUriString,
-                status = "Saved in Downloads ($finalMb)",
+                status = "Saved in Downloads ($finalMb)$statusSuffix",
                 progress = 100,
                 bytesDownloaded = downloaded,
                 totalBytes = totalBytes,

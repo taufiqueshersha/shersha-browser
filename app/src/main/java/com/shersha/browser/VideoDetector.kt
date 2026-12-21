@@ -23,6 +23,8 @@ object VideoDetector {
         if (url.isNullOrBlank()) return false
         val lower = url.lowercase()
         if (lower.contains(".ts?") || lower.endsWith(".ts") || lower.contains(".m4s?") || lower.endsWith(".m4s")) return false
+        val cleanCheck = lower.substringBefore("?").substringBefore("#")
+        if (cleanCheck.endsWith("/init.mp4") || cleanCheck == "init.mp4" || cleanCheck.endsWith(".html") || cleanCheck.endsWith(".htm") || cleanCheck.endsWith(".json") || cleanCheck.endsWith(".xml") || cleanCheck.endsWith(".txt") || cleanCheck.endsWith(".js") || cleanCheck.endsWith(".css")) return false
         val clean = lower.substringBefore("?").substringBefore("#")
         if (videoExtensions.any { clean.endsWith(it) }) return true
         return lower.contains(".mp4?") ||
@@ -421,7 +423,7 @@ object VideoDetector {
         "  var B=window.ShershaVideoBridge;\n" +
         "  if(!B)return;\n" +
         "  var MEDIA_RE=/\\.(mp4|webm|mkv|mov|m4v|avi|flv|m3u8|mp3|m4a|aac|ogg|opus)(\\?|#|$)|\\/hls_playlist|mime=video|mime%3dvideo|mime=audio/i;\n" +
-        "  var SKIP_RE=/\\.(ts|m4s|cmfv|cmfa|js|css|png|jpg|jpeg|gif|webp|svg|woff|woff2|ico)(\\?|#|$)/i;\n" +
+        "  var SKIP_RE=/(\/init\.mp4|\.(ts|m4s|cmfv|cmfa|html|htm|json|xml|txt|js|css|png|jpg|jpeg|gif|webp|svg|woff|woff2|ico))(\?|#|$)/i;\n" +
         "  function send(u,w,h){\n" +
         "    try{\n" +
         "      if(!u||typeof u!=='string')return;\n" +

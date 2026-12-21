@@ -1725,10 +1725,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun presentQualityPicker(pageTitle: String, options: List<DetectedVideo>, referer: String) {
+    private fun presentQualityPicker(pageTitle: String, rawOptions: List<DetectedVideo>, referer: String) {
         val d = resources.displayMetrics.density
         val dialog = BottomSheetDialog(this)
         val audioExts = setOf("m4a", "mp3", "aac", "ogg", "opus")
+        val junkRe = Regex("(/init\\.mp4|\\.(html|htm|json|xml|txt|js|css)(\\?|#|$))", RegexOption.IGNORE_CASE)
+        val options = LinkedHashMap<String, DetectedVideo>().let { map ->
+            rawOptions.forEach { v ->
+                if (!junkRe.containsMatchIn(v.url)) {
+                    val key = "${v.quality.trim().lowercase()}|${v.ext.trim().lowercase()}"
+                    val existing = map[key]
+                    if (existing == null || (existing.audioUrl.isNullOrBlank() && !v.audioUrl.isNullOrBlank())) {
+                        map[key] = v
+                    }
+                }
+            }
+            map.values.toList()
+        }
         var currentFilter = "all"
 
         fun makeBg(hex: String, radiusDp: Float, strokeHex: String? = null): android.graphics.drawable.GradientDrawable {
@@ -1878,8 +1891,8 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(Color.WHITE)
                     gravity = android.view.Gravity.CENTER
                     background = makeBg(badgeHex, 8f)
-                    layoutParams = LinearLayout.LayoutParams((58 * d).toInt(), (36 * d).toInt()).apply {
-                        marginEnd = (10 * d).toInt()
+                    layoutParams = LinearLayout.LayoutParams((50 * d).toInt(), (34 * d).toInt()).apply {
+                        marginEnd = (8 * d).toInt()
                     }
                 }
                 card.addView(badgeTv)
@@ -1890,10 +1903,11 @@ class MainActivity : AppCompatActivity() {
                 }
                 val titleTv = TextView(this).apply {
                     text = chosen.quality
-                    textSize = 13f
+                    textSize = 12f
                     typeface = android.graphics.Typeface.DEFAULT_BOLD
                     setTextColor(Color.parseColor("#F1F5F9"))
-                    maxLines = 1
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                 }
                 val outExtLabel = if (isHls) "MP4 (HLS Parts)" else chosen.ext.uppercase()
                 val subTv = TextView(this).apply {
