@@ -1186,7 +1186,7 @@ class MainActivity : AppCompatActivity() {
         val targetUrl = linkUrl ?: imgUrl ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         actions.add("Open in Popup Window" to { showPopupWebViewDialog(targetUrl, null) })
-        actions.add("Open in New Tab" to { createNewTab(isPrivate = true, initialUrl = targetUrl) })
+        actions.add("Open in New Tab" to { val ct = currentTab(); createNewTab(isPrivate = ct?.isPrivate ?: true, initialUrl = targetUrl, isVault = ct?.isVault == true) })
         actions.add("Copy Link Address" to {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             cm.setPrimaryClip(android.content.ClipData.newPlainText("URL", targetUrl))
@@ -1242,7 +1242,7 @@ class MainActivity : AppCompatActivity() {
                             .let { if (it.contains(".")) it else "Shersha_Image_${System.currentTimeMillis()}.jpg" }
                         startRealDownload(imgUrl, fileName, "image/*", null, currentTab()?.url ?: "")
                     }
-                    1 -> createNewTab(isPrivate = currentTab()?.isPrivate ?: true, initialUrl = imgUrl)
+                    1 -> { val ct = currentTab(); createNewTab(isPrivate = ct?.isPrivate ?: true, initialUrl = imgUrl, isVault = ct?.isVault == true) }
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -2240,7 +2240,7 @@ class MainActivity : AppCompatActivity() {
                         val renderer = PdfRenderer(pfd)
                         val sb = StringBuilder()
                         sb.append("<!DOCTYPE html><html><head><meta charset='UTF-8'>")
-                        sb.append("<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=8,user-scalable=yes'>")
+                        sb.append("<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=10,user-scalable=yes'>")
                         sb.append("<style>")
                         sb.append("*{box-sizing:border-box;} body{margin:0;padding:10px;background:#090B14;color:#E8ECF4;font-family:sans-serif;}")
                         sb.append(".hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#13172B;border:1px solid #262D47;border-radius:10px;padding:10px 12px;margin-bottom:12px;position:sticky;top:4px;z-index:20;}")
@@ -2254,7 +2254,7 @@ class MainActivity : AppCompatActivity() {
                         sb.append(".ocr-layer{position:absolute;inset:0;z-index:5;}")
                         sb.append(".ocr-line{position:absolute;color:rgba(0,0,0,0.004);-webkit-user-select:text;user-select:text;line-height:1.0;white-space:pre;overflow:hidden;-webkit-touch-callout:default;}")
                         sb.append(".ocr-line::selection{background:rgba(56,189,248,0.38);color:transparent;}")
-                        sb.append(".pg-wrap img{width:100%;height:auto;display:block;}")
+                        sb.append(".pg-wrap img{width:100%;height:auto;display:block;image-rendering:-webkit-optimize-contrast;}")
                         sb.append(".txt-box{display:none;margin-top:8px;background:#0B0E1A;border:1px solid #334155;border-radius:8px;padding:10px;color:#E2E8F0;font-size:13px;line-height:1.5;white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text;text-align:left;}")
                         sb.append("</style></head><body>")
                         sb.append("<div class='hdr'><div class='hdr-title'>" + android.text.TextUtils.htmlEncode(name) + " (" + renderer.pageCount + " pages)</div></div>")
@@ -2262,10 +2262,10 @@ class MainActivity : AppCompatActivity() {
                         val renderedPages = mutableListOf<String>()
                         for (i in 0 until pageCount) {
                             val page = renderer.openPage(i)
-                            val maxDim = 2600f
-                            val fitScale = minOf(3.0f, maxDim / maxOf(page.width, page.height).toFloat())
-                            val w = (page.width * fitScale).toInt().coerceAtLeast(600)
-                            val h = (page.height * fitScale).toInt().coerceAtLeast(600)
+                            val maxDim = if (i < 25) 3200f else 2400f
+                            val fitScale = minOf(if (i < 25) 3.5f else 2.6f, maxDim / maxOf(page.width, page.height).toFloat())
+                            val w = (page.width * fitScale).toInt().coerceAtLeast(900)
+                            val h = (page.height * fitScale).toInt().coerceAtLeast(900)
                             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                             Canvas(bmp).drawColor(Color.WHITE)
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -2481,7 +2481,7 @@ class MainActivity : AppCompatActivity() {
             }
             try { popWv.destroy() } catch (_: Exception) {}
             dlg.dismiss()
-            createNewTab(isPrivate = parentIsPrivate, initialUrl = u)
+            createNewTab(isPrivate = parentIsPrivate, initialUrl = u, isVault = currentTab()?.isVault == true)
         }
 
         popWv.webViewClient = object : WebViewClient() {

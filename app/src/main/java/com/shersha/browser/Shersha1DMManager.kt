@@ -417,6 +417,8 @@ object Shersha1DMManager {
         }
         root.addView(btnDlSelected)
         dialog.setContentView(root)
+        dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
         dialog.show()
     }
 
@@ -690,8 +692,12 @@ object Shersha1DMManager {
         root.addView(catRow)
 
         root.addView(ScrollView(activity).apply {
+            isNestedScrollingEnabled = true
+            isSmoothScrollingEnabled = true
+            overScrollMode = View.OVER_SCROLL_ALWAYS
+            isVerticalScrollBarEnabled = true
             addView(dlListBox)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (240 * d).toInt()).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (300 * d).toInt()).apply {
                 bottomMargin = (8 * d).toInt()
             }
         })

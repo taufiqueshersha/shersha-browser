@@ -357,25 +357,45 @@ object ShershaFormTools {
             }
         }
         val presets = listOf(50, 100, 200, 500)
+        var isCustomSelected = !presets.contains(currentTargetKb)
         val chipButtons = mutableListOf<Pair<Int, Button>>()
+        val customInput = android.widget.EditText(activity).apply {
+            hint = "Custom target KB (e.g. 1024)"
+            setHintTextColor(Color.parseColor("#64748B"))
+            setTextColor(Color.WHITE)
+            textSize = 13.5f
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(if (isCustomSelected) currentTargetKb.toString() else "1024")
+            background = roundRect("#0F172A", 10f, activity, "#FBBF24")
+            setPadding((14 * d).toInt(), (10 * d).toInt(), (14 * d).toInt(), (10 * d).toInt())
+            visibility = if (isCustomSelected) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (8 * d).toInt()
+            }
+        }
         fun refreshChips() {
             chipButtons.forEach { (kb, b) ->
-                val active = kb == currentTargetKb
+                val active = if (kb == -1) isCustomSelected else (!isCustomSelected && kb == currentTargetKb)
                 b.background = roundRect(if (active) "#D97706" else "#1E293B", 8f, activity, if (active) "#FBBF24" else "#475569")
                 b.setTextColor(if (active) Color.WHITE else Color.parseColor("#CBD5E1"))
             }
+            customInput.visibility = if (isCustomSelected) View.VISIBLE else View.GONE
         }
         presets.forEach { kb ->
             val cb = Button(activity).apply {
-                text = "${kb} KB"
+                text = "${kb}K"
                 isAllCaps = false
-                textSize = 12f
+                textSize = 11.5f
                 typeface = Typeface.DEFAULT_BOLD
                 setPadding(0, (6 * d).toInt(), 0, (6 * d).toInt())
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins((3 * d).toInt(), 0, (3 * d).toInt(), 0)
+                    setMargins((2 * d).toInt(), 0, (2 * d).toInt(), 0)
                 }
                 setOnClickListener {
+                    isCustomSelected = false
                     currentTargetKb = kb
                     refreshChips()
                 }
@@ -383,12 +403,41 @@ object ShershaFormTools {
             chipButtons.add(kb to cb)
             chipRow.addView(cb)
         }
+        val customChip = Button(activity).apply {
+            text = "Custom"
+            isAllCaps = false
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, (6 * d).toInt(), 0, (6 * d).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f).apply {
+                setMargins((2 * d).toInt(), 0, (2 * d).toInt(), 0)
+            }
+            setOnClickListener {
+                isCustomSelected = true
+                refreshChips()
+                customInput.requestFocus()
+            }
+        }
+        chipButtons.add(-1 to customChip)
+        chipRow.addView(customChip)
         refreshChips()
         root.addView(chipRow)
+        root.addView(customInput)
 
         root.addView(makeBtn(activity, "Pick Image or PDF & Compress", "#B45309") {
+            val resolvedKb = if (isCustomSelected) {
+                val parsed = customInput.text.toString().trim().toIntOrNull()
+                if (parsed == null || parsed < 10 || parsed > 50000) {
+                    Toast.makeText(activity, "Valid KB enter karo (10 – 50000 KB)", Toast.LENGTH_SHORT).show()
+                    return@makeBtn
+                }
+                parsed
+            } else {
+                currentTargetKb
+            }
+            currentTargetKb = resolvedKb
             dialog.dismiss()
-            onPickFileForCompress(currentTargetKb)
+            onPickFileForCompress(resolvedKb)
         })
 
         val closeBtn = makeBtn(activity, "Close", "#1E293B", "#94A3B8") {
@@ -513,7 +562,7 @@ object ShershaFormTools {
         ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
 
         var sample = 1
-        val maxDim = 2200
+        val maxDim = if (targetKb >= 500) 3400 else 2400
         while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
             sample *= 2
         }
@@ -523,29 +572,41 @@ object ShershaFormTools {
             ?: throw IllegalStateException("Image decode nahi ho payi.")
 
         val baos = ByteArrayOutputStream()
-        var quality = 90
-        var best = ByteArray(0)
+        var bestFit: ByteArray? = null
+        var smallestAttempt = ByteArray(0)
 
+        // Binary search JPEG quality at current resolution to hit as close as possible UNDER targetBytes (e.g. 1024KB -> ~1010KB)
         for (scaleStep in 0 until 8) {
-            quality = 90
-            while (quality >= 24) {
+            var lo = 20
+            var hi = 98
+            var stepBest: ByteArray? = null
+            for (iter in 0 until 9) {
+                val mid = (lo + hi) / 2
                 baos.reset()
-                bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)
-                best = baos.toByteArray()
-                if (best.size <= targetBytes) {
-                    bmp.recycle()
-                    return best
+                bmp.compress(Bitmap.CompressFormat.JPEG, mid, baos)
+                val cur = baos.toByteArray()
+                if (smallestAttempt.isEmpty() || cur.size < smallestAttempt.size) {
+                    smallestAttempt = cur
                 }
-                quality -= 10
+                if (cur.size <= targetBytes) {
+                    stepBest = cur
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
             }
-            val newW = max(160, (bmp.width * 0.82f).roundToInt())
-            val newH = max(160, (bmp.height * 0.82f).roundToInt())
+            if (stepBest != null) {
+                bestFit = stepBest
+                break
+            }
+            val newW = max(180, (bmp.width * 0.85f).roundToInt())
+            val newH = max(180, (bmp.height * 0.85f).roundToInt())
             val scaled = Bitmap.createScaledBitmap(bmp, newW, newH, true)
             if (scaled !== bmp) bmp.recycle()
             bmp = scaled
         }
         bmp.recycle()
-        return best
+        return bestFit ?: smallestAttempt
     }
 
     private fun compressPdfBytes(ctx: Context, uri: Uri, targetKb: Int): ByteArray {
@@ -558,32 +619,46 @@ object ShershaFormTools {
         val doc = PdfDocument()
         try {
             val scaleFactor = when {
-                perPageBudgetKb <= 45 -> 1.0f
-                perPageBudgetKb <= 90 -> 1.25f
-                perPageBudgetKb <= 180 -> 1.5f
-                else -> 1.8f
+                perPageBudgetKb <= 45 -> 1.25f
+                perPageBudgetKb <= 120 -> 1.75f
+                perPageBudgetKb <= 300 -> 2.2f
+                else -> 2.6f
             }
-            val jpegQuality = when {
-                perPageBudgetKb <= 45 -> 42
-                perPageBudgetKb <= 90 -> 58
-                perPageBudgetKb <= 180 -> 72
-                else -> 80
-            }
+            val perPageTargetBytes = max(12 * 1024, (perPageBudgetKb * 1024 * 0.94f).roundToInt())
 
             for (i in 0 until renderer.pageCount) {
                 val page = renderer.openPage(i)
-                val w = min(1400, max(300, (page.width * scaleFactor).roundToInt()))
-                val h = min(2000, max(400, (page.height * scaleFactor).roundToInt()))
+                val maxW = if (perPageBudgetKb >= 300) 2000 else 1500
+                val maxH = if (perPageBudgetKb >= 300) 2800 else 2150
+                val w = min(maxW, max(400, (page.width * scaleFactor).roundToInt()))
+                val h = min(maxH, max(500, (page.height * scaleFactor).roundToInt()))
                 val rawBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(rawBmp)
                 canvas.drawColor(Color.WHITE)
                 page.render(rawBmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 page.close()
 
+                // Binary search JPEG quality per page to match target KB closely without losing sharpness
                 val jpgStream = ByteArrayOutputStream()
-                rawBmp.compress(Bitmap.CompressFormat.JPEG, jpegQuality, jpgStream)
+                var lo = 28
+                var hi = 95
+                var bestPageJpg: ByteArray? = null
+                var fallbackJpg = ByteArray(0)
+                for (iter in 0 until 8) {
+                    val mid = (lo + hi) / 2
+                    jpgStream.reset()
+                    rawBmp.compress(Bitmap.CompressFormat.JPEG, mid, jpgStream)
+                    val cur = jpgStream.toByteArray()
+                    if (fallbackJpg.isEmpty() || cur.size < fallbackJpg.size) fallbackJpg = cur
+                    if (cur.size <= perPageTargetBytes) {
+                        bestPageJpg = cur
+                        lo = mid + 1
+                    } else {
+                        hi = mid - 1
+                    }
+                }
                 rawBmp.recycle()
-                val jpgBytes = jpgStream.toByteArray()
+                val jpgBytes = bestPageJpg ?: fallbackJpg
                 val compressedBmp = BitmapFactory.decodeByteArray(jpgBytes, 0, jpgBytes.size)
 
                 val pageInfo = PdfDocument.PageInfo.Builder(w, h, i + 1).create()

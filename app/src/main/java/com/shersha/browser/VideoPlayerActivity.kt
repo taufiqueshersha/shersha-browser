@@ -61,6 +61,11 @@ class VideoPlayerActivity : AppCompatActivity() {
     private lateinit var btnLoop: TextView
     private lateinit var btnBoost: TextView
     private lateinit var btnSleep: TextView
+    private var zoomScale = 1.0f
+    private var isMuted = false
+    private var abPointA = -1L
+    private var abPointB = -1L
+    private var abRunnable: Runnable? = null
 
     private var isLocked = false
     private var controlsVisible = true
@@ -437,6 +442,75 @@ class VideoPlayerActivity : AppCompatActivity() {
         toolsRow.addView(btnAspect)
         toolsRow.addView(btnBoost)
         toolsRow.addView(btnBgAudio)
+        val btnMute = makeChip("🔊 Sound", "#0EA5E9").apply {
+            setOnClickListener {
+                val p = player ?: return@setOnClickListener
+                isMuted = !isMuted
+                p.volume = if (isMuted) 0f else 1f
+                text = if (isMuted) "🔇 Muted" else "🔊 Sound"
+                showHud(if (isMuted) "🔇 Audio Muted" else "🔊 Sound ON")
+                scheduleHide()
+            }
+        }
+        val btnAb = makeChip("A→B Repeat", "#A855F7").apply {
+            setOnClickListener {
+                val p = player ?: return@setOnClickListener
+                when {
+                    abPointA < 0L -> {
+                        abPointA = p.currentPosition
+                        abPointB = -1L
+                        text = "A: ${formatTime(abPointA)}"
+                        showHud("🔁 A set: ${formatTime(abPointA)}")
+                    }
+                    abPointB < 0L -> {
+                        val pos = p.currentPosition
+                        if (pos <= abPointA + 1000L) {
+                            showHud("Tap B after A (+1s)")
+                            return@setOnClickListener
+                        }
+                        abPointB = pos
+                        text = "${formatTime(abPointA)}→${formatTime(abPointB)}"
+                        showHud("🔁 A-B Loop: ${formatTime(abPointA)} → ${formatTime(abPointB)}")
+                        abRunnable?.let { handler.removeCallbacks(it) }
+                        val r = object : Runnable {
+                            override fun run() {
+                                val pl = player
+                                if (pl != null && abPointA >= 0L && abPointB > abPointA) {
+                                    if (pl.currentPosition >= abPointB) {
+                                        pl.seekTo(abPointA)
+                                    }
+                                    handler.postDelayed(this, 250L)
+                                }
+                            }
+                        }
+                        abRunnable = r
+                        handler.post(r)
+                    }
+                    else -> {
+                        abPointA = -1L
+                        abPointB = -1L
+                        abRunnable?.let { handler.removeCallbacks(it) }
+                        text = "A→B Repeat"
+                        showHud("A-B Repeat OFF")
+                    }
+                }
+                scheduleHide()
+            }
+        }
+        val btnZoomReset = makeChip("🔍 100%", "#10B981").apply {
+            setOnClickListener {
+                zoomScale = 1.0f
+                playerView.scaleX = 1.0f
+                playerView.scaleY = 1.0f
+                playerView.translationX = 0f
+                playerView.translationY = 0f
+                showHud("🔍 Zoom 100% (Reset)")
+                scheduleHide()
+            }
+        }
+        toolsRow.addView(btnMute)
+        toolsRow.addView(btnAb)
+        toolsRow.addView(btnZoomReset)
         toolsRow.addView(btnSleep)
         toolsRow.addView(btnNight)
         toolsRow.addView(btnRotate)
@@ -688,7 +762,26 @@ class VideoPlayerActivity : AppCompatActivity() {
             }
         })
 
+        val scaleDetector = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detectorScale: android.view.ScaleGestureDetector): Boolean {
+                if (isLocked) return false
+                zoomScale = (zoomScale * detectorScale.scaleFactor).coerceIn(0.4f, 4.0f)
+                playerView.scaleX = zoomScale
+                playerView.scaleY = zoomScale
+                val pct = (zoomScale * 100f).toInt()
+                showHud("$pct%")
+                return true
+            }
+        })
+
         target.setOnTouchListener { _, event ->
+            if (!isLocked) {
+                scaleDetector.onTouchEvent(event)
+            }
+            if (event.pointerCount >= 2 || scaleDetector.isInProgress) {
+                gestureMode = -1
+                return@setOnTouchListener true
+            }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     gestureMode = 0
@@ -738,6 +831,7 @@ class VideoPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        abRunnable?.let { handler.removeCallbacks(it) }
         handler.removeCallbacksAndMessages(null)
         try { loudnessEnhancer?.release() } catch (_: Exception) {}
         player?.release()
