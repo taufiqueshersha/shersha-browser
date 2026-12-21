@@ -423,7 +423,7 @@ object VideoDetector {
         "  var B=window.ShershaVideoBridge;\n" +
         "  if(!B)return;\n" +
         "  var MEDIA_RE=/\\.(mp4|webm|mkv|mov|m4v|avi|flv|m3u8|mp3|m4a|aac|ogg|opus)(\\?|#|$)|\\/hls_playlist|mime=video|mime%3dvideo|mime=audio/i;\n" +
-        "  var SKIP_RE=/(\/init\.mp4|\.(ts|m4s|cmfv|cmfa|html|htm|json|xml|txt|js|css|png|jpg|jpeg|gif|webp|svg|woff|woff2|ico))(\?|#|$)/i;\n" +
+        "  var SKIP_RE=/(\\/init\\.mp4|\\.(ts|m4s|cmfv|cmfa|html|htm|json|xml|txt|js|css|png|jpg|jpeg|gif|webp|svg|woff|woff2|ico))(\\?|#|$)/i;\n" +
         "  function send(u,w,h){\n" +
         "    try{\n" +
         "      if(!u||typeof u!=='string')return;\n" +
