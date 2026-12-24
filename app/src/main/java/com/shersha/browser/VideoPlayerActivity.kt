@@ -66,6 +66,13 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var abPointA = -1L
     private var abPointB = -1L
     private var abRunnable: Runnable? = null
+    private var currentUriStr = ""
+    private var playlistUris = mutableListOf<String>()
+    private var playlistTitles = mutableListOf<String>()
+    private var playlistIndex = -1
+    private var lastPosSaveMs = 0L
+    private var resumeAppliedForUri = ""
+    private var titleViewRef: TextView? = null
 
     private var isLocked = false
     private var controlsVisible = true
@@ -508,6 +515,32 @@ class VideoPlayerActivity : AppCompatActivity() {
                 scheduleHide()
             }
         }
+        val btnPrevVid = makeChip("⏮ Prev", "#38BDF8").apply {
+            setOnClickListener {
+                playAdjacentVideo(-1)
+                scheduleHide()
+            }
+        }
+        val btnRestartVid = makeChip("↺ 0:00", "#F59E0B").apply {
+            setOnClickListener {
+                player?.let {
+                    it.seekTo(0L)
+                    it.playWhenReady = true
+                    savePlaybackPosition(true)
+                    showHud("↺ Restarted 00:00")
+                }
+                scheduleHide()
+            }
+        }
+        val btnNextVid = makeChip("Next ⏭", "#38BDF8").apply {
+            setOnClickListener {
+                playAdjacentVideo(1)
+                scheduleHide()
+            }
+        }
+        toolsRow.addView(btnPrevVid)
+        toolsRow.addView(btnRestartVid)
+        toolsRow.addView(btnNextVid)
         toolsRow.addView(btnMute)
         toolsRow.addView(btnAb)
         toolsRow.addView(btnZoomReset)
@@ -559,6 +592,8 @@ class VideoPlayerActivity : AppCompatActivity() {
             Gravity.TOP or Gravity.END
         ).apply { setMargins(24, 48, 24, 24) })
 
+        currentUriStr = uriStr
+        buildPlaylistFor(Uri.parse(uriStr))
         setContentView(root)
         setupGestures(root)
         initPlayer(Uri.parse(uriStr))
@@ -591,6 +626,24 @@ class VideoPlayerActivity : AppCompatActivity() {
                         setTargetGain(if (boostEnabled) 1200 else 0)
                     }
                 } catch (_: Exception) {}
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    if (currentUriStr.isNotEmpty() && resumeAppliedForUri != currentUriStr) {
+                        resumeAppliedForUri = currentUriStr
+                        val savedMs = getSavedPlaybackPosition(currentUriStr)
+                        val durMs = exo.duration
+                        if (savedMs > 2000L && (durMs <= 0L || savedMs < durMs - 4000L)) {
+                            exo.seekTo(savedMs)
+                            showHud("▶ Resumed ${formatTime(savedMs)}")
+                        }
+                    }
+                } else if (playbackState == Player.STATE_ENDED) {
+                    clearSavedPlaybackPosition(currentUriStr)
+                    if (!isLooping && playlistIndex >= 0 && playlistIndex < playlistUris.size - 1) {
+                        playAdjacentVideo(1)
+                    }
+                }
             }
         })
         exo.setMediaItem(MediaItem.fromUri(uri))
@@ -830,7 +883,99 @@ class VideoPlayerActivity : AppCompatActivity() {
         return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%02d:%02d", m, s)
     }
 
+    private fun posPrefs() = getSharedPreferences("shersha_player_pos", MODE_PRIVATE)
+
+    private fun savePlaybackPosition(force: Boolean = false) {
+        val p = player ?: return
+        if (currentUriStr.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastPosSaveMs < 2000L) return
+        lastPosSaveMs = now
+        val pos = p.currentPosition
+        val dur = p.duration
+        val prefs = posPrefs()
+        if (dur > 10_000L && pos >= dur - 4000L) {
+            prefs.edit().remove(currentUriStr).apply()
+        } else if (pos > 2000L) {
+            prefs.edit().putLong(currentUriStr, pos).apply()
+        }
+    }
+
+    private fun getSavedPlaybackPosition(uriKey: String): Long {
+        return try { posPrefs().getLong(uriKey, 0L) } catch (_: Exception) { 0L }
+    }
+
+    private fun clearSavedPlaybackPosition(uriKey: String) {
+        try { posPrefs().edit().remove(uriKey).apply() } catch (_: Exception) {}
+    }
+
+    private fun buildPlaylistFor(uri: Uri) {
+        playlistUris.clear()
+        playlistTitles.clear()
+        playlistIndex = -1
+        try {
+            val extraUris = intent.getStringArrayListExtra("playlist_uris")
+            val extraTitles = intent.getStringArrayListExtra("playlist_titles")
+            if (!extraUris.isNullOrEmpty()) {
+                playlistUris.addAll(extraUris)
+                if (!extraTitles.isNullOrEmpty() && extraTitles.size == extraUris.size) {
+                    playlistTitles.addAll(extraTitles)
+                } else {
+                    extraUris.forEach { playlistTitles.add(Uri.parse(it).lastPathSegment ?: "Video") }
+                }
+                playlistIndex = intent.getIntExtra("playlist_index", extraUris.indexOf(uri.toString())).coerceAtLeast(0)
+                return
+            }
+            if (uri.scheme == "file" && uri.path != null) {
+                val target = java.io.File(uri.path!!)
+                val dir = target.parentFile
+                val exts = setOf("mp4", "mkv", "webm", "mov", "avi", "ts", "m4v", "mp3", "m4a", "wav", "ogg")
+                val siblings = dir?.listFiles()?.filter { it.isFile && it.extension.lowercase() in exts }
+                    ?.sortedBy { it.name.lowercase() } ?: emptyList()
+                siblings.forEach { f ->
+                    playlistUris.add(Uri.fromFile(f).toString())
+                    playlistTitles.add(f.name)
+                }
+                playlistIndex = siblings.indexOfFirst { it.absolutePath == target.absolutePath }
+            }
+        } catch (_: Exception) {}
+        if (playlistUris.isEmpty()) {
+            playlistUris.add(uri.toString())
+            playlistTitles.add(mediaTitle)
+            playlistIndex = 0
+        }
+    }
+
+    private fun playAdjacentVideo(delta: Int) {
+        val targetIdx = playlistIndex + delta
+        if (targetIdx < 0 || targetIdx >= playlistUris.size) {
+            showHud(if (delta > 0) "End of Playlist" else "First Video")
+            return
+        }
+        savePlaybackPosition(true)
+        playlistIndex = targetIdx
+        val nextUriStr = playlistUris[targetIdx]
+        val nextTitle = playlistTitles.getOrNull(targetIdx) ?: "Video"
+        currentUriStr = nextUriStr
+        mediaTitle = nextTitle
+        resumeAppliedForUri = ""
+        abPointA = -1L
+        abPointB = -1L
+        abRunnable?.let { handler.removeCallbacks(it) }
+        val p = player ?: return
+        p.setMediaItem(MediaItem.fromUri(Uri.parse(nextUriStr)))
+        p.prepare()
+        p.playWhenReady = true
+        showHud("${targetIdx + 1}/${playlistUris.size}: $nextTitle")
+    }
+
+    override fun onPause() {
+        savePlaybackPosition(true)
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        savePlaybackPosition(true)
         abRunnable?.let { handler.removeCallbacks(it) }
         handler.removeCallbacksAndMessages(null)
         try { loudnessEnhancer?.release() } catch (_: Exception) {}
