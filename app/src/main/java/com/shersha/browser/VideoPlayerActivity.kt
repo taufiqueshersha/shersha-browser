@@ -88,7 +88,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
     )
     private val aspectLabels = arrayOf("Fit", "Fill", "Zoom", "16:9", "4:3")
-    private var isLooping = false
+    private var loopMode = 0 // 0=OFF, 1=ONE, 2=ALL
     private var boostEnabled = false
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var sleepMinutes = 0
@@ -96,11 +96,12 @@ class VideoPlayerActivity : AppCompatActivity() {
     private var autoOriented = false
     private var userRotatedManually = false
     private lateinit var nightOverlay: View
-    private var mediaTitle = "Shersha VLC Pro"
+    private var mediaTitle = "Shersha Player"
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable { setControlsVisible(false) }
     private val hudHideRunnable = Runnable { hudText.visibility = View.GONE }
+    private val unlockHideRunnable = Runnable { unlockBtn.visibility = View.GONE }
     private val sleepRunnable = Runnable {
         player?.pause()
         Toast.makeText(this, "Sleep timer complete — playback paused", Toast.LENGTH_LONG).show()
@@ -124,7 +125,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             )
             val vs = p.videoSize
             if (vs.width > 0 && vs.height > 0) {
-                tvSubMeta.text = "VLC PRO • ${vs.width}×${vs.height} • ${speeds[speedIdx]}x"
+                tvSubMeta.text = "SHERSHA PLAYER • ${vs.width}×${vs.height} • ${speeds[speedIdx]}x"
             }
             handler.postDelayed(this, 400)
         }
@@ -178,7 +179,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         val uriStr = intent.getStringExtra("video_uri") ?: intent.dataString ?: run {
             finish(); return
         }
-        mediaTitle = intent.getStringExtra("video_title") ?: "Shersha VLC Pro"
+        mediaTitle = intent.getStringExtra("video_title") ?: "Shersha Player"
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#05070E")) }
 
@@ -237,7 +238,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         titleViewRef = tvTitle
         tvSubMeta = TextView(this).apply {
-            text = "VLC PRO • UNICORN ENGINE"
+            text = "SHERSHA PLAYER • PRO ENGINE"
             setTextColor(Color.parseColor("#06B6D4"))
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
@@ -367,16 +368,34 @@ class VideoPlayerActivity : AppCompatActivity() {
                 isLocked = true
                 setControlsVisible(false)
                 unlockBtn.visibility = View.VISIBLE
+                handler.removeCallbacks(unlockHideRunnable)
+                handler.postDelayed(unlockHideRunnable, 3000L)
                 showHud("🔒 Screen Locked")
             }
         }
         btnLoop = makeChip("🔁 Loop", "#3B2F6B").apply {
             setOnClickListener {
-                isLooping = !isLooping
-                player?.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                background = makeUnicornPill(if (isLooping) "#10B981" else "#3B2F6B", "#B313172B", 36f)
-                text = if (isLooping) "🔁 Loop ON" else "🔁 Loop"
-                showHud(if (isLooping) "🔁 Repeat One ON" else "🔁 Repeat OFF")
+                loopMode = (loopMode + 1) % 3
+                when (loopMode) {
+                    1 -> {
+                        player?.repeatMode = Player.REPEAT_MODE_ONE
+                        background = makeUnicornPill("#10B981", "#B313172B", 36f)
+                        text = "🔁 Loop One"
+                        showHud("🔁 Repeat One ON")
+                    }
+                    2 -> {
+                        player?.repeatMode = Player.REPEAT_MODE_OFF
+                        background = makeUnicornPill("#38BDF8", "#B313172B", 36f)
+                        text = "🔁 Loop All"
+                        showHud("🔁 Repeat All ON")
+                    }
+                    else -> {
+                        player?.repeatMode = Player.REPEAT_MODE_OFF
+                        background = makeUnicornPill("#3B2F6B", "#B313172B", 36f)
+                        text = "🔁 Loop"
+                        showHud("🔁 Repeat OFF")
+                    }
+                }
                 scheduleHide()
             }
         }
@@ -387,7 +406,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         transportRow.addView(btnNextMain)
         bottomBox.addView(transportRow)
 
-        // Scrollable VLC Pro Tools Row
+        // Scrollable Shersha Player Tools Row
         val toolsScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
         }
@@ -425,7 +444,7 @@ class VideoPlayerActivity : AppCompatActivity() {
                 } catch (_: Exception) {}
                 background = makeUnicornPill(if (boostEnabled) "#F59E0B" else "#4C3AED", "#B313172B", 36f)
                 text = if (boostEnabled) "🎚 Boost ON" else "🎚 Boost"
-                showHud(if (boostEnabled) "🎚 VLC Audio Boost +200%" else "🎚 Audio Boost OFF")
+                showHud(if (boostEnabled) "🎚 Shersha Audio Boost +200%" else "🎚 Audio Boost OFF")
                 scheduleHide()
             }
         }
@@ -584,6 +603,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             visibility = View.GONE
             setOnClickListener {
                 isLocked = false
+                handler.removeCallbacks(unlockHideRunnable)
                 visibility = View.GONE
                 setControlsVisible(true)
                 showHud("🔓 Unlocked")
@@ -642,8 +662,12 @@ class VideoPlayerActivity : AppCompatActivity() {
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
                     clearSavedPlaybackPosition(currentUriStr)
-                    if (!isLooping && playlistIndex >= 0 && playlistIndex < playlistUris.size - 1) {
-                        playAdjacentVideo(1)
+                    if (loopMode != 1) {
+                        if (playlistIndex >= 0 && playlistIndex < playlistUris.size - 1) {
+                            playAdjacentVideo(1)
+                        } else if (loopMode == 2 && playlistUris.isNotEmpty()) {
+                            playAdjacentVideo(-playlistIndex)
+                        }
                     }
                 }
             }
@@ -683,7 +707,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         val options = arrayOf("Off", "15 Minutes", "30 Minutes", "45 Minutes", "60 Minutes")
         val mins = intArrayOf(0, 15, 30, 45, 60)
         AlertDialog.Builder(this)
-            .setTitle("VLC Sleep Timer")
+            .setTitle("Shersha Sleep Timer")
             .setItems(options) { _, which ->
                 handler.removeCallbacks(sleepRunnable)
                 sleepMinutes = mins[which]
@@ -761,6 +785,8 @@ class VideoPlayerActivity : AppCompatActivity() {
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 if (isLocked) {
                     unlockBtn.visibility = View.VISIBLE
+                    handler.removeCallbacks(unlockHideRunnable)
+                    handler.postDelayed(unlockHideRunnable, 3000L)
                     return true
                 }
                 setControlsVisible(!controlsVisible)
