@@ -4312,6 +4312,28 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             targetParent.addView(idmBtn)
+            val powerBtn = Button(this).apply {
+                text = "⚡ Power Suite (Passwords / Translate / DNS / Backup)"
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#7C3AED"))
+                    cornerRadius = 28f
+                }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(32, 0, 32, 24)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    ShershaPowerSuite.showDashboard(
+                        activity = this@MainActivity,
+                        currentUrl = currentTab()?.url ?: "",
+                        onLoadUrl = { u -> loadInput(u) },
+                        onEvalJs = { js -> currentTab()?.webView?.evaluateJavascript(js, null) }
+                    )
+                }
+            }
+            targetParent.addView(powerBtn)
         }
 
         dialog.show()
