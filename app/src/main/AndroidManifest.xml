@@ -92,6 +92,7 @@
 
         <activity
             android:name=".VideoPlayerActivity"
+            android:launchMode="singleTask"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
             android:supportsPictureInPicture="true"
             android:exported="false"

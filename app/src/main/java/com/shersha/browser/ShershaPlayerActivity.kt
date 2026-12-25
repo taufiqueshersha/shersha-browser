@@ -912,15 +912,24 @@ class ShershaPlayerActivity : AppCompatActivity() {
                     it.folderName.lowercase(Locale.ENGLISH).contains(q)
             }
             val sorted = sortVideos(filtered)
+            lastDisplayedVideos = sorted
             emptyText.visibility = if (sorted.isEmpty() && permBox.visibility != View.VISIBLE) View.VISIBLE else View.GONE
             recycler.adapter = VideoAdapter(sorted)
         }
     }
 
+    private var lastDisplayedVideos: List<VideoItem> = emptyList()
+
     private fun openVideo(item: VideoItem) {
+        val list = if (lastDisplayedVideos.any { it.uri == item.uri }) lastDisplayedVideos else listOf(item)
+        val idx = list.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
         startActivity(Intent(this, VideoPlayerActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra("video_uri", item.uri.toString())
             putExtra("video_title", item.title)
+            putStringArrayListExtra("playlist_uris", ArrayList(list.map { it.uri.toString() }))
+            putStringArrayListExtra("playlist_titles", ArrayList(list.map { it.title }))
+            putExtra("playlist_index", idx)
         })
     }
 

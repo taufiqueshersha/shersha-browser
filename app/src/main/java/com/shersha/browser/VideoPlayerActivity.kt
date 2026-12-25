@@ -234,6 +234,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
+        titleViewRef = tvTitle
         tvSubMeta = TextView(this).apply {
             text = "VLC PRO • UNICORN ENGINE"
             setTextColor(Color.parseColor("#06B6D4"))
@@ -325,18 +326,16 @@ class VideoPlayerActivity : AppCompatActivity() {
         timeRow.addView(tvDur)
         bottomBox.addView(timeRow)
 
-        // Transport Row (Lock, -10s, Play/Pause, +10s, Loop)
+        // Professional Main Transport Row: [⏮ Prev] [⟲ -10s] [▶/⏸] [⟳ +10s] [Next ⏭]
         val transportRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, 14, 0, 14)
+            setPadding(0, 14, 0, 16)
         }
-        val btnLock = makeChip("🔒 Lock", "#7C3AED").apply {
+        val btnPrevMain = makeChip("⏮ Prev", "#0EA5E9").apply {
             setOnClickListener {
-                isLocked = true
-                setControlsVisible(false)
-                unlockBtn.visibility = View.VISIBLE
-                showHud("🔒 Screen Locked")
+                playAdjacentVideo(-1)
+                scheduleHide()
             }
         }
         val btnRew = makeChip("⟲ -10s", "#3B2F6B").apply {
@@ -346,7 +345,7 @@ class VideoPlayerActivity : AppCompatActivity() {
             setImageResource(android.R.drawable.ic_media_pause)
             setColorFilter(Color.WHITE)
             background = makeUnicornButtonCircle()
-            layoutParams = LinearLayout.LayoutParams(128, 128).apply { setMargins(24, 0, 24, 0) }
+            layoutParams = LinearLayout.LayoutParams(132, 132).apply { setMargins(20, 0, 20, 0) }
             setOnClickListener {
                 val p = player ?: return@setOnClickListener
                 if (p.isPlaying) p.pause() else p.play()
@@ -355,6 +354,20 @@ class VideoPlayerActivity : AppCompatActivity() {
         }
         val btnFwd = makeChip("⟳ +10s", "#3B2F6B").apply {
             setOnClickListener { seekBy(10_000L) }
+        }
+        val btnNextMain = makeChip("Next ⏭", "#0EA5E9").apply {
+            setOnClickListener {
+                playAdjacentVideo(1)
+                scheduleHide()
+            }
+        }
+        val btnLock = makeChip("🔒 Lock", "#7C3AED").apply {
+            setOnClickListener {
+                isLocked = true
+                setControlsVisible(false)
+                unlockBtn.visibility = View.VISIBLE
+                showHud("🔒 Screen Locked")
+            }
         }
         btnLoop = makeChip("🔁 Loop", "#3B2F6B").apply {
             setOnClickListener {
@@ -366,11 +379,11 @@ class VideoPlayerActivity : AppCompatActivity() {
                 scheduleHide()
             }
         }
-        transportRow.addView(btnLock)
+        transportRow.addView(btnPrevMain)
         transportRow.addView(btnRew)
         transportRow.addView(btnPlayPause)
         transportRow.addView(btnFwd)
-        transportRow.addView(btnLoop)
+        transportRow.addView(btnNextMain)
         bottomBox.addView(transportRow)
 
         // Scrollable VLC Pro Tools Row
@@ -515,12 +528,6 @@ class VideoPlayerActivity : AppCompatActivity() {
                 scheduleHide()
             }
         }
-        val btnPrevVid = makeChip("⏮ Prev", "#38BDF8").apply {
-            setOnClickListener {
-                playAdjacentVideo(-1)
-                scheduleHide()
-            }
-        }
         val btnRestartVid = makeChip("↺ 0:00", "#F59E0B").apply {
             setOnClickListener {
                 player?.let {
@@ -532,15 +539,9 @@ class VideoPlayerActivity : AppCompatActivity() {
                 scheduleHide()
             }
         }
-        val btnNextVid = makeChip("Next ⏭", "#38BDF8").apply {
-            setOnClickListener {
-                playAdjacentVideo(1)
-                scheduleHide()
-            }
-        }
-        toolsRow.addView(btnPrevVid)
+        toolsRow.addView(btnLock)
+        toolsRow.addView(btnLoop)
         toolsRow.addView(btnRestartVid)
-        toolsRow.addView(btnNextVid)
         toolsRow.addView(btnMute)
         toolsRow.addView(btnAb)
         toolsRow.addView(btnZoomReset)
@@ -926,6 +927,43 @@ class VideoPlayerActivity : AppCompatActivity() {
                 playlistIndex = intent.getIntExtra("playlist_index", extraUris.indexOf(uri.toString())).coerceAtLeast(0)
                 return
             }
+            if (uri.scheme == "content") {
+                val proj = arrayOf(
+                    android.provider.MediaStore.Video.Media._ID,
+                    android.provider.MediaStore.Video.Media.DISPLAY_NAME,
+                    android.provider.MediaStore.Video.Media.BUCKET_ID
+                )
+                var bucketId: String? = null
+                try {
+                    contentResolver.query(uri, arrayOf(android.provider.MediaStore.Video.Media.BUCKET_ID), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) bucketId = c.getString(0)
+                    }
+                } catch (_: Exception) {}
+                val sel = if (!bucketId.isNullOrEmpty()) "${android.provider.MediaStore.Video.Media.BUCKET_ID} = ?" else null
+                val args = if (!bucketId.isNullOrEmpty()) arrayOf(bucketId!!) else null
+                contentResolver.query(
+                    android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    proj,
+                    sel,
+                    args,
+                    "${android.provider.MediaStore.Video.Media.DISPLAY_NAME} ASC"
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media._ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(android.provider.MediaStore.Video.Media.DISPLAY_NAME)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        val name = cursor.getString(nameCol) ?: "Video"
+                        val vUri = android.content.ContentUris.withAppendedId(
+                            android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id
+                        )
+                        playlistUris.add(vUri.toString())
+                        playlistTitles.add(name)
+                    }
+                }
+                val targetId = uri.lastPathSegment
+                playlistIndex = playlistUris.indexOfFirst { it == uri.toString() || (targetId != null && Uri.parse(it).lastPathSegment == targetId) }
+                if (playlistIndex >= 0) return
+            }
             if (uri.scheme == "file" && uri.path != null) {
                 val target = java.io.File(uri.path!!)
                 val dir = target.parentFile
@@ -958,6 +996,7 @@ class VideoPlayerActivity : AppCompatActivity() {
         val nextTitle = playlistTitles.getOrNull(targetIdx) ?: "Video"
         currentUriStr = nextUriStr
         mediaTitle = nextTitle
+        titleViewRef?.text = nextTitle
         resumeAppliedForUri = ""
         abPointA = -1L
         abPointB = -1L
@@ -967,6 +1006,27 @@ class VideoPlayerActivity : AppCompatActivity() {
         p.prepare()
         p.playWhenReady = true
         showHud("${targetIdx + 1}/${playlistUris.size}: $nextTitle")
+    }
+
+    override fun onNewIntent(newIntent: Intent) {
+        super.onNewIntent(newIntent)
+        setIntent(newIntent)
+        val newUriStr = newIntent.getStringExtra("video_uri") ?: newIntent.dataString ?: return
+        val newTitle = newIntent.getStringExtra("video_title") ?: "Video"
+        savePlaybackPosition(true)
+        currentUriStr = newUriStr
+        mediaTitle = newTitle
+        titleViewRef?.text = newTitle
+        resumeAppliedForUri = ""
+        abPointA = -1L
+        abPointB = -1L
+        abRunnable?.let { handler.removeCallbacks(it) }
+        buildPlaylistFor(Uri.parse(newUriStr))
+        player?.let { p ->
+            p.setMediaItem(MediaItem.fromUri(Uri.parse(newUriStr)))
+            p.prepare()
+            p.playWhenReady = true
+        }
     }
 
     override fun onPause() {
