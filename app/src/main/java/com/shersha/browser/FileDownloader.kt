@@ -528,7 +528,8 @@ object FileDownloader {
                 // Use 8-thread segmented parallel download for new files > 4MB when server supports Range (206 or Accept-Ranges)
                 val supportsRange = (code == 206 || acceptRanges.contains("bytes"))
                 val isGoogleVideo = finalUrl.contains("googlevideo.com", ignoreCase = true)
-                val useMultiThread = (!isGoogleVideo && !isPartialResume && totalBytes >= MIN_MULTI_BYTES && supportsRange)
+                val hasSavedParts = hasSavedPartDir(context, dlId)
+                val useMultiThread = (!isGoogleVideo && totalBytes >= MIN_MULTI_BYTES && supportsRange && (!isPartialResume || hasSavedParts))
 
                 // Always close probe connection before starting actual download (probe used Range: bytes=0-0)
                 if (!isPartialResume) {
@@ -1729,6 +1730,27 @@ object FileDownloader {
         }
     }
 
+    private fun safePartDir(context: Context, dlId: String): File {
+        val safe = dlId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        return File(File(context.filesDir, "shersha_parts"), safe)
+    }
+
+    private fun hasSavedPartDir(context: Context, dlId: String): Boolean {
+        return try {
+            val meta = File(safePartDir(context, dlId), "meta.txt")
+            meta.exists() && meta.length() > 0L
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun cleanupPartDir(dir: File) {
+        try {
+            dir.listFiles()?.forEach { it.delete() }
+            dir.delete()
+        } catch (_: Exception) {}
+    }
+
     private fun runMultiThreadDownload(
         context: Context,
         prefs: PrivacyPrefs,
@@ -1743,98 +1765,120 @@ object FileDownloader {
         totalBytes: Long,
         runToken: Long
     ): Boolean {
-        var pfd: ParcelFileDescriptor? = null
-        var raf: RandomAccessFile? = null
-        var savedUriString = ""
-        val channel: FileChannel
+        val partDir = safePartDir(context, dlId)
+        val metaFile = File(partDir, "meta.txt")
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
-                    put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: return false
-                savedUriString = uri.toString()
-                pfd = context.contentResolver.openFileDescriptor(uri, "rw") ?: return false
-                channel = FileOutputStream(pfd.fileDescriptor).channel
-            } else {
-                @Suppress("DEPRECATION")
-                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                if (!dir.exists()) dir.mkdirs()
-                val outFile = File(dir, cleanName)
-                savedUriString = Uri.fromFile(outFile).toString()
-                raf = RandomAccessFile(outFile, "rw")
-                raf.setLength(totalBytes)
-                channel = raf.channel
-            }
+            if (!partDir.exists()) partDir.mkdirs()
 
-            val activeThreads = when {
+            // Reuse saved partCount if resuming existing partial parts for same totalBytes
+            var activeThreads = when {
                 totalBytes >= 32L * 1024L * 1024L -> MAX_THREAD_COUNT
                 totalBytes >= 4L * 1024L * 1024L -> THREAD_COUNT
-                else -> 4
+                else -> 8
             }
-            val downloadedTotal = AtomicLong(0L)
+            if (metaFile.exists()) {
+                try {
+                    val lines = metaFile.readLines()
+                    val savedTotal = lines.getOrNull(0)?.toLongOrNull() ?: 0L
+                    val savedParts = lines.getOrNull(1)?.toIntOrNull() ?: 0
+                    if (savedTotal == totalBytes && savedParts in 2..MAX_THREAD_COUNT) {
+                        activeThreads = savedParts
+                    } else {
+                        // File size changed — start clean parts
+                        partDir.listFiles()?.forEach { it.delete() }
+                    }
+                } catch (_: Exception) {}
+            }
+            try {
+                metaFile.writeText("$totalBytes\n$activeThreads\n$cleanName\n")
+            } catch (_: Exception) {}
+
+            val partSize = totalBytes / activeThreads
+            val partFiles = Array(activeThreads) { i -> File(partDir, "part_${i}.part") }
+            val initialDone = partFiles.sumOf { f -> if (f.exists()) f.length() else 0L }.coerceAtMost(totalBytes)
+            val downloadedTotal = AtomicLong(initialDone)
             val failed = AtomicBoolean(false)
             val latch = CountDownLatch(activeThreads)
-            val partSize = totalBytes / activeThreads
 
             // Progress monitor thread
             val monitorDone = AtomicBoolean(false)
             Thread {
-                var lastBytes = 0L
+                var lastBytes = initialDone
                 var lastTime = System.currentTimeMillis()
                 while (!monitorDone.get() && !isCancelled(dlId, runToken)) {
-                    try { Thread.sleep(500) } catch (_: Exception) {}
+                    try { Thread.sleep(450) } catch (_: Exception) {}
                     if (monitorDone.get() || isCancelled(dlId, runToken)) break
-                    val cur = downloadedTotal.get()
+                    val cur = downloadedTotal.get().coerceAtMost(totalBytes)
                     val now = System.currentTimeMillis()
                     val sec = ((now - lastTime).coerceAtLeast(1)) / 1000.0
                     val speedMb = ((cur - lastBytes) / (1024.0 * 1024.0)) / sec
                     lastBytes = cur
                     lastTime = now
-                    updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, cur, totalBytes, speedMb, "${activeThreads}x Turbo", runToken)
+                    updateProgressUi(
+                        context, prefs, nm, notifId, dlId, cleanName, url, mime, "",
+                        cur, totalBytes, speedMb.coerceAtLeast(0.0), "${activeThreads}-Part Turbo", runToken
+                    )
                 }
             }.start()
 
+            // Download each part into its own .part file with exact byte-level append resume
             for (i in 0 until activeThreads) {
                 val start = i * partSize
                 val end = if (i == activeThreads - 1) totalBytes - 1 else (start + partSize - 1)
+                val expectedLen = end - start + 1
+                val partFile = partFiles[i]
+
                 Thread {
-                    var writePos = start
                     var segDone = false
                     var attempt = 0
                     try {
-                        while (!segDone && attempt < 3 && !isCancelled(dlId, runToken) && !failed.get()) {
+                        while (!segDone && attempt < 4 && !isCancelled(dlId, runToken) && !failed.get()) {
                             attempt++
+                            val already = if (partFile.exists()) partFile.length() else 0L
+                            if (already >= expectedLen) {
+                                segDone = true
+                                break
+                            }
+                            val reqStart = start + already
+                            var fos: FileOutputStream? = null
+                            var conn: java.net.HttpURLConnection? = null
                             try {
-                                val c = openConn(url, userAgent, referer, "bytes=$writePos-$end")
-                                if (c.responseCode !in 200..299 && c.responseCode != 206) {
-                                    c.disconnect()
-                                    if (attempt >= 3) failed.set(true)
+                                conn = openConn(url, userAgent, referer, "bytes=$reqStart-$end")
+                                val code = conn.responseCode
+                                if (code != 206 && !(code in 200..299 && reqStart == 0L)) {
+                                    conn.disconnect()
+                                    if (attempt >= 4) failed.set(true)
+                                    else try { Thread.sleep(250L * attempt) } catch (_: Exception) {}
                                     continue
                                 }
-                                val inp = BufferedInputStream(c.inputStream, CHUNK_BUFFER_BYTES)
+                                fos = FileOutputStream(partFile, already > 0L)
+                                val inp = BufferedInputStream(conn.inputStream, CHUNK_BUFFER_BYTES)
                                 val buf = ByteArray(CHUNK_BUFFER_BYTES)
+                                var writtenPart = already
                                 while (true) {
                                     if (isCancelled(dlId, runToken) || failed.get()) break
                                     val read = inp.read(buf)
                                     if (read == -1) break
-                                    val bb = ByteBuffer.wrap(buf, 0, read)
-                                    while (bb.hasRemaining()) {
-                                        writePos += channel.write(bb, writePos)
-                                    }
-                                    downloadedTotal.addAndGet(read.toLong())
+                                    val allowed = (expectedLen - writtenPart).coerceAtMost(read.toLong()).toInt()
+                                    if (allowed <= 0) break
+                                    fos.write(buf, 0, allowed)
+                                    writtenPart += allowed
+                                    downloadedTotal.addAndGet(allowed.toLong())
+                                    if (writtenPart >= expectedLen) break
                                 }
-                                c.disconnect()
-                                if (writePos > end || isCancelled(dlId, runToken) || failed.get()) {
+                                fos.flush()
+                                try { fos.fd.sync() } catch (_: Exception) {}
+                                fos.close(); fos = null
+                                conn.disconnect(); conn = null
+                                if (writtenPart >= expectedLen || isCancelled(dlId, runToken) || failed.get()) {
                                     segDone = true
                                 }
                             } catch (_: Exception) {
-                                if (attempt >= 3) failed.set(true)
+                                try { fos?.flush() } catch (_: Exception) {}
+                                try { fos?.close() } catch (_: Exception) {}
+                                try { conn?.disconnect() } catch (_: Exception) {}
+                                if (attempt >= 4) failed.set(true)
                                 else try { Thread.sleep(250L * attempt) } catch (_: Exception) {}
                             }
                         }
@@ -1846,32 +1890,82 @@ object FileDownloader {
 
             latch.await()
             monitorDone.set(true)
-            channel.force(true)
-            channel.close()
-            pfd?.close()
-            raf?.close()
 
             if (isCancelled(dlId, runToken)) {
+                // Keep all .part files intact on disk so Resume picks up from exact paused byte!
+                val savedBytes = partFiles.sumOf { f -> if (f.exists()) f.length() else 0L }.coerceAtMost(totalBytes)
                 if (!isSuperseded(dlId, runToken)) {
-                    savePaused(prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, downloadedTotal.get(), totalBytes, runToken)
+                    savePaused(prefs, nm, notifId, dlId, cleanName, url, mime, "", savedBytes, totalBytes, runToken)
                 }
                 return true
             }
 
             if (failed.get()) {
+                // Leave parts intact for manual retry/resume if some bytes were already fetched
+                val savedBytes = partFiles.sumOf { f -> if (f.exists()) f.length() else 0L }.coerceAtMost(totalBytes)
+                if (savedBytes > 0L) {
+                    savePaused(prefs, nm, notifId, dlId, cleanName, url, mime, "", savedBytes, totalBytes, runToken)
+                    return true
+                }
+                return false
+            }
+
+            // All parts verified complete -> Auto-merge sequentially into ONE single final file in Downloads!
+            updateProgressUi(context, prefs, nm, notifId, dlId, cleanName, url, mime, "", totalBytes, totalBytes, 0.0, "Merging ${activeThreads} parts…", runToken)
+
+            var savedUriString = ""
+            var outStream: java.io.OutputStream? = null
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, cleanName)
+                        put(MediaStore.Downloads.MIME_TYPE, mime)
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return false
+                    savedUriString = uri.toString()
+                    outStream = context.contentResolver.openOutputStream(uri) ?: return false
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    if (!dir.exists()) dir.mkdirs()
+                    val outFile = File(dir, cleanName)
+                    savedUriString = Uri.fromFile(outFile).toString()
+                    outStream = FileOutputStream(outFile, false)
+                }
+
+                val mergeBuf = ByteArray(SINGLE_BUFFER_BYTES)
+                var mergedBytes = 0L
+                outStream.use { out ->
+                    for (i in 0 until activeThreads) {
+                        val pf = partFiles[i]
+                        if (!pf.exists()) throw java.io.IOException("Missing part $i")
+                        BufferedInputStream(java.io.FileInputStream(pf), SINGLE_BUFFER_BYTES).use { inp ->
+                            while (true) {
+                                val n = inp.read(mergeBuf)
+                                if (n == -1) break
+                                out.write(mergeBuf, 0, n)
+                                mergedBytes += n
+                            }
+                        }
+                    }
+                    out.flush()
+                }
+                cleanupPartDir(partDir)
+                if (!isCancelled(dlId, runToken)) {
+                    finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, mergedBytes, totalBytes, runToken)
+                }
+                return true
+            } catch (_: Exception) {
+                try { outStream?.close() } catch (_: Exception) {}
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && savedUriString.isNotBlank()) {
                     try { context.contentResolver.delete(Uri.parse(savedUriString), null, null) } catch (_: Exception) {}
                 }
                 return false
             }
-
-            if (!isCancelled(dlId, runToken)) {
-                finishMediaStore(context, prefs, nm, notifId, dlId, cleanName, url, mime, savedUriString, totalBytes, totalBytes, runToken)
-            }
-            return true
         } catch (_: Exception) {
-            try { pfd?.close() } catch (_: Exception) {}
-            try { raf?.close() } catch (_: Exception) {}
             return false
         }
     }
