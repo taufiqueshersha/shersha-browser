@@ -514,7 +514,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnQuickWiki.setOnClickListener { loadInput("https://br.smartpds.nic.in/login") }
         binding.btnQuickYt.setOnClickListener { loadInput("https://m.youtube.com") }
         binding.btnQuickGoogle.setOnClickListener { loadInput("https://www.google.com") }
-        binding.btnQuickGithub.setOnClickListener { loadInput("https://github.com") }
+        binding.btnQuickGithub.setOnClickListener { loadInput("https://myaadhaar.uidai.gov.in/en_IN") }
         binding.btnWatchGoogleAd.setOnClickListener { showOnDemandGoogleAd() }
     }
 

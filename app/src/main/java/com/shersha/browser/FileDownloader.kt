@@ -39,7 +39,7 @@ object FileDownloader {
     private const val THREAD_COUNT = 16
     private const val MAX_THREAD_COUNT = 32
     private const val MIN_MULTI_BYTES = 256L * 1024L // 256 KB+: parallel turbo for all files!
-    private const val CHUNK_BUFFER_BYTES = 4 * 1024 * 1024 // 4 MB per thread
+    private const val CHUNK_BUFFER_BYTES = 1024 * 1024 // 1 MB per part (zero OOM/GC lag on 1GB+ downloads)
     private const val SINGLE_BUFFER_BYTES = 8 * 1024 * 1024 // 8 MB direct stream buffer
 
     init {
@@ -419,8 +419,8 @@ object FileDownloader {
         rangeHeader: String? = null
     ): HttpURLConnection {
         return (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10000
-            readTimeout = 20000
+            connectTimeout = 15000
+            readTimeout = 30000
             instanceFollowRedirects = true
             useCaches = false
             setRequestProperty("User-Agent", userAgent)
@@ -1773,8 +1773,9 @@ object FileDownloader {
 
             // Reuse saved partCount if resuming existing partial parts for same totalBytes
             var activeThreads = when {
-                totalBytes >= 32L * 1024L * 1024L -> MAX_THREAD_COUNT
-                totalBytes >= 4L * 1024L * 1024L -> THREAD_COUNT
+                totalBytes >= 256L * 1024L * 1024L -> MAX_THREAD_COUNT // 32 parts for 256MB / 1GB+
+                totalBytes >= 32L * 1024L * 1024L -> 24
+                totalBytes >= 4L * 1024L * 1024L -> THREAD_COUNT // 16 parts
                 else -> 8
             }
             if (metaFile.exists()) {
@@ -1833,7 +1834,7 @@ object FileDownloader {
                     var segDone = false
                     var attempt = 0
                     try {
-                        while (!segDone && attempt < 4 && !isCancelled(dlId, runToken) && !failed.get()) {
+                        while (!segDone && attempt < 5 && !isCancelled(dlId, runToken) && !failed.get()) {
                             attempt++
                             val already = if (partFile.exists()) partFile.length() else 0L
                             if (already >= expectedLen) {
@@ -1848,7 +1849,7 @@ object FileDownloader {
                                 val code = conn.responseCode
                                 if (code != 206 && !(code in 200..299 && reqStart == 0L)) {
                                     conn.disconnect()
-                                    if (attempt >= 4) failed.set(true)
+                                    if (attempt >= 5) failed.set(true)
                                     else try { Thread.sleep(250L * attempt) } catch (_: Exception) {}
                                     continue
                                 }
@@ -1878,7 +1879,7 @@ object FileDownloader {
                                 try { fos?.flush() } catch (_: Exception) {}
                                 try { fos?.close() } catch (_: Exception) {}
                                 try { conn?.disconnect() } catch (_: Exception) {}
-                                if (attempt >= 4) failed.set(true)
+                                if (attempt >= 5) failed.set(true)
                                 else try { Thread.sleep(250L * attempt) } catch (_: Exception) {}
                             }
                         }
