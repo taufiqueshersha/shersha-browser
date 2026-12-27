@@ -419,8 +419,8 @@ object FileDownloader {
         rangeHeader: String? = null
     ): HttpURLConnection {
         return (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000
-            readTimeout = 30000
+            connectTimeout = 10000
+            readTimeout = 12000
             instanceFollowRedirects = true
             useCaches = false
             setRequestProperty("User-Agent", userAgent)
@@ -1800,25 +1800,30 @@ object FileDownloader {
             val initialDone = partFiles.sumOf { f -> if (f.exists()) f.length() else 0L }.coerceAtMost(totalBytes)
             val downloadedTotal = AtomicLong(initialDone)
             val failed = AtomicBoolean(false)
+            val activeParts = java.util.concurrent.atomic.AtomicInteger(0)
             val latch = CountDownLatch(activeThreads)
 
-            // Progress monitor thread
+            // Progress monitor thread with EMA-smoothed speed, active-parts count & ETA
             val monitorDone = AtomicBoolean(false)
             Thread {
                 var lastBytes = initialDone
                 var lastTime = System.currentTimeMillis()
+                var smoothSpeed = 0.0
                 while (!monitorDone.get() && !isCancelled(dlId, runToken)) {
-                    try { Thread.sleep(450) } catch (_: Exception) {}
+                    try { Thread.sleep(600) } catch (_: Exception) {}
                     if (monitorDone.get() || isCancelled(dlId, runToken)) break
                     val cur = downloadedTotal.get().coerceAtMost(totalBytes)
                     val now = System.currentTimeMillis()
                     val sec = ((now - lastTime).coerceAtLeast(1)) / 1000.0
-                    val speedMb = ((cur - lastBytes) / (1024.0 * 1024.0)) / sec
+                    val instSpeed = ((cur - lastBytes) / (1024.0 * 1024.0)) / sec
+                    smoothSpeed = if (smoothSpeed <= 0.01) instSpeed else (smoothSpeed * 0.6 + instSpeed * 0.4)
                     lastBytes = cur
                     lastTime = now
+                    val liveParts = activeParts.get().coerceAtLeast(0)
+                    val modeTxt = "${liveParts}/${activeThreads} Parts"
                     updateProgressUi(
                         context, prefs, nm, notifId, dlId, cleanName, url, mime, "",
-                        cur, totalBytes, speedMb.coerceAtLeast(0.0), "${activeThreads}-Part Turbo", runToken
+                        cur, totalBytes, smoothSpeed.coerceAtLeast(0.0), modeTxt, runToken
                     )
                 }
             }.start()
@@ -1833,8 +1838,14 @@ object FileDownloader {
                 Thread {
                     var segDone = false
                     var attempt = 0
+                    val initAlready = if (partFile.exists()) partFile.length() else 0L
+                    if (initAlready >= expectedLen) {
+                        latch.countDown()
+                        return@Thread
+                    }
+                    activeParts.incrementAndGet()
                     try {
-                        while (!segDone && attempt < 5 && !isCancelled(dlId, runToken) && !failed.get()) {
+                        while (!segDone && attempt < 10 && !isCancelled(dlId, runToken)) {
                             attempt++
                             val already = if (partFile.exists()) partFile.length() else 0L
                             if (already >= expectedLen) {
@@ -1846,11 +1857,15 @@ object FileDownloader {
                             var conn: java.net.HttpURLConnection? = null
                             try {
                                 conn = openConn(url, userAgent, referer, "bytes=$reqStart-$end")
+                                if (attempt >= 2) {
+                                    // Force a brand-new TCP socket on retry to escape stalled keep-alive pipes
+                                    try { conn.setRequestProperty("Connection", "close") } catch (_: Exception) {}
+                                }
                                 val code = conn.responseCode
                                 if (code != 206 && !(code in 200..299 && reqStart == 0L)) {
                                     conn.disconnect()
-                                    if (attempt >= 5) failed.set(true)
-                                    else try { Thread.sleep(250L * attempt) } catch (_: Exception) {}
+                                    if (attempt >= 10) failed.set(true)
+                                    else try { Thread.sleep((300L * attempt).coerceAtMost(2000L)) } catch (_: Exception) {}
                                     continue
                                 }
                                 fos = FileOutputStream(partFile, already > 0L)
@@ -1858,7 +1873,7 @@ object FileDownloader {
                                 val buf = ByteArray(CHUNK_BUFFER_BYTES)
                                 var writtenPart = already
                                 while (true) {
-                                    if (isCancelled(dlId, runToken) || failed.get()) break
+                                    if (isCancelled(dlId, runToken)) break
                                     val read = inp.read(buf)
                                     if (read == -1) break
                                     val allowed = (expectedLen - writtenPart).coerceAtMost(read.toLong()).toInt()
@@ -1869,21 +1884,21 @@ object FileDownloader {
                                     if (writtenPart >= expectedLen) break
                                 }
                                 fos.flush()
-                                try { fos.fd.sync() } catch (_: Exception) {}
                                 fos.close(); fos = null
                                 conn.disconnect(); conn = null
-                                if (writtenPart >= expectedLen || isCancelled(dlId, runToken) || failed.get()) {
+                                if (writtenPart >= expectedLen || isCancelled(dlId, runToken)) {
                                     segDone = true
                                 }
                             } catch (_: Exception) {
                                 try { fos?.flush() } catch (_: Exception) {}
                                 try { fos?.close() } catch (_: Exception) {}
                                 try { conn?.disconnect() } catch (_: Exception) {}
-                                if (attempt >= 5) failed.set(true)
-                                else try { Thread.sleep(250L * attempt) } catch (_: Exception) {}
+                                if (attempt >= 10) failed.set(true)
+                                else try { Thread.sleep((300L * attempt).coerceAtMost(2000L)) } catch (_: Exception) {}
                             }
                         }
                     } finally {
+                        activeParts.decrementAndGet()
                         latch.countDown()
                     }
                 }.start()
