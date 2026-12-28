@@ -40,6 +40,7 @@ object ShershaAiAssistant {
     private const val KEY_PROXY = "gemini_proxy_url"
     // Optional: paste your deployed Apps Script Web App or Cloudflare Worker URL here once for all users
     private const val DEFAULT_PROXY_URL = "https://script.google.com/macros/s/AKfycbwAYKKkHc07OvzdVZjo1SiT9-hgNHO2garAtgEezFU56SRyOGbBkEW7DFKhVv_ecHVQ/exec"
+    private val conversationHistory = mutableListOf<Pair<String, String>>() // (role, text)
 
     private fun getProxyUrl(context: Context): String {
         return DEFAULT_PROXY_URL
@@ -158,7 +159,19 @@ object ShershaAiAssistant {
             setPadding(d(10), d(5), d(10), d(5))
             setOnClickListener { dialog.dismiss() }
         }
+        val btnClearChat = TextView(activity).apply {
+            text = "🗑"
+            textSize = 13f
+            setTextColor(Color.parseColor("#94A3B8"))
+            background = roundedBox("#111B33", "#334155", 16 * dp, d(1))
+            setPadding(d(9), d(5), d(9), d(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = d(7) }
+        }
         header.addView(titleCol)
+        header.addView(btnClearChat)
         header.addView(btnClose)
         sheet.addView(header)
 
@@ -251,6 +264,11 @@ object ShershaAiAssistant {
             setPadding(d(2), d(6), d(2), d(8))
         }
         chatScroll.addView(chatList)
+        btnClearChat.setOnClickListener {
+            conversationHistory.clear()
+            chatList.removeAllViews()
+            Toast.makeText(activity, "New chat started", Toast.LENGTH_SHORT).show()
+        }
 
         fun scrollToBottom() {
             chatScroll.post { chatScroll.fullScroll(ScrollView.FOCUS_DOWN) }
@@ -478,10 +496,19 @@ object ShershaAiAssistant {
                             "\n\nWebpage Title: $title\nContent: ${body.take(1800)}"
                         } else ""
                         if (proxyUrl.isNotBlank()) {
+                            val histArr = JSONArray()
+                            val recent = synchronized(conversationHistory) { conversationHistory.takeLast(12).toList() }
+                            for ((role, msg) in recent) {
+                                histArr.put(JSONObject().apply {
+                                    put("role", role)
+                                    put("text", msg.take(1800))
+                                })
+                            }
                             val pBody = JSONObject().apply {
                                 put("prompt", userPrompt)
                                 put("title", title)
                                 put("content", if (includePage) body.take(4500) else "")
+                                put("history", histArr)
                             }
                             val pUrl = URL(proxyUrl)
                             val pConn = (pUrl.openConnection() as HttpURLConnection).apply {
@@ -570,7 +597,7 @@ object ShershaAiAssistant {
                             successText ?: run {
                                 // Smooth fallback to Free No-Key Cloud AI before Local AI
                                 try {
-                                    val fullPrompt = "You are Shersha AI Copilot inside Shersha Browser. Reply concisely in the user's language (Hindi/Hinglish/English).\nUser: $userPrompt$ctx".take(1900)
+                                    val fullPrompt = "You are Shersha AI Copilot, a warm, intelligent assistant. Always reply in the EXACT same language & script the user wrote in (Hindi, Hinglish, English, Urdu, Bengali, Tamil, Telugu, Marathi, Gujarati, Punjabi, Bhojpuri, Arabic, Spanish, etc.). Answer accurately and conversationally.\nUser: $userPrompt$ctx".take(1900)
                                     val enc = URLEncoder.encode(fullPrompt, "UTF-8")
                                     val pUrl = URL("https://gen.pollinations.ai/text/$enc")
                                     val pConn = (pUrl.openConnection() as HttpURLConnection).apply {
@@ -592,7 +619,7 @@ object ShershaAiAssistant {
                             }
                         } else {
                             // Free No-Key Cloud AI via Pollinations (https://gen.pollinations.ai/text/...)
-                            val fullPrompt = "You are Shersha AI Copilot inside Shersha Browser. Reply concisely in the user's language (Hindi/Hinglish/English).\nUser: $userPrompt$ctx".take(1900)
+                            val fullPrompt = "You are Shersha AI Copilot, a warm, intelligent assistant. Always reply in the EXACT same language & script the user wrote in (Hindi, Hinglish, English, Urdu, Bengali, Tamil, Telugu, Marathi, Gujarati, Punjabi, Bhojpuri, Arabic, Spanish, etc.). Answer accurately and conversationally.\nUser: $userPrompt$ctx".take(1900)
                             val enc = URLEncoder.encode(fullPrompt, "UTF-8")
                             val url = URL("https://gen.pollinations.ai/text/$enc")
                             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -615,6 +642,13 @@ object ShershaAiAssistant {
                     mainHandler.post {
                         if (thinkingIdx in 0 until chatList.childCount) {
                             chatList.removeViewAt(thinkingIdx)
+                        }
+                        synchronized(conversationHistory) {
+                            conversationHistory.add("user" to userPrompt)
+                            conversationHistory.add("model" to reply)
+                            while (conversationHistory.size > 24) {
+                                conversationHistory.removeAt(0)
+                            }
                         }
                         addBubble(reply, isUser = false)
                     }
