@@ -114,7 +114,7 @@ object ShershaAiAssistant {
         }
         val modeBadge = TextView(activity).apply {
             val hasKey = getApiKey(activity).isNotBlank()
-            text = if (hasKey) "● GEMINI CLOUD CONNECTED" else "● SMART LOCAL AI • ZERO KEY NEEDED"
+            text = if (hasKey) "● GEMINI CLOUD CONNECTED" else "● FREE CLOUD AI ACTIVE • NO KEY NEEDED"
             textSize = 10f
             setTypeface(Typeface.DEFAULT_BOLD)
             setTextColor(Color.parseColor(if (hasKey) "#34D399" else "#38BDF8"))
@@ -168,6 +168,17 @@ object ShershaAiAssistant {
                     setPadding(0, 0, 0, d(10))
                 })
                 addView(input)
+                addView(TextView(activity).apply {
+                    text = "🔗 Get Free Gemini API Key (Google AI Studio)"
+                    textSize = 11.5f
+                    setTypeface(Typeface.DEFAULT_BOLD)
+                    setTextColor(Color.parseColor("#38BDF8"))
+                    setPadding(0, d(10), 0, d(2))
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onLoadUrl("https://aistudio.google.com/app/apikey")
+                    }
+                })
             }
             AlertDialog.Builder(activity)
                 .setTitle("⚙ AI Engine Settings")
@@ -175,13 +186,13 @@ object ShershaAiAssistant {
                 .setPositiveButton("Save") { _, _ ->
                     saveApiKey(activity, input.text.toString())
                     val hasKey = getApiKey(activity).isNotBlank()
-                    modeBadge.text = if (hasKey) "● GEMINI CLOUD CONNECTED" else "● SMART LOCAL AI • ZERO KEY NEEDED"
+                    modeBadge.text = if (hasKey) "● GEMINI CLOUD CONNECTED" else "● FREE CLOUD AI ACTIVE • NO KEY NEEDED"
                     modeBadge.setTextColor(Color.parseColor(if (hasKey) "#34D399" else "#38BDF8"))
                     Toast.makeText(activity, if (hasKey) "Gemini Cloud AI enabled!" else "Switched to Smart Local AI", Toast.LENGTH_SHORT).show()
                 }
                 .setNeutralButton("Clear Key") { _, _ ->
                     saveApiKey(activity, "")
-                    modeBadge.text = "● SMART LOCAL AI • ZERO KEY NEEDED"
+                    modeBadge.text = "● FREE CLOUD AI ACTIVE • NO KEY NEEDED"
                     modeBadge.setTextColor(Color.parseColor("#38BDF8"))
                 }
                 .setNegativeButton("Cancel", null)
@@ -413,49 +424,71 @@ object ShershaAiAssistant {
             addBubble(userPrompt, isUser = true)
             val apiKey = getApiKey(activity)
             extractPageText { title, body ->
-                if (apiKey.isBlank()) {
+                // If user asked pure quick math / time / date, answer instantaneously
+                val qLow = userPrompt.trim().lowercase()
+                if (apiKey.isBlank() && (trySimpleMath(qLow) != null || qLow in setOf("time", "date", "kitne baje", "aaj kya din"))) {
                     addBubble(localAnswer(userPrompt, title, body), isUser = false)
                     return@extractPageText
                 }
-                addBubble("Thinking with Gemini AI...", isUser = false)
+                addBubble(if (apiKey.isNotBlank()) "✨ Thinking with Gemini AI..." else "⚡ Thinking with Free Cloud AI...", isUser = false)
                 val thinkingIdx = chatList.childCount - 1
                 executor.execute {
                     val reply = try {
                         val ctx = if (includePage && body.isNotBlank()) {
-                            "\n\nActive Webpage Title: $title\nURL: $currentUrl\nContent:\n${body.take(4500)}"
+                            "\n\nWebpage Title: $title\nContent: ${body.take(1800)}"
                         } else ""
-                        val payload = JSONObject().apply {
-                            put("contents", JSONArray().put(
-                                JSONObject().put("parts", JSONArray().put(
-                                    JSONObject().put("text", "You are Shersha AI Copilot inside Shersha Browser. Answer concisely and clearly (match Hindi/Hinglish/English to user's prompt).\n\nUser: $userPrompt$ctx")
+                        if (apiKey.isNotBlank()) {
+                            val payload = JSONObject().apply {
+                                put("contents", JSONArray().put(
+                                    JSONObject().put("parts", JSONArray().put(
+                                        JSONObject().put("text", "You are Shersha AI Copilot inside Shersha Browser. Answer concisely and clearly (match Hindi/Hinglish/English to user's prompt).\n\nUser: $userPrompt$ctx")
+                                    ))
                                 ))
-                            ))
-                        }
-                        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}")
-                        val conn = (url.openConnection() as HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            connectTimeout = 15000
-                            readTimeout = 25000
-                            doOutput = true
-                            setRequestProperty("Content-Type", "application/json")
-                        }
-                        OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(payload.toString()) }
-                        val code = conn.responseCode
-                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                        val respText = BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
-                        if (code in 200..299) {
-                            val json = JSONObject(respText)
-                            json.getJSONArray("candidates")
-                                .getJSONObject(0)
-                                .getJSONObject("content")
-                                .getJSONArray("parts")
-                                .getJSONObject(0)
-                                .optString("text", "No response.")
+                            }
+                            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}")
+                            val conn = (url.openConnection() as HttpURLConnection).apply {
+                                requestMethod = "POST"
+                                connectTimeout = 15000
+                                readTimeout = 25000
+                                doOutput = true
+                                setRequestProperty("Content-Type", "application/json")
+                            }
+                            OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(payload.toString()) }
+                            val code = conn.responseCode
+                            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                            val respText = BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
+                            if (code in 200..299) {
+                                val json = JSONObject(respText)
+                                json.getJSONArray("candidates")
+                                    .getJSONObject(0)
+                                    .getJSONObject("content")
+                                    .getJSONArray("parts")
+                                    .getJSONObject(0)
+                                    .optString("text", "No response.")
+                            } else {
+                                "⚠️ Gemini API error ($code). Key check karein ya free AI use karein.\n\n" + localAnswer(userPrompt, title, body)
+                            }
                         } else {
-                            "⚠️ Gemini API error ($code). Key check karein ya local mode use karein."
+                            // Free No-Key Cloud AI via Pollinations (https://gen.pollinations.ai/text/...)
+                            val fullPrompt = "You are Shersha AI Copilot inside Shersha Browser. Reply concisely in the user's language (Hindi/Hinglish/English).\nUser: $userPrompt$ctx".take(1900)
+                            val enc = URLEncoder.encode(fullPrompt, "UTF-8")
+                            val url = URL("https://gen.pollinations.ai/text/$enc")
+                            val conn = (url.openConnection() as HttpURLConnection).apply {
+                                requestMethod = "GET"
+                                connectTimeout = 12000
+                                readTimeout = 25000
+                                setRequestProperty("User-Agent", "ShershaBrowser/3.4")
+                            }
+                            val code = conn.responseCode
+                            if (code in 200..299) {
+                                val text = BufferedReader(InputStreamReader(conn.inputStream, "UTF-8")).use { it.readText() }.trim()
+                                if (text.isNotBlank()) text else localAnswer(userPrompt, title, body)
+                            } else {
+                                localAnswer(userPrompt, title, body)
+                            }
                         }
-                    } catch (e: Exception) {
-                        "⚠️ Network/AI error: ${e.message}\n\n" + localAnswer(userPrompt, title, body)
+                    } catch (_: Exception) {
+                        localAnswer(userPrompt, title, body)
                     }
                     mainHandler.post {
                         if (thinkingIdx in 0 until chatList.childCount) {
