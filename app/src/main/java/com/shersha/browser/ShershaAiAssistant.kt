@@ -162,7 +162,7 @@ object ShershaAiAssistant {
                 orientation = LinearLayout.VERTICAL
                 setPadding(d(16), d(10), d(16), d(6))
                 addView(TextView(activity).apply {
-                    text = "Local AI bina key ke kaam karta hai. Full Gemini 2.0 Flash chat ke liye apni free Google AI Studio key daalein (sirf phone me save hogi)."
+                    text = "Local AI bina key ke kaam karta hai. Full Gemini 3.5 Flash-Lite / 3.6 Flash chat ke liye apni free Google AI Studio key daalein (sirf phone me save hogi)."
                     textSize = 12f
                     setTextColor(Color.parseColor("#94A3B8"))
                     setPadding(0, 0, 0, d(10))
@@ -371,7 +371,7 @@ object ShershaAiAssistant {
                 return "Main bilkul badhiya hoon! 🚀 Aaj main aapki kya madad karun?"
             }
             if (q.contains("who are you") || q.contains("tum kaun") || q.contains("your name") || q.contains("naam kya")) {
-                return "Main **Shersha AI Copilot** hoon — Shersha Browser ka built-in smart assistant. Page summaries, Q&A, math, drafts, aur optional Gemini 2.0 Flash cloud chat ke liye bana hoon! ✨"
+                return "Main **Shersha AI Copilot** hoon — Shersha Browser ka built-in smart assistant. Page summaries, Q&A, math, drafts, aur optional Gemini 3.5 Flash-Lite / 3.6 Flash cloud chat ke liye bana hoon! ✨"
             }
             if (q.contains("thank") || q.contains("shukriya") || q.contains("dhanyawad") || q == "thx") {
                 return "Welcome! 😊 Jab bhi zaroorat ho bas poochh lena."
@@ -445,28 +445,71 @@ object ShershaAiAssistant {
                                     ))
                                 ))
                             }
-                            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}")
-                            val conn = (url.openConnection() as HttpURLConnection).apply {
-                                requestMethod = "POST"
-                                connectTimeout = 15000
-                                readTimeout = 25000
-                                doOutput = true
-                                setRequestProperty("Content-Type", "application/json")
+                            val models = listOf(
+                                "gemini-3.5-flash-lite",
+                                "gemini-3.6-flash",
+                                "gemini-3.1-flash-lite",
+                                "gemini-3.8-flash"
+                            )
+                            var successText: String? = null
+                            var lastCode = 0
+                            for (model in models) {
+                                try {
+                                    val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                                        requestMethod = "POST"
+                                        connectTimeout = 12000
+                                        readTimeout = 25000
+                                        doOutput = true
+                                        setRequestProperty("Content-Type", "application/json")
+                                        setRequestProperty("x-goog-api-key", apiKey)
+                                    }
+                                    OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(payload.toString()) }
+                                    val code = conn.responseCode
+                                    lastCode = code
+                                    if (code in 200..299) {
+                                        val respText = BufferedReader(InputStreamReader(conn.inputStream, "UTF-8")).use { it.readText() }
+                                        val json = JSONObject(respText)
+                                        val t = json.getJSONArray("candidates")
+                                            .getJSONObject(0)
+                                            .getJSONObject("content")
+                                            .getJSONArray("parts")
+                                            .getJSONObject(0)
+                                            .optString("text", "")
+                                            .trim()
+                                        if (t.isNotBlank()) {
+                                            successText = t
+                                            break
+                                        }
+                                    } else if (code == 401 || code == 403) {
+                                        break
+                                    }
+                                } catch (_: Exception) {
+                                    // Try next active Gemini model
+                                }
                             }
-                            OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(payload.toString()) }
-                            val code = conn.responseCode
-                            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                            val respText = BufferedReader(InputStreamReader(stream, "UTF-8")).use { it.readText() }
-                            if (code in 200..299) {
-                                val json = JSONObject(respText)
-                                json.getJSONArray("candidates")
-                                    .getJSONObject(0)
-                                    .getJSONObject("content")
-                                    .getJSONArray("parts")
-                                    .getJSONObject(0)
-                                    .optString("text", "No response.")
-                            } else {
-                                "⚠️ Gemini API error ($code). Key check karein ya free AI use karein.\n\n" + localAnswer(userPrompt, title, body)
+                            successText ?: run {
+                                // Smooth fallback to Free No-Key Cloud AI before Local AI
+                                try {
+                                    val fullPrompt = "You are Shersha AI Copilot inside Shersha Browser. Reply concisely in the user's language (Hindi/Hinglish/English).\nUser: $userPrompt$ctx".take(1900)
+                                    val enc = URLEncoder.encode(fullPrompt, "UTF-8")
+                                    val pUrl = URL("https://gen.pollinations.ai/text/$enc")
+                                    val pConn = (pUrl.openConnection() as HttpURLConnection).apply {
+                                        requestMethod = "GET"
+                                        connectTimeout = 10000
+                                        readTimeout = 20000
+                                        setRequestProperty("User-Agent", "ShershaBrowser/3.4")
+                                    }
+                                    if (pConn.responseCode in 200..299) {
+                                        val pTxt = BufferedReader(InputStreamReader(pConn.inputStream, "UTF-8")).use { it.readText() }.trim()
+                                        if (pTxt.isNotBlank()) return@run pTxt
+                                    }
+                                } catch (_: Exception) {}
+                                if (lastCode == 401 || lastCode == 403) {
+                                    "⚠️ API Key invalid/blocked ($lastCode). Nayi key dalein ya key clear karke Free Cloud AI use karein.\n\n" + localAnswer(userPrompt, title, body)
+                                } else {
+                                    localAnswer(userPrompt, title, body)
+                                }
                             }
                         } else {
                             // Free No-Key Cloud AI via Pollinations (https://gen.pollinations.ai/text/...)
