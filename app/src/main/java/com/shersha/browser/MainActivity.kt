@@ -1438,12 +1438,12 @@ class MainActivity : AppCompatActivity() {
                                     }
                                     startActivity(Intent.createChooser(openIntent, "Open File"))
                                 } catch (_: Exception) {
-                                    startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                                    openPhoneDownloadsFolder()
                                 }
                             }
                         }
                     } else {
-                        startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                        openPhoneDownloadsFolder()
                     }
                 }
                 val cbSelect = card.findViewById<CheckBox>(R.id.cbDlSelect)
@@ -1633,13 +1633,50 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnFolder.setOnClickListener {
-            startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+            openPhoneDownloadsFolder()
         }
 
         dialog.setOnDismissListener { handler.removeCallbacks(ticker) }
         renderList()
         handler.postDelayed(ticker, 1000)
         dialog.show()
+    }
+
+    private fun openPhoneDownloadsFolder() {
+        val candidates = mutableListOf<Intent>()
+        candidates.add(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+        val downloadDocUri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload")
+        candidates.add(Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(downloadDocUri, "vnd.android.document/directory")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+        candidates.add(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, downloadDocUri)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+        for (intent in candidates) {
+            try {
+                if (intent.resolveActivity(packageManager) != null) {
+                    startActivity(intent)
+                    return
+                }
+            } catch (_: Exception) {
+                // Try next fallback
+            }
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+                // Try next fallback
+            }
+        }
+        Toast.makeText(
+            this,
+            "Downloads saved in internal storage / Download folder",
+            Toast.LENGTH_LONG
+        ).show()
     }
 
     private fun updateVideoButtonUi() {
