@@ -37,6 +37,22 @@ import kotlin.math.max
 object ShershaAiAssistant {
     private const val PREF_NAME = "shersha_ai_prefs"
     private const val KEY_API = "gemini_api_key"
+    private const val KEY_PROXY = "gemini_proxy_url"
+    // Optional: paste your deployed Apps Script Web App or Cloudflare Worker URL here once for all users
+    private const val DEFAULT_PROXY_URL = ""
+
+    private fun getProxyUrl(context: Context): String {
+        val saved = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PROXY, "")?.trim() ?: ""
+        return if (saved.isNotBlank()) saved else DEFAULT_PROXY_URL
+    }
+
+    private fun saveProxyUrl(context: Context, url: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PROXY, url.trim())
+            .apply()
+    }
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -113,8 +129,8 @@ object ShershaAiAssistant {
             setTextColor(Color.parseColor(accent))
         }
         val modeBadge = TextView(activity).apply {
-            val hasKey = getApiKey(activity).isNotBlank()
-            text = if (hasKey) "● GEMINI CLOUD CONNECTED" else "● FREE CLOUD AI ACTIVE • NO KEY NEEDED"
+            val hasKey = getApiKey(activity).isNotBlank() || getProxyUrl(activity).isNotBlank()
+            text = if (getProxyUrl(activity).isNotBlank()) "● SHERSHA AI PROXY CONNECTED" else if (getApiKey(activity).isNotBlank()) "● GEMINI CLOUD CONNECTED" else "● FREE CLOUD AI ACTIVE • NO KEY NEEDED"
             textSize = 10f
             setTypeface(Typeface.DEFAULT_BOLD)
             setTextColor(Color.parseColor(if (hasKey) "#34D399" else "#38BDF8"))
@@ -150,6 +166,14 @@ object ShershaAiAssistant {
 
         // Key setup dialog
         btnKey.setOnClickListener {
+            val proxyInput = EditText(activity).apply {
+                hint = "Proxy URL (Apps Script / Cloudflare Worker)"
+                setText(getProxyUrl(activity))
+                setTextColor(Color.WHITE)
+                setHintTextColor(Color.parseColor("#64748B"))
+                background = roundedBox("#0F172A", "#38BDF8", 12 * dp, d(1))
+                setPadding(d(12), d(10), d(12), d(10))
+            }
             val input = EditText(activity).apply {
                 hint = "Paste Gemini API Key (optional)"
                 setText(getApiKey(activity))
@@ -166,6 +190,21 @@ object ShershaAiAssistant {
                     textSize = 12f
                     setTextColor(Color.parseColor("#94A3B8"))
                     setPadding(0, 0, 0, d(10))
+                })
+                addView(TextView(activity).apply {
+                    text = "🔒 Server Proxy URL (Recommended — zero key in APK):"
+                    textSize = 11f
+                    setTypeface(Typeface.DEFAULT_BOLD)
+                    setTextColor(Color.parseColor("#38BDF8"))
+                    setPadding(0, 0, 0, d(4))
+                })
+                addView(proxyInput)
+                addView(TextView(activity).apply {
+                    text = "OR Personal Gemini API Key (optional):"
+                    textSize = 11f
+                    setTypeface(Typeface.DEFAULT_BOLD)
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setPadding(0, d(10), 0, d(4))
                 })
                 addView(input)
                 addView(TextView(activity).apply {
@@ -184,13 +223,15 @@ object ShershaAiAssistant {
                 .setTitle("⚙ AI Engine Settings")
                 .setView(wrap)
                 .setPositiveButton("Save") { _, _ ->
+                    saveProxyUrl(activity, proxyInput.text.toString())
                     saveApiKey(activity, input.text.toString())
-                    val hasKey = getApiKey(activity).isNotBlank()
-                    modeBadge.text = if (hasKey) "● GEMINI CLOUD CONNECTED" else "● FREE CLOUD AI ACTIVE • NO KEY NEEDED"
+                    val hasKey = getApiKey(activity).isNotBlank() || getProxyUrl(activity).isNotBlank()
+                    modeBadge.text = if (getProxyUrl(activity).isNotBlank()) "● SHERSHA AI PROXY CONNECTED" else if (getApiKey(activity).isNotBlank()) "● GEMINI CLOUD CONNECTED" else "● FREE CLOUD AI ACTIVE • NO KEY NEEDED"
                     modeBadge.setTextColor(Color.parseColor(if (hasKey) "#34D399" else "#38BDF8"))
                     Toast.makeText(activity, if (hasKey) "Gemini Cloud AI enabled!" else "Switched to Smart Local AI", Toast.LENGTH_SHORT).show()
                 }
-                .setNeutralButton("Clear Key") { _, _ ->
+                .setNeutralButton("Clear All") { _, _ ->
+                    saveProxyUrl(activity, "")
                     saveApiKey(activity, "")
                     modeBadge.text = "● FREE CLOUD AI ACTIVE • NO KEY NEEDED"
                     modeBadge.setTextColor(Color.parseColor("#38BDF8"))
@@ -423,6 +464,7 @@ object ShershaAiAssistant {
         fun runGeminiOrLocal(userPrompt: String, includePage: Boolean = true) {
             addBubble(userPrompt, isUser = true)
             val apiKey = getApiKey(activity)
+            val proxyUrl = getProxyUrl(activity)
             extractPageText { title, body ->
                 // If user asked pure quick math / time / date, answer instantaneously
                 val qLow = userPrompt.trim().lowercase()
@@ -437,7 +479,32 @@ object ShershaAiAssistant {
                         val ctx = if (includePage && body.isNotBlank()) {
                             "\n\nWebpage Title: $title\nContent: ${body.take(1800)}"
                         } else ""
-                        if (apiKey.isNotBlank()) {
+                        if (proxyUrl.isNotBlank()) {
+                            val pBody = JSONObject().apply {
+                                put("prompt", userPrompt)
+                                put("title", title)
+                                put("content", if (includePage) body.take(4500) else "")
+                            }
+                            val pUrl = URL(proxyUrl)
+                            val pConn = (pUrl.openConnection() as HttpURLConnection).apply {
+                                requestMethod = "POST"
+                                connectTimeout = 15000
+                                readTimeout = 30000
+                                instanceFollowRedirects = true
+                                doOutput = true
+                                setRequestProperty("Content-Type", "application/json")
+                            }
+                            OutputStreamWriter(pConn.outputStream, "UTF-8").use { it.write(pBody.toString()) }
+                            val pCode = pConn.responseCode
+                            val pStream = if (pCode in 200..299) pConn.inputStream else pConn.errorStream
+                            val pResp = BufferedReader(InputStreamReader(pStream, "UTF-8")).use { it.readText() }
+                            val pJson = JSONObject(pResp)
+                            if (pJson.optBoolean("ok", false)) {
+                                pJson.optString("text", "").trim().ifBlank { localAnswer(userPrompt, title, body) }
+                            } else {
+                                "⚠️ Proxy error: ${pJson.optString("error", "HTTP $pCode")}\n\n" + localAnswer(userPrompt, title, body)
+                            }
+                        } else if (apiKey.isNotBlank()) {
                             val payload = JSONObject().apply {
                                 put("contents", JSONArray().put(
                                     JSONObject().put("parts", JSONArray().put(
