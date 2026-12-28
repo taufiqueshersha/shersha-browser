@@ -273,34 +273,41 @@ object ShershaAiAssistant {
             scrollToBottom()
         }
 
-        // Helper to extract current page title + visible text safely
+        // Helper to extract current page title + visible text safely (ASCII-encoded, zero quote/newline crashes)
         fun extractPageText(callback: (title: String, body: String) -> Unit) {
-            if (webView == null || currentUrl.isBlank() || currentUrl.startsWith("about:")) {
+            val liveUrl = try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }
+            if (webView == null || liveUrl.isBlank() || liveUrl.startsWith("about:") || liveUrl.startsWith("file:")) {
                 callback("", "")
                 return
             }
-            val js = """
-                (function(){
-                  var t = document.title || '';
-                  var h = Array.from(document.querySelectorAll('h1,h2')).slice(0,8).map(function(e){return e.innerText.trim();}).filter(Boolean).join(' • ');
-                  var p = (document.body && document.body.innerText ? document.body.innerText : '').replace(/\s+/g,' ').trim().slice(0,5500);
-                  return JSON.stringify({title:t, headings:h, text:p});
-                })();
-            """.trimIndent()
+            val js = "(function(){try{" +
+                "var t=document.title||'';" +
+                "var hs=[];var els=document.querySelectorAll('h1,h2,h3');" +
+                "for(var i=0;i<els.length&&hs.length<10;i++){var x=(els[i].innerText||els[i].textContent||'').replace(/\\s+/g,' ').trim();if(x.length>2)hs.push(x);}" +
+                "var rawTxt=(document.body&&(document.body.innerText||document.body.textContent))||(document.documentElement&&(document.documentElement.innerText||document.documentElement.textContent))||'';" +
+                "var p=rawTxt.replace(/\\s+/g,' ').trim().slice(0,6000);" +
+                "return encodeURIComponent(JSON.stringify({title:t,headings:hs.join(' • '),text:p}));" +
+                "}catch(e){return '';}})();"
             try {
                 webView.evaluateJavascript(js) { raw ->
                     try {
-                        val clean = if (raw != null && raw != "null") {
-                            org.json.JSONTokener(raw).nextValue().toString()
-                        } else "{}"
-                        val obj = JSONObject(clean)
-                        val title = obj.optString("title", "")
+                        if (raw.isNullOrBlank() || raw == "null") {
+                            callback(webView.title ?: "", "")
+                            return@evaluateJavascript
+                        }
+                        var s = raw.trim()
+                        if (s.length >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
+                            s = s.substring(1, s.length - 1)
+                        }
+                        val decoded = java.net.URLDecoder.decode(s, "UTF-8")
+                        val obj = JSONObject(decoded)
+                        val title = obj.optString("title", webView.title ?: "")
                         val headings = obj.optString("headings", "")
                         val body = obj.optString("text", "")
                         val merged = if (headings.isNotBlank()) "Headings: $headings\n\n$body" else body
                         callback(title, merged)
                     } catch (_: Exception) {
-                        callback("", "")
+                        callback(webView.title ?: "", "")
                     }
                 }
             } catch (_: Exception) {
@@ -326,35 +333,80 @@ object ShershaAiAssistant {
             return sb.toString().trim()
         }
 
-        fun localAnswer(query: String, title: String, body: String): String {
-            val q = query.lowercase()
-            if (q.contains("email") || q.contains("mail") || q.contains("draft") || q.contains("letter")) {
-                return "✍️ Professional Email Draft:\n\nSubject: Regarding $query\n\nDear Sir/Madam,\n\nI hope you are doing well. I am writing regarding $query. Please let me know the next steps and required details at your earliest convenience.\n\nBest regards,\n[Your Name]"
+        fun trySimpleMath(raw: String): String? {
+            val expr = raw.replace(" ", "").replace("×", "*").replace("÷", "/")
+            val m = Regex("^(-?\\d+(?:\\.\\d+)?)([+\\-*/])(-?\\d+(?:\\.\\d+)?)$").find(expr) ?: return null
+            val a = m.groupValues[1].toDoubleOrNull() ?: return null
+            val op = m.groupValues[2]
+            val b = m.groupValues[3].toDoubleOrNull() ?: return null
+            val res = when (op) {
+                "+" -> a + b
+                "-" -> a - b
+                "*" -> a * b
+                "/" -> if (b != 0.0) a / b else return "Zero se divide nahi kar sakte."
+                else -> return null
             }
-            if (q.contains("summar") || q.contains("summary") || q.contains("short")) {
+            val fmt = if (res % 1.0 == 0.0) res.toLong().toString() else String.format("%.4f", res).trimEnd('0').trimEnd('.')
+            return "🧮 $a $op $b = $fmt"
+        }
+
+        fun localAnswer(query: String, title: String, body: String): String {
+            val q = query.trim().lowercase()
+            // 1. Friendly conversational greetings
+            if (q in setOf("hi", "hello", "hey", "hii", "hiii", "namaste", "salam", "assalam", "hola", "yo")) {
+                return "Hello! 😊 Main Shersha AI Copilot hoon.\n\nAap mujhse yeh sab karwa sakte hain:\n• 📝 Open webpage ka Summary / Key Points\n• 🧮 Quick math (jaise 125*8)\n• ⏰ Date & Time\n• ✍️ Email / Application draft\n• 🌐 Hindi translation\n\nFull GPT/Gemini chat ke liye upar '⚙ Key' me free Gemini API key bhi daal sakte hain!"
+            }
+            if (q.contains("kaise ho") || q.contains("how are you") || q.contains("kya haal")) {
+                return "Main bilkul badhiya hoon! 🚀 Aaj main aapki kya madad karun?"
+            }
+            if (q.contains("who are you") || q.contains("tum kaun") || q.contains("your name") || q.contains("naam kya")) {
+                return "Main **Shersha AI Copilot** hoon — Shersha Browser ka built-in smart assistant. Page summaries, Q&A, math, drafts, aur optional Gemini 2.0 Flash cloud chat ke liye bana hoon! ✨"
+            }
+            if (q.contains("thank") || q.contains("shukriya") || q.contains("dhanyawad") || q == "thx") {
+                return "Welcome! 😊 Jab bhi zaroorat ho bas poochh lena."
+            }
+            // 2. Date / Time
+            if (q.contains("time") || q.contains("kitne baje") || q.contains("samay")) {
+                val fmt = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(java.util.Date())
+                return "⏰ Abhi time hai: $fmt"
+            }
+            if (q.contains("date") || q.contains("tareekh") || q.contains("aaj kya din")) {
+                val fmt = java.text.SimpleDateFormat("EEEE, dd MMMM yyyy", java.util.Locale.getDefault()).format(java.util.Date())
+                return "📅 Aaj ki date: $fmt"
+            }
+            // 3. Simple math calculator
+            trySimpleMath(q)?.let { return it }
+            // 4. Draft / Email / Application
+            if (q.contains("email") || q.contains("mail") || q.contains("draft") || q.contains("letter") || q.contains("application")) {
+                return "✍️ Professional Email / Application Draft:\n\nSubject: Regarding $query\n\nDear Sir/Madam,\n\nI hope you are doing well. I am writing regarding $query. Please let me know the next steps and required details at your earliest convenience.\n\nBest regards,\n[Your Name]"
+            }
+            // 5. Page summarize / key points
+            if (q.contains("summar") || q.contains("summary") || q.contains("short") || q.contains("key point") || q.contains("heading")) {
                 return localSummarize(title, body)
             }
-            if (body.isBlank()) {
-                return "⚡ Local AI Mode: Kisi webpage ke baare mein sawaal poochhne ke liye pehle woh site open karein. Full general AI chat ke liye upar '⚙ Key' button se apni Gemini API key add kar sakte hain."
+            // 6. Smart webpage Q&A if a page is open
+            if (body.isNotBlank()) {
+                val keywords = q.split(Regex("[^a-zA-Z0-9\\u0900-\\u097F]+"))
+                    .filter { it.length >= 3 && it !in setOf("the", "and", "for", "this", "that", "what", "about", "kya", "hai", "aur", "mein", "karo") }
+                val sentences = body.split(Regex("(?<=[.!?।])\\s+"))
+                    .map { it.trim() }
+                    .filter { it.length >= 25 }
+                val ranked = sentences.map { s ->
+                    val sl = s.lowercase()
+                    val score = keywords.count { sl.contains(it) }
+                    s to score
+                }.filter { it.second > 0 }
+                    .sortedByDescending { it.second }
+                    .take(4)
+                    .map { it.first }
+                return if (ranked.isNotEmpty()) {
+                    "🔍 Page se sabse relevant jawab:\n\n" + ranked.joinToString("\n\n") { "• $it" }
+                } else {
+                    "Is page par '$query' ka exact match nahi mila. Niche short summary di hai:\n\n" + localSummarize(title, body)
+                }
             }
-            val keywords = q.split(Regex("[^a-zA-Z0-9\\u0900-\\u097F]+"))
-                .filter { it.length >= 3 && it !in setOf("the", "and", "for", "this", "that", "what", "about", "kya", "hai", "aur", "mein", "karo") }
-            val sentences = body.split(Regex("(?<=[.!?।])\\s+"))
-                .map { it.trim() }
-                .filter { it.length >= 25 }
-            val ranked = sentences.map { s ->
-                val sl = s.lowercase()
-                val score = keywords.count { sl.contains(it) }
-                s to score
-            }.filter { it.second > 0 }
-                .sortedByDescending { it.second }
-                .take(4)
-                .map { it.first }
-            return if (ranked.isNotEmpty()) {
-                "🔍 Page se sabse relevant jawab:\n\n" + ranked.joinToString("\n\n") { "• $it" }
-            } else {
-                "Is page par exact match nahi mila. Niche short summary di hai:\n\n" + localSummarize(title, body)
-            }
+            // 7. Helpful fallback for unrecognized offline text
+            return "Samjha nahi: \"$query\" 🤔\n\nLocal AI mode mein aap yeh try kar sakte hain:\n• 'hi', 'time', 'date', ya math (e.g. '450*12')\n• 'draft email for leave'\n• Kisi website par jaakar 'Summarize Page'\n\nFull open-ended AI chat ke liye upar **⚙ Key** mein free Gemini API key save karein!"
         }
 
         fun runGeminiOrLocal(userPrompt: String, includePage: Boolean = true) {
