@@ -127,7 +127,7 @@ object ShershaPowerSuite {
         addTile("☁️ Cloud Backup (Google Drive / Dropbox)", "Export JSON backup via Sharesheet to Drive, Dropbox or PC", "#22D3EE") {
             exportBackupShare(activity)
         }
-        addTile("🎨 Start Page & 5 App Icon Themes", "Active preset: ${prefs(activity).getString(KEY_THEME, "Shersha Fire")}", "#EC4899") {
+        addTile("⚡ Futuristic & Aurora Themes (14)", "Active preset: ${AmbitionTheme.getCurrent(activity).name}", AmbitionTheme.getCurrent(activity).accent) {
             showThemePicker(activity)
         }
 
@@ -404,13 +404,9 @@ object ShershaPowerSuite {
 
     // 8. Start Page & 5 App Icon Theme Presets
     private fun showThemePicker(activity: Activity) {
-        val themes = arrayOf("🔥 Shersha Fire", "⚡ Cyber Neon", "🟣 Royal Purple", "🟢 Emerald Privacy", "🟡 Obsidian Gold")
-        AlertDialog.Builder(activity)
-            .setTitle("🎨 Select Start Page & Icon Theme")
-            .setItems(themes) { _, which ->
-                prefs(activity).edit().putString(KEY_THEME, themes[which]).apply()
-                Toast.makeText(activity, "Theme saved: ${themes[which]}", Toast.LENGTH_SHORT).show()
-            }
-            .show()
+        AmbitionTheme.showThemePicker(activity) { preset ->
+            prefs(activity).edit().putString(KEY_THEME, preset.name).apply()
+            Toast.makeText(activity, "⚡ Theme active: ${preset.name}", Toast.LENGTH_SHORT).show()
+        }
     }
 }

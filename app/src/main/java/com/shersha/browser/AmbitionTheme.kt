@@ -1,5 +1,6 @@
 package com.shersha.browser
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
@@ -13,6 +14,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -21,12 +23,15 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.math.cos
 import kotlin.math.sin
 
 object AmbitionTheme {
     private const val PREF_NAME = "shersha_theme_prefs"
     private const val KEY_THEME = "active_theme_id"
+    const val STYLE_FUTURISTIC = "FUTURISTIC"
+    const val STYLE_AURORA = "AURORA"
 
     data class ThemePreset(
         val id: String,
@@ -37,10 +42,118 @@ object AmbitionTheme {
         val orb1: String,
         val orb2: String,
         val orb3: String,
-        val accent: String
+        val accent: String,
+        val style: String = STYLE_AURORA,
+        val badge: String = ""
     )
 
     val PRESETS = listOf(
+        // 8 Brand-New Full Futuristic Themes
+        ThemePreset(
+            id = "quantum_cyber",
+            name = "Quantum Cyber HUD",
+            subtitle = "Neon Cyan Grid, Laser Scanline & HUD Corners",
+            baseTop = "#030A18",
+            baseBottom = "#02050D",
+            orb1 = "#00F0FF",
+            orb2 = "#6366F1",
+            orb3 = "#0EA5E9",
+            accent = "#00F0FF",
+            style = STYLE_FUTURISTIC,
+            badge = "FEATURED"
+        ),
+        ThemePreset(
+            id = "hologram_matrix",
+            name = "Hologram Matrix 2099",
+            subtitle = "Bio-Teal Hologram Grid & Emerald Pulse",
+            baseTop = "#02110E",
+            baseBottom = "#010706",
+            orb1 = "#00FF9D",
+            orb2 = "#06B6D4",
+            orb3 = "#10B981",
+            accent = "#00FF9D",
+            style = STYLE_FUTURISTIC,
+            badge = "FUTURISTIC"
+        ),
+        ThemePreset(
+            id = "hyperion_nova",
+            name = "Hyperion Nova",
+            subtitle = "Plasma Magenta, Hyper Cyan & Void Nebula",
+            baseTop = "#0D041A",
+            baseBottom = "#05020C",
+            orb1 = "#FF2E93",
+            orb2 = "#00E5FF",
+            orb3 = "#8B5CF6",
+            accent = "#FF2E93",
+            style = STYLE_FUTURISTIC,
+            badge = "FUTURISTIC"
+        ),
+        ThemePreset(
+            id = "iron_reactor",
+            name = "Iron Reactor MK-X",
+            subtitle = "Arc-Reactor Blue, Tungsten Steel & Amber Core",
+            baseTop = "#070C14",
+            baseBottom = "#03060B",
+            orb1 = "#38BDF8",
+            orb2 = "#F59E0B",
+            orb3 = "#0284C7",
+            accent = "#38BDF8",
+            style = STYLE_FUTURISTIC,
+            badge = "FUTURISTIC"
+        ),
+        ThemePreset(
+            id = "synthwave_vapor",
+            name = "Synthwave Vapor 84",
+            subtitle = "Retro Laser Pink, Sunset Violet & Cyan Grid",
+            baseTop = "#140624",
+            baseBottom = "#070312",
+            orb1 = "#F472B6",
+            orb2 = "#A855F7",
+            orb3 = "#22D3EE",
+            accent = "#F472B6",
+            style = STYLE_FUTURISTIC,
+            badge = "FUTURISTIC"
+        ),
+        ThemePreset(
+            id = "plasma_void",
+            name = "Plasma Void AI",
+            subtitle = "Ultraviolet Neural Core & Icy Cyber Halo",
+            baseTop = "#080416",
+            baseBottom = "#03020A",
+            orb1 = "#C084FC",
+            orb2 = "#3B82F6",
+            orb3 = "#E879F9",
+            accent = "#C084FC",
+            style = STYLE_FUTURISTIC,
+            badge = "FUTURISTIC"
+        ),
+        ThemePreset(
+            id = "orbital_stealth",
+            name = "Orbital Stealth",
+            subtitle = "Tactical Carbon, Ice-Blue Radar & Silver Glint",
+            baseTop = "#06090F",
+            baseBottom = "#020305",
+            orb1 = "#60A5FA",
+            orb2 = "#2DD4BF",
+            orb3 = "#94A3B8",
+            accent = "#60A5FA",
+            style = STYLE_FUTURISTIC,
+            badge = "FUTURISTIC"
+        ),
+        ThemePreset(
+            id = "solar_overdrive",
+            name = "Solar Overdrive",
+            subtitle = "Molten Plasma Gold, Laser Orange & Flare Red",
+            baseTop = "#140702",
+            baseBottom = "#080301",
+            orb1 = "#FF6B00",
+            orb2 = "#FACC15",
+            orb3 = "#EF4444",
+            accent = "#FF8C00",
+            style = STYLE_FUTURISTIC,
+            badge = "FUTURISTIC"
+        ),
+        // 6 Classic Aurora Themes
         ThemePreset(
             id = "royal_ambition",
             name = "Royal Ambition",
@@ -50,7 +163,8 @@ object AmbitionTheme {
             orb1 = "#7C3AED",
             orb2 = "#06B6D4",
             orb3 = "#F59E0B",
-            accent = "#A855F7"
+            accent = "#A855F7",
+            style = STYLE_AURORA
         ),
         ThemePreset(
             id = "cyber_neon",
@@ -61,7 +175,8 @@ object AmbitionTheme {
             orb1 = "#00F5D4",
             orb2 = "#3B82F6",
             orb3 = "#EC4899",
-            accent = "#22D3EE"
+            accent = "#22D3EE",
+            style = STYLE_AURORA
         ),
         ThemePreset(
             id = "golden_lion",
@@ -72,7 +187,8 @@ object AmbitionTheme {
             orb1 = "#F59E0B",
             orb2 = "#EA580C",
             orb3 = "#FDE68A",
-            accent = "#FBBF24"
+            accent = "#FBBF24",
+            style = STYLE_AURORA
         ),
         ThemePreset(
             id = "emerald_matrix",
@@ -83,7 +199,8 @@ object AmbitionTheme {
             orb1 = "#10B981",
             orb2 = "#14B8A6",
             orb3 = "#34D399",
-            accent = "#10B981"
+            accent = "#10B981",
+            style = STYLE_AURORA
         ),
         ThemePreset(
             id = "crimson_flame",
@@ -94,7 +211,8 @@ object AmbitionTheme {
             orb1 = "#F43F5E",
             orb2 = "#FB7185",
             orb3 = "#8B5CF6",
-            accent = "#FB7185"
+            accent = "#FB7185",
+            style = STYLE_AURORA
         ),
         ThemePreset(
             id = "amoled_stealth",
@@ -105,13 +223,14 @@ object AmbitionTheme {
             orb1 = "#4F46E5",
             orb2 = "#1E293B",
             orb3 = "#334155",
-            accent = "#818CF8"
+            accent = "#818CF8",
+            style = STYLE_AURORA
         )
     )
 
     fun getCurrent(context: Context): ThemePreset {
         val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        val id = prefs.getString(KEY_THEME, "royal_ambition") ?: "royal_ambition"
+        val id = prefs.getString(KEY_THEME, "quantum_cyber") ?: "quantum_cyber"
         return PRESETS.firstOrNull { it.id == id } ?: PRESETS.first()
     }
 
@@ -124,8 +243,23 @@ object AmbitionTheme {
         return preset
     }
 
+    fun applyWindowChrome(activity: Activity, preset: ThemePreset = getCurrent(activity)) {
+        try {
+            val topColor = Color.parseColor(preset.baseTop)
+            val botColor = Color.parseColor(preset.baseBottom)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                activity.window.statusBarColor = topColor
+                activity.window.navigationBarColor = botColor
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun apply(context: Context, target: View) {
         val preset = getCurrent(context)
+        if (context is Activity) {
+            applyWindowChrome(context, preset)
+        }
         val prev = target.background
         if (prev is AmbientThemeDrawable && prev.preset.id == preset.id) {
             return
@@ -157,153 +291,336 @@ object AmbitionTheme {
         }
     }
 
+    fun makeGlassCard(strokeHex: String, fillHex: String = "#B30B1224", radiusPx: Float = 40f, strokeWidth: Int = 2): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(Color.parseColor(fillHex))
+            setStroke(strokeWidth, Color.parseColor(strokeHex))
+        }
+    }
+
     fun showThemePicker(context: Context, onSelected: (ThemePreset) -> Unit) {
         val current = getCurrent(context)
         val dp = context.resources.displayMetrics.density
         fun d(v: Int) = (v * dp).toInt()
+        var activeFilter = "ALL"
 
         val dlg = AlertDialog.Builder(context).create()
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0D1020"))
+            background = makeGlassCard(current.accent, "#F5070D1D", 24 * dp, d(2))
             setPadding(d(16), d(18), d(16), d(16))
         }
+
         val title = TextView(context).apply {
-            text = "🎨 Ambition Themes"
-            textSize = 19f
+            text = "⚡ Futuristic Theme Studio"
+            textSize = 20f
             setTypeface(Typeface.DEFAULT_BOLD)
-            setTextColor(Color.WHITE)
-            setPadding(d(4), 0, d(4), d(4))
+            setTextColor(Color.parseColor(current.accent))
+            setPadding(d(4), 0, d(4), d(2))
         }
         val sub = TextView(context).apply {
-            text = "Browser, Player aur Share teeno apps me sync hoga"
-            textSize = 12f
+            text = "8 Futuristic HUD + 6 Aurora • Browser, Player & Share me instant sync"
+            textSize = 11.5f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(d(4), 0, d(4), d(14))
+            setPadding(d(4), 0, d(4), d(12))
         }
         root.addView(title)
         root.addView(sub)
+
+        val filterRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = d(12) }
+        }
 
         val scroll = ScrollView(context)
         val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(list)
 
-        PRESETS.forEach { preset ->
-            val isActive = preset.id == current.id
-            val card = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = makePill(
-                    strokeHex = if (isActive) preset.accent else "#2A3252",
-                    fillHex = if (isActive) "#1B213D" else "#12172B",
-                    radiusPx = 16 * dp
-                )
-                setPadding(d(14), d(12), d(14), d(12))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = d(10) }
-                setOnClickListener {
-                    val saved = setCurrent(context, preset.id)
-                    dlg.dismiss()
-                    onSelected(saved)
-                }
+        fun styleFilterTab(tab: TextView, selected: Boolean) {
+            tab.setTextColor(if (selected) Color.parseColor("#030712") else Color.parseColor("#CBD5E1"))
+            tab.background = if (selected) {
+                makeGlassCard(current.accent, current.accent, 20 * dp, 1)
+            } else {
+                makeGlassCard("#334155", "#111A30", 20 * dp, 1)
             }
-
-            val swatch = View(context).apply {
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(
-                        Color.parseColor(preset.orb1),
-                        Color.parseColor(preset.orb2),
-                        Color.parseColor(preset.orb3)
-                    )
-                ).apply {
-                    shape = GradientDrawable.OVAL
-                    setStroke(d(2), Color.parseColor("#44FFFFFF"))
-                }
-                layoutParams = LinearLayout.LayoutParams(d(36), d(36)).apply {
-                    rightMargin = d(12)
-                }
-            }
-
-            val textCol = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val tvName = TextView(context).apply {
-                text = preset.name
-                textSize = 15f
-                setTypeface(Typeface.DEFAULT_BOLD)
-                setTextColor(Color.WHITE)
-            }
-            val tvDesc = TextView(context).apply {
-                text = preset.subtitle
-                textSize = 11.5f
-                setTextColor(Color.parseColor("#94A3B8"))
-            }
-            textCol.addView(tvName)
-            textCol.addView(tvDesc)
-
-            card.addView(swatch)
-            card.addView(textCol)
-
-            if (isActive) {
-                val badge = TextView(context).apply {
-                    text = "✓ ACTIVE"
-                    textSize = 10.5f
-                    setTypeface(Typeface.DEFAULT_BOLD)
-                    setTextColor(Color.parseColor(preset.accent))
-                    background = makePill(preset.accent, "#26000000", 20 * dp)
-                    setPadding(d(8), d(4), d(8), d(4))
-                }
-                card.addView(badge)
-            }
-            list.addView(card)
         }
 
+        fun renderPresets() {
+            list.removeAllViews()
+            val shown = when (activeFilter) {
+                STYLE_FUTURISTIC -> PRESETS.filter { it.style == STYLE_FUTURISTIC }
+                STYLE_AURORA -> PRESETS.filter { it.style == STYLE_AURORA }
+                else -> PRESETS
+            }
+            shown.forEach { preset ->
+                val isActive = preset.id == current.id
+                val isFuturistic = preset.style == STYLE_FUTURISTIC
+                val card = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = makeGlassCard(
+                        strokeHex = if (isActive) preset.accent else if (isFuturistic) "#3B4A75" else "#2A3252",
+                        fillHex = if (isActive) "#1B2547" else if (isFuturistic) "#0E162E" else "#12172B",
+                        radiusPx = 16 * dp,
+                        strokeWidth = if (isActive) d(2) else d(1)
+                    )
+                    setPadding(d(12), d(11), d(12), d(11))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = d(9) }
+                    setOnClickListener {
+                        val saved = setCurrent(context, preset.id)
+                        if (context is Activity) applyWindowChrome(context, saved)
+                        Toast.makeText(context, "⚡ Theme Applied: ${saved.name}", Toast.LENGTH_SHORT).show()
+                        dlg.dismiss()
+                        onSelected(saved)
+                    }
+                }
+
+                // Live mini preview swatch
+                val swatch = View(context).apply {
+                    background = MiniThemeSwatchDrawable(preset)
+                    layoutParams = LinearLayout.LayoutParams(d(46), d(46)).apply {
+                        rightMargin = d(12)
+                    }
+                }
+
+                val textCol = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val nameRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val tvName = TextView(context).apply {
+                    text = if (isFuturistic) "⚡ ${preset.name}" else preset.name
+                    textSize = 14f
+                    setTypeface(Typeface.DEFAULT_BOLD)
+                    setTextColor(Color.WHITE)
+                }
+                nameRow.addView(tvName)
+
+                if (preset.badge.isNotBlank() && !isActive) {
+                    val tagBadge = TextView(context).apply {
+                        text = preset.badge
+                        textSize = 8.5f
+                        setTypeface(Typeface.DEFAULT_BOLD)
+                        setTextColor(Color.parseColor(preset.accent))
+                        background = makePill(preset.accent, "#26000000", 12 * dp)
+                        setPadding(d(6), d(2), d(6), d(2))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { leftMargin = d(6) }
+                    }
+                    nameRow.addView(tagBadge)
+                }
+
+                val tvDesc = TextView(context).apply {
+                    text = preset.subtitle
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setPadding(0, d(2), 0, 0)
+                }
+                textCol.addView(nameRow)
+                textCol.addView(tvDesc)
+
+                card.addView(swatch)
+                card.addView(textCol)
+
+                if (isActive) {
+                    val badge = TextView(context).apply {
+                        text = "✓ ACTIVE"
+                        textSize = 10f
+                        setTypeface(Typeface.DEFAULT_BOLD)
+                        setTextColor(Color.parseColor("#030712"))
+                        background = makeGlassCard(preset.accent, preset.accent, 20 * dp, 1)
+                        setPadding(d(8), d(4), d(8), d(4))
+                    }
+                    card.addView(badge)
+                }
+                list.addView(card)
+            }
+        }
+
+        val futuristicCount = PRESETS.count { it.style == STYLE_FUTURISTIC }
+        val auroraCount = PRESETS.count { it.style == STYLE_AURORA }
+        val tabDefs = listOf(
+            "ALL" to "All (${PRESETS.size})",
+            STYLE_FUTURISTIC to "⚡ Futuristic ($futuristicCount)",
+            STYLE_AURORA to "✨ Aurora ($auroraCount)"
+        )
+        val tabViews = mutableListOf<Pair<String, TextView>>()
+        tabDefs.forEachIndexed { idx, (key, label) ->
+            val tv = TextView(context).apply {
+                text = label
+                textSize = 11.5f
+                setTypeface(Typeface.DEFAULT_BOLD)
+                gravity = Gravity.CENTER
+                setPadding(d(10), d(7), d(10), d(7))
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f
+                ).apply {
+                    if (idx < tabDefs.lastIndex) rightMargin = d(6)
+                }
+                setOnClickListener {
+                    activeFilter = key
+                    tabViews.forEach { (k, v) -> styleFilterTab(v, k == activeFilter) }
+                    renderPresets()
+                }
+            }
+            tabViews.add(key to tv)
+            styleFilterTab(tv, key == activeFilter)
+            filterRow.addView(tv)
+        }
+        root.addView(filterRow)
+        renderPresets()
+
+        val maxScrollH = (context.resources.displayMetrics.heightPixels * 0.56f).toInt()
         root.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
+            maxScrollH
         ))
+
+        val bottomRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = d(10) }
+        }
+
+        val randomBtn = TextView(context).apply {
+            text = "🎲 Random Futuristic"
+            textSize = 12.5f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor("#030712"))
+            gravity = Gravity.CENTER
+            background = makeGlassCard(current.accent, current.accent, 14 * dp, 1)
+            setPadding(d(10), d(10), d(10), d(10))
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply { rightMargin = d(8) }
+            setOnClickListener {
+                val pool = PRESETS.filter { it.style == STYLE_FUTURISTIC && it.id != current.id }
+                val pick = pool.randomOrNull() ?: PRESETS.first()
+                val saved = setCurrent(context, pick.id)
+                if (context is Activity) applyWindowChrome(context, saved)
+                Toast.makeText(context, "🎲 Applied: ${saved.name}", Toast.LENGTH_SHORT).show()
+                dlg.dismiss()
+                onSelected(saved)
+            }
+        }
 
         val closeBtn = TextView(context).apply {
             text = "Close"
-            textSize = 14f
+            textSize = 12.5f
             setTypeface(Typeface.DEFAULT_BOLD)
             setTextColor(Color.parseColor("#CBD5E1"))
             gravity = Gravity.CENTER
             background = makePill("#334155", "#1E293B", 14 * dp)
-            setPadding(d(12), d(10), d(12), d(10))
+            setPadding(d(16), d(10), d(16), d(10))
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = d(8) }
+            )
             setOnClickListener { dlg.dismiss() }
         }
-        root.addView(closeBtn)
+
+        bottomRow.addView(randomBtn)
+        bottomRow.addView(closeBtn)
+        root.addView(bottomRow)
 
         dlg.setView(root)
         dlg.show()
         dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
     }
 
+    private class MiniThemeSwatchDrawable(private val preset: ThemePreset) : Drawable() {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val w = b.width().toFloat()
+            val h = b.height().toFloat()
+            if (w <= 0f || h <= 0f) return
+            val r = w * 0.28f
+            p.style = Paint.Style.FILL
+            p.shader = LinearGradient(
+                0f, 0f, w, h,
+                intArrayOf(
+                    Color.parseColor(preset.orb1),
+                    Color.parseColor(preset.baseTop),
+                    Color.parseColor(preset.orb2)
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRoundRect(0f, 0f, w, h, r, r, p)
+            p.shader = null
+
+            if (preset.style == STYLE_FUTURISTIC) {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 1.6f
+                p.color = Color.argb(120, 255, 255, 255)
+                val step = w / 3f
+                canvas.drawLine(step, 4f, step, h - 4f, p)
+                canvas.drawLine(step * 2f, 4f, step * 2f, h - 4f, p)
+                canvas.drawLine(4f, h * 0.5f, w - 4f, h * 0.5f, p)
+                // Glowing neon corner bracket accent
+                p.strokeWidth = 3f
+                p.color = Color.parseColor(preset.accent)
+                canvas.drawLine(5f, 12f, 5f, 5f, p)
+                canvas.drawLine(5f, 5f, 12f, 5f, p)
+                canvas.drawLine(w - 5f, h - 12f, w - 5f, h - 5f, p)
+                canvas.drawLine(w - 5f, h - 5f, w - 12f, h - 5f, p)
+            }
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2.5f
+            p.color = Color.parseColor(preset.accent)
+            canvas.drawRoundRect(1.5f, 1.5f, w - 1.5f, h - 1.5f, r, r, p)
+        }
+        override fun setAlpha(alpha: Int) { p.alpha = alpha; invalidateSelf() }
+        override fun setColorFilter(colorFilter: ColorFilter?) { p.colorFilter = colorFilter; invalidateSelf() }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
     class AmbientThemeDrawable(val preset: ThemePreset) : Drawable() {
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val fxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val handler = Handler(Looper.getMainLooper())
         private var phase = 0f
         private var running = false
+        private val isFuturistic = preset.style == STYLE_FUTURISTIC
         private val baseTopInt = Color.parseColor(preset.baseTop)
         private val baseBottomInt = Color.parseColor(preset.baseBottom)
         private val orb1Int = Color.parseColor(preset.orb1)
         private val orb2Int = Color.parseColor(preset.orb2)
         private val orb3Int = Color.parseColor(preset.orb3)
+        private val accentInt = Color.parseColor(preset.accent)
+
+        // Deterministic particle seeds for zero-GC animation
+        private val particleX = FloatArray(14) { i -> ((i * 37 + 13) % 100) / 100f }
+        private val particleY = FloatArray(14) { i -> ((i * 53 + 29) % 100) / 100f }
+        private val particleSpeed = FloatArray(14) { i -> 0.002f + (i % 4) * 0.0009f }
 
         private val ticker = object : Runnable {
             override fun run() {
                 if (!running) return
-                phase += 0.024f
+                phase += if (isFuturistic) 0.028f else 0.024f
                 invalidateSelf()
                 handler.postDelayed(this, 33L)
             }
@@ -337,12 +654,13 @@ object AmbitionTheme {
             )
             canvas.drawRect(b, bgPaint)
 
+            // 1. Flowing Radial Plasma / Aurora Orbs
             val r1 = (maxOf(w, h) * 0.56f).coerceAtLeast(100f)
             val x1 = w * (0.22f + 0.14f * sin(phase.toDouble()).toFloat())
             val y1 = h * (0.18f + 0.10f * cos((phase * 0.8f).toDouble()).toFloat())
             orbPaint.shader = RadialGradient(
                 x1, y1, r1,
-                intArrayOf(withAlpha(orb1Int, 92), withAlpha(orb1Int, 30), Color.TRANSPARENT),
+                intArrayOf(withAlpha(orb1Int, if (isFuturistic) 110 else 92), withAlpha(orb1Int, 32), Color.TRANSPARENT),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
             )
@@ -353,7 +671,7 @@ object AmbitionTheme {
             val y2 = h * (0.45f + 0.12f * sin((phase * 0.9f).toDouble()).toFloat())
             orbPaint.shader = RadialGradient(
                 x2, y2, r2,
-                intArrayOf(withAlpha(orb2Int, 78), withAlpha(orb2Int, 24), Color.TRANSPARENT),
+                intArrayOf(withAlpha(orb2Int, if (isFuturistic) 92 else 78), withAlpha(orb2Int, 26), Color.TRANSPARENT),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
             )
@@ -364,22 +682,95 @@ object AmbitionTheme {
             val y3 = h * (0.86f - 0.08f * cos((phase * 1.1f).toDouble()).toFloat())
             orbPaint.shader = RadialGradient(
                 x3, y3, r3,
-                intArrayOf(withAlpha(orb3Int, 66), withAlpha(orb3Int, 18), Color.TRANSPARENT),
+                intArrayOf(withAlpha(orb3Int, if (isFuturistic) 84 else 66), withAlpha(orb3Int, 20), Color.TRANSPARENT),
                 floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP
             )
             canvas.drawCircle(x3, y3, r3, orbPaint)
+
+            // 2. Full Futuristic HUD Layer (Grid + Radar + Scanline + Particles + Brackets)
+            if (isFuturistic) {
+                // Perspective-feel glowing cyber grid
+                fxPaint.shader = null
+                fxPaint.style = Paint.Style.STROKE
+                fxPaint.strokeWidth = 1.2f
+                fxPaint.color = withAlpha(accentInt, 28)
+                val gridStep = (minOf(w, h) / 7f).coerceAtLeast(64f)
+                val driftY = ((phase * 18f) % gridStep)
+                var gx = 0f
+                while (gx <= w) {
+                    canvas.drawLine(gx, 0f, gx, h, fxPaint)
+                    gx += gridStep
+                }
+                var gy = driftY - gridStep
+                while (gy <= h) {
+                    canvas.drawLine(0f, gy, w, gy, fxPaint)
+                    gy += gridStep
+                }
+
+                // Pulsing concentric radar ring
+                val pulse = 0.5f + 0.5f * sin((phase * 1.6f).toDouble()).toFloat()
+                val ringBase = minOf(w, h) * 0.28f
+                fxPaint.strokeWidth = 1.8f
+                fxPaint.color = withAlpha(accentInt, (24 + pulse * 36).toInt())
+                canvas.drawCircle(w * 0.5f, h * 0.42f, ringBase + pulse * 26f, fxPaint)
+                fxPaint.color = withAlpha(orb2Int, (18 + (1f - pulse) * 28).toInt())
+                canvas.drawCircle(w * 0.5f, h * 0.42f, ringBase * 1.42f - pulse * 14f, fxPaint)
+
+                // Drifting horizontal laser scanline
+                val scanY = ((phase * 0.14f) % 1.0f) * h
+                fxPaint.shader = LinearGradient(
+                    0f, scanY - 36f, 0f, scanY + 6f,
+                    intArrayOf(Color.TRANSPARENT, withAlpha(accentInt, 65), withAlpha(accentInt, 115)),
+                    floatArrayOf(0f, 0.78f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                fxPaint.style = Paint.Style.FILL
+                canvas.drawRect(0f, scanY - 36f, w, scanY + 2f, fxPaint)
+                fxPaint.shader = null
+
+                // Luminous floating plasma particles
+                for (i in particleX.indices) {
+                    val px = w * ((particleX[i] + 0.04f * sin((phase * 0.7f + i).toDouble()).toFloat()) % 1f)
+                    val pyNorm = (particleY[i] - phase * particleSpeed[i] * 8f) % 1f
+                    val py = h * (if (pyNorm < 0f) pyNorm + 1f else pyNorm)
+                    val alpha = (70 + 75 * (0.5f + 0.5f * sin((phase * 2.1f + i * 1.3f).toDouble()).toFloat())).toInt()
+                    fxPaint.color = withAlpha(if (i % 2 == 0) accentInt else orb2Int, alpha)
+                    canvas.drawCircle(px, py, 2.2f + (i % 3) * 1.1f, fxPaint)
+                }
+
+                // Futuristic HUD Corner Brackets
+                fxPaint.style = Paint.Style.STROKE
+                fxPaint.strokeWidth = 3.2f
+                fxPaint.color = withAlpha(accentInt, 130)
+                val pad = 20f
+                val arm = 34f
+                // Top-Left
+                canvas.drawLine(pad, pad, pad + arm, pad, fxPaint)
+                canvas.drawLine(pad, pad, pad, pad + arm, fxPaint)
+                // Top-Right
+                canvas.drawLine(w - pad - arm, pad, w - pad, pad, fxPaint)
+                canvas.drawLine(w - pad, pad, w - pad, pad + arm, fxPaint)
+                // Bottom-Left
+                canvas.drawLine(pad, h - pad, pad + arm, h - pad, fxPaint)
+                canvas.drawLine(pad, h - pad - arm, pad, h - pad, fxPaint)
+                // Bottom-Right
+                canvas.drawLine(w - pad - arm, h - pad, w - pad, h - pad, fxPaint)
+                canvas.drawLine(w - pad, h - pad - arm, w - pad, h - pad - arm + arm, fxPaint)
+            }
         }
 
         override fun setAlpha(alpha: Int) {
             bgPaint.alpha = alpha
             orbPaint.alpha = alpha
+            fxPaint.alpha = alpha
             invalidateSelf()
         }
 
         override fun setColorFilter(colorFilter: ColorFilter?) {
             bgPaint.colorFilter = colorFilter
             orbPaint.colorFilter = colorFilter
+            fxPaint.colorFilter = colorFilter
             invalidateSelf()
         }
 
@@ -387,3 +778,4 @@ object AmbitionTheme {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 }
+

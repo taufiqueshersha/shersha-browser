@@ -262,21 +262,28 @@ class MainActivity : AppCompatActivity() {
         loadAnimatedLogo(binding.ivHomeLogo, 22f * dp)
         startTitleShimmer(binding.tvSplashTitle)
         startTitleShimmer(binding.tvHomeTitle)
+        val activeTheme = AmbitionTheme.getCurrent(this)
         AmbitionTheme.apply(this, binding.homeDashboard)
-        // Add sleek floating 🎨 Theme button on top-right of Home Screen
+        AmbitionTheme.applyWindowChrome(this, activeTheme)
+        try { binding.topBar.setBackgroundColor(Color.parseColor(activeTheme.baseTop)) } catch (_: Exception) {}
+        // Add sleek floating ⚡ Theme button on top-right of Home Screen
         if (binding.homeDashboard.findViewWithTag<View>("ambition_theme_btn") == null) {
             val themeBtn = TextView(this).apply {
                 tag = "ambition_theme_btn"
-                text = "🎨 Theme"
+                text = if (activeTheme.style == AmbitionTheme.STYLE_FUTURISTIC) "⚡ Themes" else "🎨 Themes"
                 textSize = 11.5f
                 setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
-                setTextColor(Color.WHITE)
-                background = AmbitionTheme.makePill(AmbitionTheme.getCurrent(this@MainActivity).accent, "#660E1326", 40f * dp)
+                setTextColor(Color.parseColor(activeTheme.accent))
+                background = AmbitionTheme.makePill(activeTheme.accent, "#80050B18", 40f * dp)
                 setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
                 setOnClickListener {
                     AmbitionTheme.showThemePicker(this@MainActivity) { preset ->
                         AmbitionTheme.apply(this@MainActivity, binding.homeDashboard)
-                        background = AmbitionTheme.makePill(preset.accent, "#660E1326", 40f * dp)
+                        AmbitionTheme.applyWindowChrome(this@MainActivity, preset)
+                        try { binding.topBar.setBackgroundColor(Color.parseColor(preset.baseTop)) } catch (_: Exception) {}
+                        text = if (preset.style == AmbitionTheme.STYLE_FUTURISTIC) "⚡ Themes" else "🎨 Themes"
+                        setTextColor(Color.parseColor(preset.accent))
+                        background = AmbitionTheme.makePill(preset.accent, "#80050B18", 40f * dp)
                     }
                 }
             }
