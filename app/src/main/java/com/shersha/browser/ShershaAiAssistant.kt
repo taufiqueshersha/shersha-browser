@@ -39,7 +39,7 @@ object ShershaAiAssistant {
     private const val KEY_API = "gemini_api_key"
     private const val KEY_PROXY = "gemini_proxy_url"
     // Optional: paste your deployed Apps Script Web App or Cloudflare Worker URL here once for all users
-    private const val DEFAULT_PROXY_URL = ""
+    private const val DEFAULT_PROXY_URL = "https://script.google.com/macros/s/AKfycbwAYKKkHc07OvzdVZjo1SiT9-hgNHO2garAtgEezFU56SRyOGbBkEW7DFKhVv_ecHVQ/exec"
 
     private fun getProxyUrl(context: Context): String {
         val saved = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -494,9 +494,23 @@ object ShershaAiAssistant {
                                 doOutput = true
                                 setRequestProperty("Content-Type", "application/json")
                             }
+                            pConn.instanceFollowRedirects = false
                             OutputStreamWriter(pConn.outputStream, "UTF-8").use { it.write(pBody.toString()) }
-                            val pCode = pConn.responseCode
-                            val pStream = if (pCode in 200..299) pConn.inputStream else pConn.errorStream
+                            var finalConn = pConn
+                            var pCode = finalConn.responseCode
+                            var redirects = 0
+                            while (pCode in listOf(301, 302, 303, 307, 308) && redirects < 4) {
+                                val loc = finalConn.getHeaderField("Location") ?: break
+                                finalConn = (URL(loc).openConnection() as HttpURLConnection).apply {
+                                    requestMethod = "GET"
+                                    connectTimeout = 15000
+                                    readTimeout = 30000
+                                    instanceFollowRedirects = false
+                                }
+                                pCode = finalConn.responseCode
+                                redirects++
+                            }
+                            val pStream = if (pCode in 200..299) finalConn.inputStream else finalConn.errorStream
                             val pResp = BufferedReader(InputStreamReader(pStream, "UTF-8")).use { it.readText() }
                             val pJson = JSONObject(pResp)
                             if (pJson.optBoolean("ok", false)) {
