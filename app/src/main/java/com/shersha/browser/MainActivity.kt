@@ -284,6 +284,7 @@ class MainActivity : AppCompatActivity() {
                         text = if (preset.style == AmbitionTheme.STYLE_FUTURISTIC) "⚡ Themes" else "🎨 Themes"
                         setTextColor(Color.parseColor(preset.accent))
                         background = AmbitionTheme.makePill(preset.accent, "#80050B18", 40f * dp)
+                        binding.homeDashboard.findViewWithTag<View>("shersha_ai_btn")?.background = AmbitionTheme.makeGlassCard(preset.accent, preset.accent, 40f * dp, 1)
                     }
                 }
             }
@@ -297,9 +298,31 @@ class MainActivity : AppCompatActivity() {
                 setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
                 setOnClickListener { TutorialOverlay.show(this@MainActivity, "browser") }
             }
+            val aiBtn = TextView(this).apply {
+                tag = "shersha_ai_btn"
+                text = "✨ AI"
+                textSize = 11.5f
+                setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+                setTextColor(Color.parseColor("#030712"))
+                background = AmbitionTheme.makeGlassCard(activeTheme.accent, activeTheme.accent, 40f * dp, 1)
+                setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
+                setOnClickListener {
+                    val tab = currentTab()
+                    ShershaAiAssistant.show(
+                        activity = this@MainActivity,
+                        webView = tab?.webView,
+                        currentUrl = tab?.webView?.url ?: tab?.url ?: "",
+                        onLoadUrl = { u -> loadInput(u) }
+                    )
+                }
+            }
             val topBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                addView(aiBtn, LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (8 * dp).toInt() })
                 addView(helpBtn, LinearLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -4377,6 +4400,30 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
+            val aiMenuBtn = Button(this).apply {
+                text = "✨ Shersha AI Copilot (Summarize • Ask • Draft)"
+                isAllCaps = false
+                setTextColor(Color.parseColor("#030712"))
+                setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor(AmbitionTheme.getCurrent(this@MainActivity).accent))
+                    cornerRadius = 28f
+                }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(32, 0, 32, 16)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    val tab = currentTab()
+                    ShershaAiAssistant.show(
+                        activity = this@MainActivity,
+                        webView = tab?.webView,
+                        currentUrl = tab?.webView?.url ?: tab?.url ?: "",
+                        onLoadUrl = { u -> loadInput(u) }
+                    )
+                }
+            }
+            targetParent.addView(aiMenuBtn)
             targetParent.addView(powerBtn)
         }
 
