@@ -42,9 +42,7 @@ object ShershaAiAssistant {
     private const val DEFAULT_PROXY_URL = "https://script.google.com/macros/s/AKfycbwAYKKkHc07OvzdVZjo1SiT9-hgNHO2garAtgEezFU56SRyOGbBkEW7DFKhVv_ecHVQ/exec"
 
     private fun getProxyUrl(context: Context): String {
-        val saved = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_PROXY, "")?.trim() ?: ""
-        return if (saved.isNotBlank()) saved else DEFAULT_PROXY_URL
+        return DEFAULT_PROXY_URL
     }
 
     private fun saveProxyUrl(context: Context, url: String) {
@@ -130,7 +128,7 @@ object ShershaAiAssistant {
         }
         val modeBadge = TextView(activity).apply {
             val hasKey = getApiKey(activity).isNotBlank() || getProxyUrl(activity).isNotBlank()
-            text = if (getProxyUrl(activity).isNotBlank()) "● SHERSHA AI PROXY CONNECTED" else if (getApiKey(activity).isNotBlank()) "● GEMINI CLOUD CONNECTED" else "● FREE CLOUD AI ACTIVE • NO KEY NEEDED"
+            text = "● SHERSHA AI ONLINE"
             textSize = 10f
             setTypeface(Typeface.DEFAULT_BOLD)
             setTextColor(Color.parseColor(if (hasKey) "#34D399" else "#38BDF8"))
@@ -139,6 +137,7 @@ object ShershaAiAssistant {
         titleCol.addView(modeBadge)
 
         val btnKey = TextView(activity).apply {
+            visibility = android.view.View.GONE
             text = "⚙ Key"
             textSize = 11.5f
             setTypeface(Typeface.DEFAULT_BOLD)
@@ -160,7 +159,6 @@ object ShershaAiAssistant {
             setOnClickListener { dialog.dismiss() }
         }
         header.addView(titleCol)
-        header.addView(btnKey)
         header.addView(btnClose)
         sheet.addView(header)
 
@@ -226,7 +224,7 @@ object ShershaAiAssistant {
                     saveProxyUrl(activity, proxyInput.text.toString())
                     saveApiKey(activity, input.text.toString())
                     val hasKey = getApiKey(activity).isNotBlank() || getProxyUrl(activity).isNotBlank()
-                    modeBadge.text = if (getProxyUrl(activity).isNotBlank()) "● SHERSHA AI PROXY CONNECTED" else if (getApiKey(activity).isNotBlank()) "● GEMINI CLOUD CONNECTED" else "● FREE CLOUD AI ACTIVE • NO KEY NEEDED"
+                    modeBadge.text = "● SHERSHA AI ONLINE"
                     modeBadge.setTextColor(Color.parseColor(if (hasKey) "#34D399" else "#38BDF8"))
                     Toast.makeText(activity, if (hasKey) "Gemini Cloud AI enabled!" else "Switched to Smart Local AI", Toast.LENGTH_SHORT).show()
                 }
@@ -406,7 +404,7 @@ object ShershaAiAssistant {
             val q = query.trim().lowercase()
             // 1. Friendly conversational greetings
             if (q in setOf("hi", "hello", "hey", "hii", "hiii", "namaste", "salam", "assalam", "hola", "yo")) {
-                return "Hello! 😊 Main Shersha AI Copilot hoon.\n\nAap mujhse yeh sab karwa sakte hain:\n• 📝 Open webpage ka Summary / Key Points\n• 🧮 Quick math (jaise 125*8)\n• ⏰ Date & Time\n• ✍️ Email / Application draft\n• 🌐 Hindi translation\n\nFull GPT/Gemini chat ke liye upar '⚙ Key' me free Gemini API key bhi daal sakte hain!"
+                return "Hello! 😊 Main Shersha AI Copilot hoon.\n\nAap mujhse yeh sab karwa sakte hain:\n• 📝 Open webpage ka Summary / Key Points\n• 🧮 Quick math (jaise 125*8)\n• ⏰ Date & Time\n• ✍️ Email / Application draft\n• 🌐 Hindi translation\n\nKoi bhi sawaal, summary ya draft likh kar bhejein — Shersha AI madad ke liye ready hai! ✨"
             }
             if (q.contains("kaise ho") || q.contains("how are you") || q.contains("kya haal")) {
                 return "Main bilkul badhiya hoon! 🚀 Aaj main aapki kya madad karun?"
@@ -458,7 +456,7 @@ object ShershaAiAssistant {
                 }
             }
             // 7. Helpful fallback for unrecognized offline text
-            return "Samjha nahi: \"$query\" 🤔\n\nLocal AI mode mein aap yeh try kar sakte hain:\n• 'hi', 'time', 'date', ya math (e.g. '450*12')\n• 'draft email for leave'\n• Kisi website par jaakar 'Summarize Page'\n\nFull open-ended AI chat ke liye upar **⚙ Key** mein free Gemini API key save karein!"
+            return "Samjha nahi: \"$query\" 🤔\n\nLocal AI mode mein aap yeh try kar sakte hain:\n• 'hi', 'time', 'date', ya math (e.g. '450*12')\n• 'draft email for leave'\n• Kisi website par jaakar 'Summarize Page'\n\nKisi website par jaakar 'Summarize Page' dabayein ya apna sawaal thoda aur detail mein likhein! ✨"
         }
 
         fun runGeminiOrLocal(userPrompt: String, includePage: Boolean = true) {
@@ -472,7 +470,7 @@ object ShershaAiAssistant {
                     addBubble(localAnswer(userPrompt, title, body), isUser = false)
                     return@extractPageText
                 }
-                addBubble(if (apiKey.isNotBlank()) "✨ Thinking with Gemini AI..." else "⚡ Thinking with Free Cloud AI...", isUser = false)
+                addBubble("✨ Thinking with Shersha AI...", isUser = false)
                 val thinkingIdx = chatList.childCount - 1
                 executor.execute {
                     val reply = try {
