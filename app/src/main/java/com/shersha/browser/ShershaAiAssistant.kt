@@ -67,6 +67,19 @@ object ShershaAiAssistant {
     private const val PREF_NAME = "shersha_ai_prefs"
     private const val KEY_CHAT_STORE = "saved_chat_messages_v2"
     private const val KEY_AUTO_SPEAK = "auto_speak_enabled"
+    private const val KEY_VOICE_LANG = "voice_lang_code"
+
+    fun getVoiceLang(context: Context): String {
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_VOICE_LANG, "hi-IN") ?: "hi-IN"
+    }
+
+    fun toggleVoiceLang(context: Context): String {
+        val next = if (getVoiceLang(context) == "hi-IN") "en-IN" else "hi-IN"
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_VOICE_LANG, next).apply()
+        return next
+    }
     // Locked server proxy URL (zero API key inside APK, settings permanently hidden)
     private const val DEFAULT_PROXY_URL = "https://script.google.com/macros/s/AKfycbwAYKKkHc07OvzdVZjo1SiT9-hgNHO2garAtgEezFU56SRyOGbBkEW7DFKhVv_ecHVQ/exec"
     private const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -384,10 +397,10 @@ object ShershaAiAssistant {
             return "⚡ Offline Mode\n\nHi! Abhi internet slow/offline lag raha hai, lekin main offline bhi madad kar sakta hoon:\n• Math calculator (jaise `125*8`)\n• Date & Time (`aaj date kya hai`)\n• Photo/PDF OCR reading\n• Open webpage quick summary\n• Saved chat search (`search: keyword`)"
         }
 
-        return if (pageBody.isNotBlank()) {
-            "⚡ Offline Mode\n\nInternet busy hai, par active page mil gaya:\n📄 $pageTitle\n\n${pageBody.take(450)}"
+        return if (pageTitle.isNotBlank() && pageTitle != "Webpage") {
+            "⚡ AI Proxy Busy / Offline\n\nActive page: 📄 $pageTitle\n\nAbhi network slow ya proxy busy hai. Kripya apna sawal dobara bhejein (Retry) ya internet check karein — tab tak calculator, date/time, OCR reader aur offline drafts chalenge!"
         } else {
-            "⚡ Offline Mode\n\nNetwork abhi available nahi hai. Internet on karke dobara try karein — tab tak calculator, date/time, OCR reader aur offline drafts chalenge!"
+            "⚡ AI Proxy Busy / Offline\n\nNetwork abhi available nahi hai. Internet on karke dobara try karein (Retry) — tab tak calculator, date/time, OCR reader aur offline drafts chalenge!"
         }
     }
 
@@ -1667,7 +1680,27 @@ object ShershaAiAssistant {
                 }
             }
         }
+        val langToggleBtn = TextView(activity).apply {
+            text = if (getVoiceLang(activity) == "hi-IN") "HI" else "EN"
+            textSize = 11f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor("#E2E8F0"))
+            gravity = Gravity.CENTER
+            background = roundedBox("#111B33", "#38BDF8", 16 * dp, d(1))
+            setPadding(d(7), d(8), d(7), d(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = d(4) }
+            setOnClickListener {
+                val next = toggleVoiceLang(activity)
+                text = if (next == "hi-IN") "HI" else "EN"
+                val label = if (next == "hi-IN") "Hindi / Hinglish (hi-IN)" else "English (en-IN)"
+                Toast.makeText(activity, "Voice Mic: $label", Toast.LENGTH_SHORT).show()
+            }
+        }
         inputRow.addView(uploadBtn)
+        inputRow.addView(langToggleBtn)
         inputRow.addView(micBtn)
         inputRow.addView(promptEt)
         inputRow.addView(sendBtn)

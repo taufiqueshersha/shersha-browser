@@ -165,7 +165,11 @@ class MainActivity : AppCompatActivity() {
                 )
                 putExtra(
                     android.speech.RecognizerIntent.EXTRA_LANGUAGE,
-                    java.util.Locale.getDefault().toLanguageTag()
+                    ShershaAiAssistant.getVoiceLang(this)
+                )
+                putExtra(
+                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
+                    ShershaAiAssistant.getVoiceLang(this)
                 )
                 putExtra(
                     android.speech.RecognizerIntent.EXTRA_PROMPT,
