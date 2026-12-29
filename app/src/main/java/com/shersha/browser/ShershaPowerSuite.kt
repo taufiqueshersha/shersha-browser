@@ -302,6 +302,19 @@ object ShershaPowerSuite {
         addTile("🔐 Password Vault & Auto-Login", "$savedCount saved logins • Auto-save & auto-fill on websites", "#38BDF8") {
             showPasswordManager(activity, currentUrl, onEvalJs)
         }
+        addTile("🪙 Shersha Pay & Bills", "Payment gateway safety checker & local bill reminders", "#FBBF24") {
+            ShershaUltimateSuite.showPayAndBillsDialog(activity, currentUrl)
+        }
+        addTile("📋 Smart Clipboard AI", "Auto-categorized links, addresses, code & notes memory", "#38BDF8") {
+            ShershaUltimateSuite.showSmartClipboardDialog(activity) { clip ->
+                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("Shersha Clip", clip))
+                Toast.makeText(activity, "Ready to paste!", Toast.LENGTH_SHORT).show()
+            }
+        }
+        addTile("🔄 Shersha Continuum (QR Handoff)", "1-tap QR code & multi-device link handoff to laptop/phone", "#A855F7") {
+            ShershaUltimateSuite.showContinuumHandoffDialog(activity, "", currentUrl, "")
+        }
         addTile("🛡️ Shersha Guard (Security Scan)", "Real-time phishing & risky link scanner on active site", "#FB7185") {
             ShershaGuardAndZen.showSecurityScanDialog(activity, currentUrl)
         }

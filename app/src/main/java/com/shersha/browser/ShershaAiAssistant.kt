@@ -633,6 +633,7 @@ object ShershaAiAssistant {
         fun d(v: Int) = (v * dp).toInt()
 
         val messages = loadMessages(activity)
+        ShershaUltimateSuite.captureCurrentClipboard(activity)
         var attachedUri: Uri? = null
         var attachedName = ""
         var attachedMime = ""
@@ -1370,6 +1371,36 @@ object ShershaAiAssistant {
         }
         // #5 Built-in Smart Grammar Fixer & Translator
         // #1 Shersha Guard & #3 Shersha Zen quick chips
+        // v4.0.0 Ultimate Suite Chips: Scholar, Clipboard, Continuum QR Handoff, Pay & Bills
+        addChip("🎓 Scholar") {
+            val opts = arrayOf("🃏 Generate Flashcards (Q&A)", "🧠 Generate Mind Map Outline", "📘 Exam Key Points")
+            androidx.appcompat.app.AlertDialog.Builder(activity)
+                .setTitle("🎓 Shersha Scholar")
+                .setItems(opts) { _, idx ->
+                    when (idx) {
+                        0 -> sendPrompt("Create 6 clear Study Flashcards (Q: / A: format) from this page or topic so I can revise easily.")
+                        1 -> sendPrompt("Create a clean hierarchical Mind Map outline with main topic, subtopics, and bullet points for this page.")
+                        else -> sendPrompt("List the most important exam/revision key points and definitions from this page.")
+                    }
+                }
+                .show()
+        }
+        addChip("📋 Clipboard") {
+            ShershaUltimateSuite.showSmartClipboardDialog(activity) { pasted ->
+                promptInputRef?.setText(pasted)
+                promptInputRef?.setSelection(pasted.length)
+            }
+        }
+        addChip("🔄 Handoff") {
+            val t = try { webView?.title ?: "" } catch (_: Exception) { "" }
+            val u = try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }
+            val lastSummary = messages.lastOrNull { it.role == "model" }?.text.orEmpty()
+            ShershaUltimateSuite.showContinuumHandoffDialog(activity, t, u, lastSummary)
+        }
+        addChip("🪙 Bills") {
+            val u = try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }
+            ShershaUltimateSuite.showPayAndBillsDialog(activity, u)
+        }
         addChip("🛡️ Guard") {
             val u = try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }
             ShershaGuardAndZen.showSecurityScanDialog(activity, u)
