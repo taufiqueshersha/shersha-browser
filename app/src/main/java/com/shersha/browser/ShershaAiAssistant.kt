@@ -67,15 +67,24 @@ object ShershaAiAssistant {
     private const val PREF_NAME = "shersha_ai_prefs"
     private const val KEY_CHAT_STORE = "saved_chat_messages_v2"
     private const val KEY_AUTO_SPEAK = "auto_speak_enabled"
-    private const val KEY_VOICE_LANG = "voice_lang_code"
+    private const val KEY_VOICE_LANG = "voice_input_lang_tag"
 
-    fun getVoiceLang(context: Context): String {
-        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    fun getVoiceLang(context: Context): String =
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .getString(KEY_VOICE_LANG, "hi-IN") ?: "hi-IN"
+
+    fun getVoiceLangLabel(context: Context): String = when (getVoiceLang(context)) {
+        "en-IN" -> "EN"
+        "auto" -> "AUTO"
+        else -> "HI"
     }
 
-    fun toggleVoiceLang(context: Context): String {
-        val next = if (getVoiceLang(context) == "hi-IN") "en-IN" else "hi-IN"
+    fun cycleVoiceLang(context: Context): String {
+        val next = when (getVoiceLang(context)) {
+            "hi-IN" -> "en-IN"
+            "en-IN" -> "auto"
+            else -> "hi-IN"
+        }
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .edit().putString(KEY_VOICE_LANG, next).apply()
         return next
@@ -397,10 +406,10 @@ object ShershaAiAssistant {
             return "⚡ Offline Mode\n\nHi! Abhi internet slow/offline lag raha hai, lekin main offline bhi madad kar sakta hoon:\n• Math calculator (jaise `125*8`)\n• Date & Time (`aaj date kya hai`)\n• Photo/PDF OCR reading\n• Open webpage quick summary\n• Saved chat search (`search: keyword`)"
         }
 
-        return if (pageTitle.isNotBlank() && pageTitle != "Webpage") {
-            "⚡ AI Proxy Busy / Offline\n\nActive page: 📄 $pageTitle\n\nAbhi network slow ya proxy busy hai. Kripya apna sawal dobara bhejein (Retry) ya internet check karein — tab tak calculator, date/time, OCR reader aur offline drafts chalenge!"
+        return if (pageBody.isNotBlank()) {
+            "⚡ Offline Mode\n\nInternet busy hai, par active page mil gaya:\n📄 $pageTitle\n\n${pageBody.take(450)}"
         } else {
-            "⚡ AI Proxy Busy / Offline\n\nNetwork abhi available nahi hai. Internet on karke dobara try karein (Retry) — tab tak calculator, date/time, OCR reader aur offline drafts chalenge!"
+            "⚡ Offline Mode\n\nNetwork abhi available nahi hai. Internet on karke dobara try karein — tab tak calculator, date/time, OCR reader aur offline drafts chalenge!"
         }
     }
 
@@ -1680,28 +1689,33 @@ object ShershaAiAssistant {
                 }
             }
         }
-        val langToggleBtn = TextView(activity).apply {
-            text = if (getVoiceLang(activity) == "hi-IN") "HI" else "EN"
-            textSize = 11f
+        val voiceLangBtn = TextView(activity).apply {
+            text = getVoiceLangLabel(activity)
+            textSize = 10.5f
             setTypeface(Typeface.DEFAULT_BOLD)
-            setTextColor(Color.parseColor("#E2E8F0"))
+            setTextColor(Color.parseColor("#FBBF24"))
             gravity = Gravity.CENTER
-            background = roundedBox("#111B33", "#38BDF8", 16 * dp, d(1))
+            background = roundedBox("#111B33", "#FBBF24", 16 * dp, d(1))
             setPadding(d(7), d(8), d(7), d(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { rightMargin = d(4) }
             setOnClickListener {
-                val next = toggleVoiceLang(activity)
-                text = if (next == "hi-IN") "HI" else "EN"
-                val label = if (next == "hi-IN") "Hindi / Hinglish (hi-IN)" else "English (en-IN)"
-                Toast.makeText(activity, "Voice Mic: $label", Toast.LENGTH_SHORT).show()
+                val next = cycleVoiceLang(activity)
+                val lbl = getVoiceLangLabel(activity)
+                text = lbl
+                val desc = when (next) {
+                    "en-IN" -> "English (en-IN)"
+                    "auto" -> "System Auto"
+                    else -> "Hindi (hi-IN)"
+                }
+                Toast.makeText(activity, "Voice Mic: $desc", Toast.LENGTH_SHORT).show()
             }
         }
         inputRow.addView(uploadBtn)
-        inputRow.addView(langToggleBtn)
         inputRow.addView(micBtn)
+        inputRow.addView(voiceLangBtn)
         inputRow.addView(promptEt)
         inputRow.addView(sendBtn)
         sheet.addView(inputRow)

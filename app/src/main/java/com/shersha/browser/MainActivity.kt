@@ -163,17 +163,13 @@ class MainActivity : AppCompatActivity() {
                     android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                     android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
-                putExtra(
-                    android.speech.RecognizerIntent.EXTRA_LANGUAGE,
-                    ShershaAiAssistant.getVoiceLang(this)
-                )
-                putExtra(
-                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
-                    ShershaAiAssistant.getVoiceLang(this)
-                )
+                val savedLang = ShershaAiAssistant.getVoiceLang(this@MainActivity)
+                val langTag = if (savedLang == "auto") java.util.Locale.getDefault().toLanguageTag() else savedLang
+                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, langTag)
+                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
                 putExtra(
                     android.speech.RecognizerIntent.EXTRA_PROMPT,
-                    "Bolein — Hindi, English ya koi bhi bhasha"
+                    if (savedLang == "en-IN") "Speak in English" else "Bolein — Hindi / Hinglish (hi-IN)"
                 )
             }
             aiVoiceLauncher.launch(intent)
