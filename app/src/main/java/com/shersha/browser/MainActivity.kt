@@ -1240,6 +1240,7 @@ class MainActivity : AppCompatActivity() {
                 if (!url.isNullOrBlank() && !tab.isHome) {
                         if (tab.isVault) VaultBrowserManager.addHistory(this@MainActivity, tab.title, url)
                         else prefs.addHistory(tab.title, url)
+                        if (!tab.isPrivate && !tab.isVault) ShershaSciFiSuite.recordVisit(this@MainActivity, tab.title, url)
                     }
                 if (url?.contains("snapyt.app", ignoreCase = true) == true && !pendingSnapYtUrl.isNullOrBlank()) {
                     val ytTarget = pendingSnapYtUrl ?: return

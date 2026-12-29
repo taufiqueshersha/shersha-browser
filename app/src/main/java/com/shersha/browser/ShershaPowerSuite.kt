@@ -302,6 +302,12 @@ object ShershaPowerSuite {
         addTile("🔐 Password Vault & Auto-Login", "$savedCount saved logins • Auto-save & auto-fill on websites", "#38BDF8") {
             showPasswordManager(activity, currentUrl, onEvalJs)
         }
+        addTile("🧠 Shersha Neural Memory", "AI semantic web history search ('today', 'last week', keywords)", "#A855F7") {
+            ShershaSciFiSuite.showNeuralMemoryDialog(activity, onLoadUrl)
+        }
+        addTile("📊 Smart Fin-Bot Budget", "Local monthly budget limit & neon expense graph (100% private)", "#34D399") {
+            ShershaSciFiSuite.showFinBotDialog(activity)
+        }
         addTile("🪙 Shersha Pay & Bills", "Payment gateway safety checker & local bill reminders", "#FBBF24") {
             ShershaUltimateSuite.showPayAndBillsDialog(activity, currentUrl)
         }

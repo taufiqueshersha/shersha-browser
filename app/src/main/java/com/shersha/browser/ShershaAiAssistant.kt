@@ -1168,6 +1168,14 @@ object ShershaAiAssistant {
             if (listOf("group tabs", "organize tabs", "tab organize", "sort tabs").any { qLow.contains(it) }) {
                 if (onSmartGroupTabs != null) { stopSpeaking(); dialog.dismiss(); onSmartGroupTabs(); return }
             }
+            if (listOf("search history", "neural memory", "find page", "history search").any { qLow.contains(it) }) {
+                ShershaSciFiSuite.showNeuralMemoryDialog(activity) { u -> stopSpeaking(); dialog.dismiss(); onLoadUrl(u) }
+                return
+            }
+            if (listOf("open budget", "fin bot", "expense tracker", "my budget", "kharch").any { qLow.contains(it) }) {
+                ShershaSciFiSuite.showFinBotDialog(activity)
+                return
+            }
             if (listOf("open vault", "knowledge vault", "show vault", "my notes").any { qLow.contains(it) }) {
                 val t = try { webView?.title ?: "" } catch (_: Exception) { "" }
                 ShershaKnowledgeVault.show(activity, t, liveUrlNow, { u -> stopSpeaking(); dialog.dismiss(); onLoadUrl(u) }, { p -> sendPrompt(p) })
@@ -1372,6 +1380,37 @@ object ShershaAiAssistant {
         // #5 Built-in Smart Grammar Fixer & Translator
         // #1 Shersha Guard & #3 Shersha Zen quick chips
         // v4.0.0 Ultimate Suite Chips: Scholar, Clipboard, Continuum QR Handoff, Pay & Bills
+        // v4.1.0 Sci-Fi Suite Chips: Neural Memory, Smart Fin-Bot, Vision OCR Translate
+        addChip("🧠 Memory") {
+            ShershaSciFiSuite.showNeuralMemoryDialog(activity) { u ->
+                stopSpeaking()
+                dialog.dismiss()
+                onLoadUrl(u)
+            }
+        }
+        addChip("📊 Budget") {
+            ShershaSciFiSuite.showFinBotDialog(activity)
+        }
+        addChip("👁 Vision") {
+            if (onRequestFilePick != null) {
+                pendingAttachmentCallback = { _, name, _, snippet ->
+                    if (snippet.isBlank()) {
+                        Toast.makeText(activity, "No readable text detected in $name", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val langs = arrayOf("Hindi (हिन्दी)", "English", "Hinglish", "Urdu (اردو)", "Bengali (বাংলা)")
+                        androidx.appcompat.app.AlertDialog.Builder(activity)
+                            .setTitle("👁 Vision OCR Translate To")
+                            .setItems(langs) { _, idx ->
+                                sendPrompt("Shersha Vision OCR read this text from '$name'. Translate it cleanly into ${langs[idx]} and summarize the key message:\n\n$snippet")
+                            }
+                            .show()
+                    }
+                }
+                onRequestFilePick()
+            } else {
+                Toast.makeText(activity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+            }
+        }
         addChip("🎓 Scholar") {
             val opts = arrayOf("🃏 Generate Flashcards (Q&A)", "🧠 Generate Mind Map Outline", "📘 Exam Key Points")
             androidx.appcompat.app.AlertDialog.Builder(activity)
