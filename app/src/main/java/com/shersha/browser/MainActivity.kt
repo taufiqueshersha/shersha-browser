@@ -148,6 +148,70 @@ class MainActivity : AppCompatActivity() {
         ShershaAiAssistant.deliverPickedFile(this, uri)
     }
 
+    private val aiVoiceLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            ShershaAiAssistant.deliverVoiceResult(result.data)
+        }
+    }
+
+    private fun launchAiVoiceInput() {
+        try {
+            val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(
+                    android.speech.RecognizerIntent.EXTRA_LANGUAGE,
+                    java.util.Locale.getDefault().toLanguageTag()
+                )
+                putExtra(
+                    android.speech.RecognizerIntent.EXTRA_PROMPT,
+                    "Bolein — Hindi, English ya koi bhi bhasha"
+                )
+            }
+            aiVoiceLauncher.launch(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Voice recognition not available on this device", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openSmartTabOrganizer() {
+        val entries = tabs.mapIndexed { idx, t ->
+            ShershaTabOrganizer.TabEntry(
+                index = idx,
+                title = t.title,
+                url = t.url,
+                isHome = t.isHome,
+                isPrivate = t.isPrivate
+            )
+        }.filter { VaultBrowserManager.isUnlocked || !tabs[it.index].isVault }
+
+        ShershaTabOrganizer.show(
+            activity = this,
+            entries = entries,
+            onSelectTab = { idx ->
+                if (idx in tabs.indices) switchToTab(idx)
+            },
+            onCloseTabs = { descIndices ->
+                for (i in descIndices) {
+                    if (i in tabs.indices && tabs.size > 1) {
+                        val removed = tabs.removeAt(i)
+                        try {
+                            removed.webView.destroy()
+                            removed.geckoSession?.close()
+                        } catch (_: Exception) {}
+                    }
+                }
+                if (currentTabIndex >= tabs.size) currentTabIndex = (tabs.size - 1).coerceAtLeast(0)
+                if (tabs.isNotEmpty()) switchToTab(currentTabIndex)
+                binding.tvTabCount.text = tabs.size.toString()
+            }
+        )
+    }
+
     private val formCompressPickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -319,7 +383,9 @@ class MainActivity : AppCompatActivity() {
                         webView = tab?.webView,
                         currentUrl = tab?.webView?.url ?: tab?.url ?: "",
                         onLoadUrl = { u -> loadInput(u) },
-                        onRequestFilePick = { aiFilePickerLauncher.launch(arrayOf("*/*")) }
+                        onRequestFilePick = { aiFilePickerLauncher.launch(arrayOf("*/*")) },
+                        onRequestVoiceInput = { launchAiVoiceInput() },
+                        onSmartGroupTabs = { openSmartTabOrganizer() }
                     )
                 }
             }
@@ -4429,7 +4495,9 @@ class MainActivity : AppCompatActivity() {
                         webView = tab?.webView,
                         currentUrl = tab?.webView?.url ?: tab?.url ?: "",
                         onLoadUrl = { u -> loadInput(u) },
-                        onRequestFilePick = { aiFilePickerLauncher.launch(arrayOf("*/*")) }
+                        onRequestFilePick = { aiFilePickerLauncher.launch(arrayOf("*/*")) },
+                        onRequestVoiceInput = { launchAiVoiceInput() },
+                        onSmartGroupTabs = { openSmartTabOrganizer() }
                     )
                 }
             }
@@ -4455,6 +4523,27 @@ class MainActivity : AppCompatActivity() {
         val vaultTabsCount = tabs.count { it.isVault }
         val visibleCount = if (VaultBrowserManager.isUnlocked) tabs.size else tabs.count { !it.isVault } + if (vaultTabsCount > 0) 1 else 0
         tvTitle.text = "Open Tabs ($visibleCount)"
+        if (visibleCount >= 2) {
+            val dpOrg = resources.displayMetrics.density
+            val orgAccent = AmbitionTheme.getCurrent(this).accent
+            val orgPill = TextView(this).apply {
+                text = "🗂  Smart Group Tabs (AI) — Auto-Sort by Category"
+                textSize = 12.5f
+                gravity = android.view.Gravity.CENTER
+                setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+                setTextColor(Color.parseColor("#030712"))
+                background = AmbitionTheme.makeGlassCard(orgAccent, orgAccent, 14 * dpOrg, 1)
+                setPadding((12 * dpOrg).toInt(), (9 * dpOrg).toInt(), (12 * dpOrg).toInt(), (9 * dpOrg).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (10 * dpOrg).toInt() }
+                setOnClickListener {
+                    dialog.dismiss()
+                    openSmartTabOrganizer()
+                }
+            }
+            container.addView(orgPill)
+        }
 
         if (vaultTabsCount > 0 && !VaultBrowserManager.isUnlocked) {
             val lockedCard = LinearLayout(this).apply {

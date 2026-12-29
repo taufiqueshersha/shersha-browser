@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -15,6 +16,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -23,6 +25,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -38,6 +42,9 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -48,12 +55,18 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 object ShershaAiAssistant {
     private const val PREF_NAME = "shersha_ai_prefs"
     private const val KEY_CHAT_STORE = "saved_chat_messages_v2"
+    private const val KEY_AUTO_SPEAK = "auto_speak_enabled"
     // Locked server proxy URL (zero API key inside APK, settings permanently hidden)
     private const val DEFAULT_PROXY_URL = "https://script.google.com/macros/s/AKfycbwAYKKkHc07OvzdVZjo1SiT9-hgNHO2garAtgEezFU56SRyOGbBkEW7DFKhVv_ecHVQ/exec"
     private const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -62,7 +75,10 @@ object ShershaAiAssistant {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val cachedBitmaps = ConcurrentHashMap<String, Bitmap>()
     private var pendingAttachmentCallback: ((uri: Uri, name: String, mime: String, preview: String) -> Unit)? = null
+    private var pendingVoiceCallback: ((String) -> Unit)? = null
     private var promptInputRef: EditText? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
 
     data class AiMsg(
         val id: String,
@@ -82,6 +98,50 @@ object ShershaAiAssistant {
         }
     }
 
+    // ── Multi-Language Voice TTS Helper ──
+    private fun ensureTts(context: Context, onReady: (() -> Unit)? = null) {
+        if (tts != null && ttsReady) {
+            onReady?.invoke()
+            return
+        }
+        try {
+            tts = TextToSpeech(context.applicationContext) { status ->
+                ttsReady = (status == TextToSpeech.SUCCESS)
+                if (ttsReady) onReady?.invoke()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun speakText(context: Context, rawText: String) {
+        val clean = rawText
+            .replace(Regex("[✨🖼🎨🎬📝🌐📄📎✅❌⚡🔊👍👎↻]"), "")
+            .trim()
+            .take(1200)
+        if (clean.isEmpty()) return
+        ensureTts(context) {
+            try {
+                val hasDevanagari = clean.any { it in '\u0900'..'\u097F' }
+                val locale = if (hasDevanagari) Locale("hi", "IN") else Locale.getDefault()
+                tts?.language = locale
+                tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "shersha_ai_${System.currentTimeMillis()}")
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopSpeaking() {
+        try { tts?.stop() } catch (_: Exception) {}
+    }
+
+    fun deliverVoiceResult(data: Intent?) {
+        val cb = pendingVoiceCallback
+        pendingVoiceCallback = null
+        val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (!spoken.isNullOrEmpty() && cb != null) {
+            cb(spoken)
+        }
+    }
+
+    // ── Local Persistence ──
     private fun loadMessages(context: Context): MutableList<AiMsg> {
         val out = mutableListOf<AiMsg>()
         val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -128,6 +188,54 @@ object ShershaAiAssistant {
         } catch (_: Exception) {}
     }
 
+    // ── On-Device ML Kit OCR (Image & PDF Document Reader) ──
+    private fun ocrBitmapSync(bmp: Bitmap): String {
+        val latch = CountDownLatch(1)
+        var resultText = ""
+        try {
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            val input = InputImage.fromBitmap(bmp, 0)
+            recognizer.process(input)
+                .addOnSuccessListener { visionText ->
+                    resultText = visionText.text.orEmpty()
+                    latch.countDown()
+                }
+                .addOnFailureListener {
+                    latch.countDown()
+                }
+            latch.await(12, TimeUnit.SECONDS)
+        } catch (_: Exception) {}
+        return resultText.trim()
+    }
+
+    private fun extractPdfTextViaOcr(context: Context, uri: Uri): String {
+        val sb = StringBuilder()
+        try {
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return ""
+            pfd.use {
+                val renderer = PdfRenderer(it)
+                val pages = renderer.pageCount.coerceAtMost(3)
+                for (i in 0 until pages) {
+                    val page = renderer.openPage(i)
+                    val w = (page.width * 2).coerceAtMost(1800)
+                    val h = (page.height * 2).coerceAtMost(2400)
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    bmp.eraseColor(Color.WHITE)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    page.close()
+                    val pageText = ocrBitmapSync(bmp)
+                    if (pageText.isNotBlank()) {
+                        if (sb.isNotEmpty()) sb.append("\n\n--- Page ${i + 1} ---\n")
+                        sb.append(pageText)
+                    }
+                    bmp.recycle()
+                }
+                renderer.close()
+            }
+        } catch (_: Exception) {}
+        return sb.toString().take(4500)
+    }
+
     fun deliverPickedFile(activity: Activity, uri: Uri?) {
         val cb = pendingAttachmentCallback
         pendingAttachmentCallback = null
@@ -143,15 +251,139 @@ object ShershaAiAssistant {
         } catch (_: Exception) {}
 
         val mime = try { activity.contentResolver.getType(uri) ?: "" } catch (_: Exception) { "" }
-        var contentSnippet = ""
-        try {
-            if (mime.startsWith("text/") || name.endsWith(".txt") || name.endsWith(".csv") || name.endsWith(".json") || name.endsWith(".md") || name.endsWith(".html") || name.endsWith(".js") || name.endsWith(".py") || name.endsWith(".kt")) {
-                activity.contentResolver.openInputStream(uri)?.use { ins ->
-                    contentSnippet = ins.bufferedReader().readText().take(3500)
+        Toast.makeText(activity, "📄 Reading $name...", Toast.LENGTH_SHORT).show()
+        executor.execute {
+            var contentSnippet = ""
+            try {
+                val lowName = name.lowercase()
+                when {
+                    mime.startsWith("image/") || lowName.endsWith(".jpg") || lowName.endsWith(".jpeg") || lowName.endsWith(".png") || lowName.endsWith(".webp") -> {
+                        val bmp = activity.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                        if (bmp != null) contentSnippet = ocrBitmapSync(bmp).take(3800)
+                    }
+                    mime == "application/pdf" || lowName.endsWith(".pdf") -> {
+                        contentSnippet = extractPdfTextViaOcr(activity, uri)
+                    }
+                    mime.startsWith("text/") || listOf(".txt", ".csv", ".json", ".md", ".html", ".js", ".py", ".kt").any { lowName.endsWith(it) } -> {
+                        activity.contentResolver.openInputStream(uri)?.use { ins ->
+                            contentSnippet = ins.bufferedReader().readText().take(3800)
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            mainHandler.post { cb(uri, name, mime, contentSnippet) }
+        }
+    }
+
+    // ── Smart Offline AI Mode (Math, Date/Time, Page Summary, Chat Search, Drafts) ──
+    private fun evalSafeMath(exprRaw: String): Double? {
+        val expr = exprRaw.replace(" ", "").replace("×", "*").replace("÷", "/")
+        if (!expr.matches(Regex("[0-9.+\\-*/()%]+")) || expr.length < 3) return null
+        if (!expr.any { it in "+-*/%" }) return null
+        return try {
+            var pos = 0
+            fun peek() = if (pos < expr.length) expr[pos] else '\u0000'
+            fun consume() = expr[pos++]
+            fun parseExpr(): Double {
+                var v = parseTerm()
+                while (true) {
+                    when (peek()) {
+                        '+' -> { consume(); v += parseTerm() }
+                        '-' -> { consume(); v -= parseTerm() }
+                        else -> return v
+                    }
                 }
             }
-        } catch (_: Exception) {}
-        cb(uri, name, mime, contentSnippet)
+            fun parseTerm(): Double {
+                var v = parseFactor()
+                while (true) {
+                    when (peek()) {
+                        '*' -> { consume(); v *= parseFactor() }
+                        '/' -> { consume(); val d = parseFactor(); if (d == 0.0) throw ArithmeticException(); v /= d }
+                        '%' -> { consume(); v /= 100.0 }
+                        else -> return v
+                    }
+                }
+            }
+            fun parseFactor(): Double {
+                if (peek() == '(') {
+                    consume()
+                    val v = parseExpr()
+                    if (peek() == ')') consume()
+                    return v
+                }
+                if (peek() == '-') { consume(); return -parseFactor() }
+                val start = pos
+                while (peek().isDigit() || peek() == '.') consume()
+                return expr.substring(start, pos).toDouble()
+            }
+            val res = parseExpr()
+            if (pos != expr.length) null else res
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun buildOfflineReply(
+        prompt: String,
+        pageTitle: String,
+        pageBody: String,
+        fileSnippet: String,
+        savedMessages: List<AiMsg>
+    ): String {
+        val qLow = prompt.lowercase().trim()
+
+        // 1. Math calculator
+        val mathCandidate = prompt.replace(Regex("(?i)(calculate|what is|kitna hoga|=|\\?)"), "").trim()
+        evalSafeMath(mathCandidate)?.let { ans ->
+            val formatted = if (ans % 1.0 == 0.0) ans.toLong().toString() else String.format(Locale.US, "%.4f", ans).trimEnd('0').trimEnd('.')
+            return "⚡ Offline Mode (Calculator)\n\n$mathCandidate = **$formatted**"
+        }
+
+        // 2. Date / Time / Day
+        if (listOf("date", "tarikh", "time", "samay", "today", "aaj", "din").any { qLow.contains(it) } && qLow.length < 40) {
+            val now = Date()
+            val dStr = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.getDefault()).format(now)
+            val tStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(now)
+            return "⚡ Offline Mode\n\n📅 Date: $dStr\n⏰ Time: $tStr"
+        }
+
+        // 3. Local saved chat search
+        if (qLow.startsWith("search:") || qLow.startsWith("find:")) {
+            val kw = prompt.substringAfter(":").trim().lowercase()
+            val hits = savedMessages.filter { it.text.lowercase().contains(kw) }.takeLast(4)
+            return if (hits.isEmpty()) "⚡ Offline Mode\n\nSaved chat me '$kw' se koi match nahi mila."
+            else "⚡ Offline Mode — Local Search ('$kw'):\n\n" + hits.joinToString("\n\n") { "• ${it.text.take(180)}" }
+        }
+
+        // 4. Attached Document / OCR offline reader
+        if (fileSnippet.isNotBlank()) {
+            val preview = fileSnippet.take(900)
+            return "⚡ Offline Mode (OCR / Document Reader)\n\n📄 Extracted Text:\n$preview"
+        }
+
+        // 5. Offline Webpage Summarizer
+        if (pageBody.isNotBlank() && listOf("summari", "short", "brief", "explain", "samjh", "kya likha", "page").any { qLow.contains(it) }) {
+            val sentences = pageBody.split(Regex("(?<=[.।!?])\\s+")).filter { it.length > 25 }.take(5)
+            val bullets = if (sentences.isEmpty()) pageBody.take(450) else sentences.joinToString("\n") { "• ${it.trim()}" }
+            return "⚡ Offline Mode (Smart Page Summary)\n\n📄 $pageTitle\n\n$bullets"
+        }
+
+        // 6. Quick Offline Drafts
+        if (qLow.contains("leave") && (qLow.contains("application") || qLow.contains("letter") || qLow.contains("draft"))) {
+            return "⚡ Offline Mode (Quick Draft)\n\nSubject: Leave Application\n\nRespected Sir/Madam,\nI respectfully request leave for [1/2] days due to personal work. Kindly grant my request.\n\nSincerely,\n[Your Name]"
+        }
+
+        // 7. Greetings
+        if (listOf("hi", "hello", "hey", "namaste", "salam", "kaise ho", "how are you").any { qLow == it || qLow.startsWith("$it ") }) {
+            return "⚡ Offline Mode\n\nHi! Abhi internet slow/offline lag raha hai, lekin main offline bhi madad kar sakta hoon:\n• Math calculator (jaise `125*8`)\n• Date & Time (`aaj date kya hai`)\n• Photo/PDF OCR reading\n• Open webpage quick summary\n• Saved chat search (`search: keyword`)"
+        }
+
+        return if (pageBody.isNotBlank()) {
+            "⚡ Offline Mode\n\nInternet busy hai, par active page mil gaya:\n📄 $pageTitle\n\n${pageBody.take(450)}"
+        } else {
+            "⚡ Offline Mode\n\nNetwork abhi available nahi hai. Internet on karke dobara try karein — tab tak calculator, date/time, OCR reader aur offline drafts chalenge!"
+        }
     }
 
     private fun saveTextToDownloads(context: Context, content: String) {
@@ -233,13 +465,11 @@ object ShershaAiAssistant {
     }
 
     private fun brandWithShershaWatermark(src: Bitmap): Bitmap {
-        // 1. Cleanly trim bottom 6.5% where upstream watermark strip appears
         val cropH = (src.height * 0.935f).toInt().coerceAtLeast(100)
         val cropped = Bitmap.createBitmap(src, 0, 0, src.width, cropH)
         val out = cropped.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(out)
 
-        // 2. Draw sleek translucent pill badge with "✨ Shersha AI" in bottom-right
         val text = "✨ Shersha AI"
         val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -374,7 +604,7 @@ object ShershaAiAssistant {
                 }
             } else {
                 mainHandler.post {
-                    Toast.makeText(context, "Image server busy — tap Retry or try again in a few seconds", Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, "Image server busy — tap Retry or try again", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -385,8 +615,12 @@ object ShershaAiAssistant {
         webView: WebView?,
         currentUrl: String,
         onLoadUrl: (String) -> Unit,
-        onRequestFilePick: (() -> Unit)? = null
+        onRequestFilePick: (() -> Unit)? = null,
+        onRequestVoiceInput: (() -> Unit)? = null,
+        onSmartGroupTabs: (() -> Unit)? = null
     ) {
+        val prefs = activity.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        var autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, false)
         val theme = AmbitionTheme.getCurrent(activity)
         val accent = theme.accent
         val dp = activity.resources.displayMetrics.density
@@ -407,7 +641,7 @@ object ShershaAiAssistant {
             gravity = Gravity.BOTTOM
             setBackgroundColor(Color.parseColor("#99000000"))
             setPadding(d(8), d(20), d(8), d(10))
-            setOnClickListener { dialog.dismiss() }
+            setOnClickListener { stopSpeaking(); dialog.dismiss() }
         }
 
         val sheet = LinearLayout(activity).apply {
@@ -418,11 +652,11 @@ object ShershaAiAssistant {
             isFocusable = true
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                (activity.resources.displayMetrics.heightPixels * 0.85f).toInt()
+                (activity.resources.displayMetrics.heightPixels * 0.86f).toInt()
             )
         }
 
-        // Header (settings/key/proxy completely hidden!)
+        // Header (settings/key/proxy permanently hidden!)
         val header = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -439,12 +673,34 @@ object ShershaAiAssistant {
             setTextColor(Color.parseColor(accent))
         })
         titleCol.addView(TextView(activity).apply {
-            text = "● SHERSHA AI ONLINE • AUTO-SAVED"
-            textSize = 10f
+            text = "● ONLINE • VOICE + OCR + OFFLINE READY"
+            textSize = 9.5f
             setTypeface(Typeface.DEFAULT_BOLD)
             setTextColor(Color.parseColor("#34D399"))
         })
 
+        val btnAutoSpeak = TextView(activity).apply {
+            text = if (autoSpeak) "🔊 ON" else "🔇"
+            textSize = 11f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor(if (autoSpeak) "#030712" else "#CBD5E1"))
+            background = if (autoSpeak) roundedBox("#34D399", "#34D399", 16 * dp, 1)
+                         else roundedBox("#111B33", "#334155", 16 * dp, d(1))
+            setPadding(d(8), d(5), d(8), d(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = d(6) }
+            setOnClickListener {
+                autoSpeak = !autoSpeak
+                prefs.edit().putBoolean(KEY_AUTO_SPEAK, autoSpeak).apply()
+                text = if (autoSpeak) "🔊 ON" else "🔇"
+                setTextColor(Color.parseColor(if (autoSpeak) "#030712" else "#CBD5E1"))
+                background = if (autoSpeak) roundedBox("#34D399", "#34D399", 16 * dp, 1)
+                             else roundedBox("#111B33", "#334155", 16 * dp, d(1))
+                if (!autoSpeak) stopSpeaking()
+            }
+        }
         val btnNewChat = TextView(activity).apply {
             text = "+ New"
             textSize = 11.5f
@@ -455,7 +711,7 @@ object ShershaAiAssistant {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { rightMargin = d(7) }
+            ).apply { rightMargin = d(6) }
         }
         val btnClose = TextView(activity).apply {
             text = "✕"
@@ -464,9 +720,10 @@ object ShershaAiAssistant {
             setTextColor(Color.parseColor("#CBD5E1"))
             background = roundedBox("#1E293B", "#334155", 16 * dp, d(1))
             setPadding(d(10), d(5), d(10), d(5))
-            setOnClickListener { dialog.dismiss() }
+            setOnClickListener { stopSpeaking(); dialog.dismiss() }
         }
         header.addView(titleCol)
+        header.addView(btnAutoSpeak)
         header.addView(btnNewChat)
         header.addView(btnClose)
         sheet.addView(header)
@@ -620,7 +877,7 @@ object ShershaAiAssistant {
                 likeTv.apply {
                     textSize = 11f
                     setTypeface(Typeface.DEFAULT_BOLD)
-                    setPadding(0, 0, d(12), 0)
+                    setPadding(0, 0, d(10), 0)
                     setOnClickListener {
                         val idx = messages.indexOfFirst { it.id == msg.id }
                         if (idx >= 0) {
@@ -634,7 +891,7 @@ object ShershaAiAssistant {
                 dislikeTv.apply {
                     textSize = 11f
                     setTypeface(Typeface.DEFAULT_BOLD)
-                    setPadding(0, 0, d(12), 0)
+                    setPadding(0, 0, d(10), 0)
                     setOnClickListener {
                         val idx = messages.indexOfFirst { it.id == msg.id }
                         if (idx >= 0) {
@@ -645,12 +902,20 @@ object ShershaAiAssistant {
                         }
                     }
                 }
+                val speakTv = TextView(activity).apply {
+                    text = "🔊 Speak"
+                    textSize = 10.5f
+                    setTypeface(Typeface.DEFAULT_BOLD)
+                    setTextColor(Color.parseColor("#FBBF24"))
+                    setPadding(0, 0, d(10), 0)
+                    setOnClickListener { speakText(activity, msg.text) }
+                }
                 val copyTv = TextView(activity).apply {
                     text = "Copy"
                     textSize = 10.5f
                     setTypeface(Typeface.DEFAULT_BOLD)
                     setTextColor(Color.parseColor(accent))
-                    setPadding(0, 0, d(12), 0)
+                    setPadding(0, 0, d(10), 0)
                     setOnClickListener {
                         val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("Shersha AI", msg.text.ifBlank { msg.imageUrl }))
@@ -658,7 +923,7 @@ object ShershaAiAssistant {
                     }
                 }
                 val dlTv = TextView(activity).apply {
-                    text = if (msg.imageUrl.isNotBlank()) "⬇ Download Photo" else "⬇ Save"
+                    text = if (msg.imageUrl.isNotBlank()) "⬇ Photo" else "⬇ Save"
                     textSize = 10.5f
                     setTypeface(Typeface.DEFAULT_BOLD)
                     setTextColor(Color.parseColor("#38BDF8"))
@@ -669,6 +934,7 @@ object ShershaAiAssistant {
                 }
                 actRow.addView(likeTv)
                 actRow.addView(dislikeTv)
+                actRow.addView(speakTv)
                 actRow.addView(copyTv)
                 actRow.addView(dlTv)
                 bubble.addView(actRow)
@@ -689,6 +955,9 @@ object ShershaAiAssistant {
             messages.add(m)
             saveMessages(activity, messages)
             renderMessageBubble(m)
+            if (role == "model" && autoSpeak && text.isNotBlank()) {
+                speakText(activity, text)
+            }
             return m
         }
 
@@ -754,6 +1023,23 @@ object ShershaAiAssistant {
             } catch (_: Exception) { callback("", "") }
         }
 
+        fun triggerFilePicker() {
+            if (onRequestFilePick != null) {
+                pendingAttachmentCallback = { uri, name, mime, snippet ->
+                    attachedUri = uri
+                    attachedName = name
+                    attachedMime = mime
+                    attachedContent = snippet
+                    val ocrTag = if (snippet.isNotBlank()) " • ✅ ${snippet.length} chars read" else ""
+                    attachBanner.text = "📎 $name$ocrTag  (tap to remove)"
+                    attachBanner.visibility = View.VISIBLE
+                }
+                onRequestFilePick()
+            } else {
+                Toast.makeText(activity, "File picker unavailable", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         fun generatePhoto(promptText: String, isLogo: Boolean = false) {
             val base = promptText.trim().ifBlank { "futuristic glowing cyber city at night" }
             val enhanced = if (isLogo) {
@@ -767,7 +1053,7 @@ object ShershaAiAssistant {
             val imgUrl = "https://image.pollinations.ai/prompt/$enc?width=1024&height=1024&nologo=true&model=flux&seed=$seed"
             pushMessage(
                 "model",
-                "✨ ${if (isLogo) "Logo" else "Photo"} ready: $base\n(Save karne ke liye '⬇ Download Photo' dabayein)",
+                "✨ ${if (isLogo) "Logo" else "Photo"} ready: $base\n(Save karne ke liye '⬇ Photo' dabayein)",
                 imgUrl,
                 enhanced
             )
@@ -776,7 +1062,7 @@ object ShershaAiAssistant {
         fun sendPrompt(userPrompt: String) {
             val qLow = userPrompt.lowercase()
 
-            // Real Image -> PDF Conversion (no fake AI link!)
+            // Real Image -> PDF Conversion
             val isAttachedImage = attachedUri != null && (
                 attachedMime.startsWith("image/") ||
                     attachedName.lowercase().endsWith(".jpg") ||
@@ -806,7 +1092,7 @@ object ShershaAiAssistant {
                 return
             }
 
-            // Photo / Logo detection (English + Hindi/Hinglish)
+            // Photo / Logo detection
             val isLogo = qLow.contains("logo") || qLow.contains("लोगो")
             val wantsVisual = isLogo || listOf("photo", "image", "pic", "picture", "banner", "poster", "wallpaper", "draw", "sketch", "फोटो", "इमेज").any { qLow.contains(it) }
             val hasAction = listOf("bana", "banak", "bnao", "create", "generate", "make", "design", "draw", "बना").any { qLow.contains(it) }
@@ -819,7 +1105,8 @@ object ShershaAiAssistant {
                 return
             }
 
-            val fileNote = if (attachedName.isNotBlank()) "\n[Attached file: $attachedName]" + (if (attachedContent.isNotBlank()) "\nFile content:\n$attachedContent" else "") else ""
+            val savedFileSnippet = attachedContent
+            val fileNote = if (attachedName.isNotBlank()) "\n[Attached file: $attachedName]" + (if (attachedContent.isNotBlank()) "\nExtracted OCR/Text:\n$attachedContent" else "") else ""
             val finalPrompt = userPrompt + fileNote
             pushMessage("user", userPrompt + (if (attachedName.isNotBlank()) "  📎 $attachedName" else ""))
             attachedUri = null; attachedName = ""; attachedMime = ""; attachedContent = ""
@@ -894,9 +1181,10 @@ object ShershaAiAssistant {
                             }
                         } catch (_: Exception) {}
                     }
+
+                    // Smart Offline AI fallback
                     if (reply.isBlank()) {
-                        reply = if (body.isNotBlank()) "📄 $title\n\n" + body.take(500)
-                                else "Network busy hai. Please thodi der mein dobara try karein."
+                        reply = buildOfflineReply(userPrompt, title, body, savedFileSnippet, messages)
                     }
                     mainHandler.post {
                         chatList.removeView(thinkingTv)
@@ -906,6 +1194,16 @@ object ShershaAiAssistant {
             }
         }
 
+        addChip("📄 Read Doc / OCR") { triggerFilePicker() }
+        addChip("🗂 Group Tabs") {
+            if (onSmartGroupTabs != null) {
+                stopSpeaking()
+                dialog.dismiss()
+                onSmartGroupTabs()
+            } else {
+                Toast.makeText(activity, "Tab organizer unavailable", Toast.LENGTH_SHORT).show()
+            }
+        }
         addChip("🖼 Create Photo") {
             val p = promptInputRef?.text?.toString()?.trim().orEmpty()
             promptInputRef?.setText("")
@@ -916,32 +1214,31 @@ object ShershaAiAssistant {
             promptInputRef?.setText("")
             generatePhoto(p.ifBlank { "Shersha AI neon lion emblem" }, isLogo = true)
         }
-        addChip("🎬 Video Storyboard") {
-            sendPrompt("Create a short 15-second cinematic video storyboard script with 3 scenes and visual prompts for my topic")
-        }
         addChip("📝 Summarize Page") { sendPrompt("Summarize this page in 5 clear bullet points") }
         addChip("🌐 Hindi Explain") { sendPrompt("Explain this page simply in Hindi") }
+        addChip("🎬 Video Script") { sendPrompt("Create a short 15-second cinematic video storyboard script with 3 scenes") }
         chipsScroll.addView(chipsRow)
         sheet.addView(chipsScroll)
 
         // Restore saved history OR show welcome
         if (messages.isEmpty()) {
-            pushMessage("model", "Hi! Main Shersha AI Studio hoon ✨\n• Koi bhi sawaal poochhein (All Languages)\n• '🖼 Create Photo' ya '🎨 Logo Maker' se HD photo/logo banayein\n• Image attach karke 'Convert to PDF' bole toh real high-quality PDF banega!\n• Chat auto-save hota hai — jahan chhoda tha wahin se start karein!")
+            pushMessage("model", "Hi! Main Shersha AI Studio hoon ✨\n• 🎤 Mic dabakar Hindi/English/regional language me bolein\n• 📄 Photo/PDF attach karke OCR se text read karein\n• 🗂 'Group Tabs' se open tabs auto-organize karein\n• ⚡ Offline Mode: bina internet bhi calculator, OCR, drafts & page summary!\n• Chat auto-save hota hai!")
         } else {
             messages.forEach { renderMessageBubble(it) }
         }
 
         btnNewChat.setOnClickListener {
+            stopSpeaking()
             messages.clear()
             saveMessages(activity, messages)
             chatList.removeAllViews()
-            pushMessage("model", "New chat started! Kya banana ya poochhna hai? ✨")
+            pushMessage("model", "New chat started! Bolkar ya likhkar poochhein ✨")
         }
 
         sheet.addView(chatScroll)
         sheet.addView(attachBanner)
 
-        // Input row: 📎 Upload + EditText + Send
+        // Input row: 📎 Upload + 🎤 Voice + EditText + Send
         val inputRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -949,49 +1246,59 @@ object ShershaAiAssistant {
         }
         val uploadBtn = TextView(activity).apply {
             text = "📎"
-            textSize = 18f
+            textSize = 17f
             gravity = Gravity.CENTER
             background = roundedBox("#111B33", "#3B4A75", 20 * dp, d(1))
-            setPadding(d(10), d(8), d(10), d(8))
+            setPadding(d(9), d(8), d(9), d(8))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { rightMargin = d(7) }
-            setOnClickListener {
-                if (onRequestFilePick != null) {
-                    pendingAttachmentCallback = { uri, name, mime, snippet ->
-                        attachedUri = uri
-                        attachedName = name
-                        attachedMime = mime
-                        attachedContent = snippet
-                        attachBanner.text = "📎 Attached: $name  (tap to remove)"
-                        attachBanner.visibility = View.VISIBLE
-                    }
-                    onRequestFilePick()
-                } else {
-                    Toast.makeText(activity, "File picker unavailable", Toast.LENGTH_SHORT).show()
-                }
-            }
+            ).apply { rightMargin = d(5) }
+            setOnClickListener { triggerFilePicker() }
         }
         val promptEt = EditText(activity).apply {
-            hint = "Ask AI, logo, photo, or image to PDF..."
+            hint = "Ask AI, voice, OCR doc, logo..."
             textSize = 13f
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#64748B"))
             background = roundedBox("#0F172A", "#3B4A75", 20 * dp, d(1))
-            setPadding(d(14), d(10), d(14), d(10))
+            setPadding(d(12), d(10), d(12), d(10))
             maxLines = 3
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = d(7) }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = d(5) }
+        }
+        val micBtn = TextView(activity).apply {
+            text = "🎤"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            background = roundedBox("#111B33", "#FBBF24", 20 * dp, d(1))
+            setPadding(d(9), d(8), d(9), d(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = d(5) }
+            setOnClickListener {
+                if (onRequestVoiceInput != null) {
+                    stopSpeaking()
+                    pendingVoiceCallback = { spoken ->
+                        promptEt.setText(spoken)
+                        promptEt.setSelection(spoken.length)
+                        sendPrompt(spoken)
+                    }
+                    onRequestVoiceInput()
+                } else {
+                    Toast.makeText(activity, "Voice input unavailable on this device", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
         promptInputRef = promptEt
         val sendBtn = Button(activity).apply {
             text = "Send"
             isAllCaps = false
-            textSize = 13f
+            textSize = 12.5f
             setTypeface(Typeface.DEFAULT_BOLD)
             setTextColor(Color.parseColor("#030712"))
             background = roundedBox(accent, accent, 20 * dp, 1)
-            setPadding(d(14), d(8), d(14), d(8))
+            setPadding(d(12), d(8), d(12), d(8))
             setOnClickListener {
                 val q = promptEt.text.toString().trim()
                 if (q.isNotEmpty()) {
@@ -1001,13 +1308,17 @@ object ShershaAiAssistant {
             }
         }
         inputRow.addView(uploadBtn)
+        inputRow.addView(micBtn)
         inputRow.addView(promptEt)
         inputRow.addView(sendBtn)
         sheet.addView(inputRow)
 
         overlay.addView(sheet)
         dialog.setContentView(overlay)
-        dialog.setOnDismissListener { promptInputRef = null }
+        dialog.setOnDismissListener {
+            stopSpeaking()
+            promptInputRef = null
+        }
         dialog.show()
     }
 }
