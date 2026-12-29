@@ -153,19 +153,115 @@ object ShershaAiAssistant {
         }
     }
 
-    private fun downloadImage(context: Context, imgUrl: String) {
-        try {
-            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val req = DownloadManager.Request(Uri.parse(imgUrl)).apply {
-                setTitle("Shersha AI Photo")
-                setDescription("Saving generated AI photo...")
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "ShershaAI_${System.currentTimeMillis()}.jpg")
+    private val cachedBitmaps = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
+    private fun brandWithShershaWatermark(src: Bitmap): Bitmap {
+        // 1. Cleanly trim bottom 6.5% where upstream watermark strip appears
+        val cropH = (src.height * 0.935f).toInt().coerceAtLeast(100)
+        val cropped = Bitmap.createBitmap(src, 0, 0, src.width, cropH)
+        val out = cropped.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = android.graphics.Canvas(out)
+
+        // 2. Draw sleek translucent pill badge with "✨ Shersha AI" in bottom-right
+        val text = "✨ Shersha AI"
+        val txtPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = (out.width * 0.032f).coerceIn(20f, 44f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(4f, 0f, 2f, Color.argb(180, 0, 0, 0))
+        }
+        val tw = txtPaint.measureText(text)
+        val th = txtPaint.textSize
+        val padX = th * 0.72f
+        val padY = th * 0.42f
+        val margin = out.width * 0.03f
+        val rect = android.graphics.RectF(
+            out.width - tw - padX * 2f - margin,
+            out.height - th - padY * 2f - margin,
+            out.width - margin,
+            out.height - margin
+        )
+        val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(165, 5, 11, 24)
+            style = android.graphics.Paint.Style.FILL
+        }
+        val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(220, 0, 240, 255)
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = (out.width * 0.0028f).coerceIn(2f, 4f)
+        }
+        val radius = rect.height() / 2f
+        canvas.drawRoundRect(rect, radius, radius, bgPaint)
+        canvas.drawRoundRect(rect, radius, radius, strokePaint)
+        val fm = txtPaint.fontMetrics
+        val textY = rect.centerY() - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(text, rect.left + padX, textY, txtPaint)
+        return out
+    }
+
+    private fun saveBitmapToGallery(context: Context, bmp: Bitmap, onDone: (Boolean, String) -> Unit) {
+        executor.execute {
+            try {
+                val fileName = "ShershaAI_${System.currentTimeMillis()}.jpg"
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ShershaAI")
+                        put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: throw Exception("MediaStore insert returned null")
+                    resolver.openOutputStream(uri)?.use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    } ?: throw Exception("Failed to open output stream")
+                    values.clear()
+                    values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    mainHandler.post { onDone(true, "Saved in Gallery / Pictures / ShershaAI") }
+                } else {
+                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "ShershaAI")
+                    dir.mkdirs()
+                    val file = File(dir, fileName)
+                    FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                    android.media.MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf("image/jpeg"), null)
+                    mainHandler.post { onDone(true, "Saved: Pictures/ShershaAI/$fileName") }
+                }
+            } catch (e: Exception) {
+                mainHandler.post { onDone(false, "Save failed: ${e.message ?: "error"}") }
             }
-            dm.enqueue(req)
-            Toast.makeText(context, "⬇ Downloading photo to Downloads...", Toast.LENGTH_SHORT).show()
-        } catch (_: Exception) {
-            Toast.makeText(context, "Download failed — please check connection", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun downloadImage(context: Context, imgUrl: String) {
+        val cached = cachedBitmaps[imgUrl]
+        if (cached != null) {
+            Toast.makeText(context, "Saving Shersha AI photo...", Toast.LENGTH_SHORT).show()
+            saveBitmapToGallery(context, cached) { _, msg ->
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        Toast.makeText(context, "Preparing Shersha AI photo...", Toast.LENGTH_SHORT).show()
+        executor.execute {
+            try {
+                val conn = (URL(imgUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    instanceFollowRedirects = true
+                }
+                val raw = BitmapFactory.decodeStream(conn.inputStream) ?: throw Exception("Decode failed")
+                val branded = brandWithShershaWatermark(raw)
+                cachedBitmaps[imgUrl] = branded
+                saveBitmapToGallery(context, branded) { _, msg ->
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            } catch (_: Exception) {
+                mainHandler.post {
+                    Toast.makeText(context, "Download failed — check internet and retry", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -314,7 +410,17 @@ object ShershaAiAssistant {
                         val conn = URL(msg.imageUrl).openConnection() as HttpURLConnection
                         conn.connectTimeout = 15000
                         conn.readTimeout = 30000
-                        val bmp: Bitmap? = BitmapFactory.decodeStream(conn.inputStream)
+                        val cached = cachedBitmaps[msg.imageUrl]
+                        val bmp: Bitmap? = if (cached != null) {
+                            cached
+                        } else {
+                            val raw = BitmapFactory.decodeStream(conn.inputStream)
+                            if (raw != null) {
+                                val branded = brandWithShershaWatermark(raw)
+                                cachedBitmaps[msg.imageUrl] = branded
+                                branded
+                            } else null
+                        }
                         if (bmp != null) {
                             mainHandler.post { iv.setImageBitmap(bmp); scrollToBottom() }
                         }
@@ -472,8 +578,14 @@ object ShershaAiAssistant {
 
         fun sendPrompt(userPrompt: String) {
             val qLow = userPrompt.lowercase()
-            if (qLow.startsWith("photo:") || qLow.contains("photo bana") || qLow.contains("image bana") || qLow.startsWith("generate image") || qLow.startsWith("create image")) {
-                generatePhoto(userPrompt.replace(Regex("(?i)(photo banao|photo bana|image banao|image bana|generate image|create image|photo:)"), "").trim())
+            val wantsVisual = listOf("photo", "image", "pic", "picture", "logo", "banner", "poster", "wallpaper", "draw", "sketch").any { qLow.contains(it) }
+            val hasAction = listOf("bana", "banak", "bnao", "create", "generate", "make", "design", "draw").any { qLow.contains(it) }
+            if (qLow.startsWith("photo:") || qLow.startsWith("logo:") || (wantsVisual && hasAction)) {
+                val cleaned = userPrompt
+                    .replace(Regex("(?i)\b(banakar do|bana kar do|banake do|bana ke do|banao|bana do|bana|bnao|generate|create|make|design|kar do|photo:|logo:)\b"), " ")
+                    .replace(Regex("\s+"), " ")
+                    .trim()
+                generatePhoto(cleaned.ifBlank { userPrompt })
                 return
             }
             val fileNote = if (attachedName.isNotBlank()) "\n[Attached file: $attachedName]" + (if (attachedContent.isNotBlank()) "\nFile content:\n$attachedContent" else "") else ""
