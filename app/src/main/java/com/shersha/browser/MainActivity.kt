@@ -142,6 +142,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var pendingCompressTargetKb: Int = 100
+    private val aiFilePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        ShershaAiAssistant.deliverPickedFile(this, uri)
+    }
+
     private val formCompressPickerLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -312,7 +318,8 @@ class MainActivity : AppCompatActivity() {
                         activity = this@MainActivity,
                         webView = tab?.webView,
                         currentUrl = tab?.webView?.url ?: tab?.url ?: "",
-                        onLoadUrl = { u -> loadInput(u) }
+                        onLoadUrl = { u -> loadInput(u) },
+                        onRequestFilePick = { aiFilePickerLauncher.launch(arrayOf("*/*")) }
                     )
                 }
             }
@@ -4419,7 +4426,8 @@ class MainActivity : AppCompatActivity() {
                         activity = this@MainActivity,
                         webView = tab?.webView,
                         currentUrl = tab?.webView?.url ?: tab?.url ?: "",
-                        onLoadUrl = { u -> loadInput(u) }
+                        onLoadUrl = { u -> loadInput(u) },
+                        onRequestFilePick = { aiFilePickerLauncher.launch(arrayOf("*/*")) }
                     )
                 }
             }
