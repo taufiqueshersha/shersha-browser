@@ -162,6 +162,7 @@ object ShershaGuardAndZen {
         // 1. Shersha Guard Phishing/Risk Alert (only on HIGH risk & not dismissed this session)
         val report = analyzeUrl(url)
         if (report.riskLevel == "HIGH" && !allowedThisSession.contains("guard:$host")) {
+            ShershaThemeEngine.recordScamBlocked(activity)
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 val dp = activity.resources.displayMetrics.density

@@ -144,6 +144,7 @@ object ShershaFinalTouch {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = d(8) }
             setOnClickListener {
                 val frozen = onFreezeBackgroundTabs()
+                ShershaThemeEngine.recordTabsFrozen(activity, frozen)
                 Toast.makeText(activity, "⚡ Froze $frozen background tab(s) to save RAM & battery!", Toast.LENGTH_LONG).show()
                 dlg.dismiss()
             }

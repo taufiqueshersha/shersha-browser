@@ -304,6 +304,21 @@ object ShershaPowerSuite {
         addTile("🔐 Password Vault & Auto-Login", "$savedCount saved logins • Auto-save & auto-fill on websites", "#38BDF8") {
             showPasswordManager(activity, currentUrl, onEvalJs)
         }
+        addTile("🌌 Zen Space Dashboard", "Live productivity widget, glassy AI cards & floating search", "#38BDF8") {
+            ShershaThemeEngine.showZenSpaceDashboard(
+                activity = activity,
+                openTabsCount = 1,
+                onSearch = { q -> onLoadUrl(if (q.startsWith("http")) q else "https://www.google.com/search?q=" + android.net.Uri.encode(q)) },
+                onVoice = { Toast.makeText(activity, "Open Shersha AI to launch Voice AI", Toast.LENGTH_SHORT).show() },
+                onFinBot = { ShershaSciFiSuite.showFinBotDialog(activity) },
+                onFormFiller = { ShershaAutoFormFiller.showDialog(activity, null) },
+                onEcoMode = { if (onEcoMode != null) onEcoMode() else ShershaFinalTouch.showEcoModeDialog(activity, 1) { 0 } },
+                onSecurityScan = { ShershaGuardAndZen.showSecurityScanDialog(activity, currentUrl) }
+            )
+        }
+        addTile("🎨 Shersha Theme Studio", "Active: ${ShershaThemeEngine.getAccentLabel(activity)} • Glassmorphism & haptics", "#A855F7") {
+            ShershaThemeEngine.showThemeStudioDialog(activity)
+        }
         addTile("🔋 Battery & RAM Optimizer (Eco-Mode)", "Freeze background tabs & boost device RAM/battery", "#34D399") {
             if (onEcoMode != null) onEcoMode() else ShershaFinalTouch.showEcoModeDialog(activity, 1) { 0 }
         }

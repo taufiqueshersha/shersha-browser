@@ -1403,6 +1403,22 @@ object ShershaAiAssistant {
         // #1 Shersha Guard & #3 Shersha Zen quick chips
         // v4.0.0 Ultimate Suite Chips: Scholar, Clipboard, Continuum QR Handoff, Pay & Bills
         // v4.1.0 Sci-Fi Suite Chips: Neural Memory, Smart Fin-Bot, Vision OCR Translate
+        addChip("🌌 Zen Space") {
+            stopSpeaking(); dialog.dismiss()
+            ShershaThemeEngine.showZenSpaceDashboard(
+                activity = activity,
+                openTabsCount = 1,
+                onSearch = { q -> onLoadUrl?.invoke(if (q.startsWith("http")) q else "https://www.google.com/search?q=" + android.net.Uri.encode(q)) },
+                onVoice = { Toast.makeText(activity, "Tap the mic button in Shersha AI", Toast.LENGTH_SHORT).show() },
+                onFinBot = { ShershaSciFiSuite.showFinBotDialog(activity) },
+                onFormFiller = { ShershaAutoFormFiller.showDialog(activity, webView) },
+                onEcoMode = { if (onEcoMode != null) onEcoMode() else ShershaFinalTouch.showEcoModeDialog(activity, 1) { 0 } },
+                onSecurityScan = { ShershaGuardAndZen.showSecurityScanDialog(activity, pageUrl) }
+            )
+        }
+        addChip("🎨 Theme") {
+            ShershaThemeEngine.showThemeStudioDialog(activity)
+        }
         addChip("🔋 Eco") {
             if (onEcoMode != null) { stopSpeaking(); dialog.dismiss(); onEcoMode() }
             else ShershaFinalTouch.showEcoModeDialog(activity, 1) { 0 }
