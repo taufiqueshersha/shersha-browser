@@ -4540,7 +4540,9 @@ class MainActivity : AppCompatActivity() {
                         activity = this@MainActivity,
                         currentUrl = currentTab()?.url ?: "",
                         onLoadUrl = { u -> loadInput(u) },
-                        onEvalJs = { js -> currentTab()?.webView?.evaluateJavascript(js, null) }
+                        onEvalJs = { js -> currentTab()?.webView?.evaluateJavascript(js, null) },
+                        onEcoMode = { openEcoModeDialog() },
+                        onSwitchPersona = { openPersonaDialog() }
                     )
                 }
             }

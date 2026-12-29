@@ -644,9 +644,20 @@ object ShershaPowerSuite {
     }
 
     private fun injectLoginJs(user: String, pass: String, onEvalJs: (String) -> Unit) {
-        val uEsc = user.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "")
-        val pEsc = pass.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "")
-        val js = "(function(){function setV(el,v){if(!el)return;var proto=window.HTMLInputElement.prototype;var set=Object.getOwnPropertyDescriptor(proto,'value');if(set&&set.set){set.set.call(el,v);}else{el.value=v;}el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));el.dispatchEvent(new Event('blur',{bubbles:true}));}var p=document.querySelector('input[type=password]');var u=document.querySelector('input[type=email],input[autocomplete=username],input[name*=user i],input[name*=email i],input[name*=login i],input[id*=user i],input[id*=email i],input[type=text]');if(u)setV(u,'$uEsc');if(p)setV(p,'$pEsc');})();"
+        val uEsc = user.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "")
+        val pEsc = pass.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "")
+        val js = "(function(){" +
+            "function getDocs(d,out){out.push(d);try{var ifs=d.querySelectorAll('iframe');for(var i=0;i<ifs.length;i++){try{if(ifs[i].contentDocument)getDocs(ifs[i].contentDocument,out);}catch(e){}}}catch(e){}try{var all=d.querySelectorAll('*');for(var j=0;j<all.length;j++){if(all[j].shadowRoot)getDocs(all[j].shadowRoot,out);}}catch(e){}}" +
+            "function vis(el){if(!el||el.disabled||el.readOnly)return false;var t=(el.type||'text').toLowerCase();if(t==='hidden'||t==='submit'||t==='button'||t==='checkbox'||t==='radio'||t==='file')return false;var r=el.getBoundingClientRect();return r.width>20&&r.height>12;}" +
+            "function setV(el,v){if(!el)return;try{el.focus();}catch(e){}var last=el.value||'';var proto=(el.ownerDocument&&el.ownerDocument.defaultView&&el.ownerDocument.defaultView.HTMLInputElement)?el.ownerDocument.defaultView.HTMLInputElement.prototype:window.HTMLInputElement.prototype;var desc=Object.getOwnPropertyDescriptor(proto,'value');if(desc&&desc.set){desc.set.call(el,v);}else{el.value=v;}try{if(el._valueTracker)el._valueTracker.setValue(last);}catch(e){}try{el.dispatchEvent(new InputEvent('input',{bubbles:true,cancelable:true,data:v,inputType:'insertText'}));}catch(e){el.dispatchEvent(new Event('input',{bubbles:true}));}el.dispatchEvent(new Event('change',{bubbles:true}));el.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true}));try{el.blur();}catch(e){}}" +
+            "function run(){var docs=[];getDocs(document,docs);var p=null,u=null,allInputs=[];" +
+            "for(var di=0;di<docs.length;di++){var list=docs[di].querySelectorAll('input');for(var k=0;k<list.length;k++){var el=list[k];if(!vis(el))continue;allInputs.push(el);var tp=(el.type||'text').toLowerCase();if(!p&&tp==='password')p=el;}}" +
+            "if(p){var idx=allInputs.indexOf(p);for(var m=idx-1;m>=0;m--){var cand=allInputs[m];var ct=(cand.type||'text').toLowerCase();if(ct==='text'||ct==='email'||ct==='tel'||ct==='search'||ct==='number'){u=cand;break;}}}" +
+            "if(!u){var re=/login|user|email|mobile|uname|uid|account|id/i;for(var q=0;q<allInputs.length;q++){var c=allInputs[q];if(c===p)continue;var meta=(c.name||'')+' '+(c.id||'')+' '+(c.placeholder||'')+' '+(c.getAttribute('aria-label')||'')+' '+(c.autocomplete||'');if(re.test(meta)){u=c;break;}}}" +
+            "if(!u){for(var z=0;z<allInputs.length;z++){if(allInputs[z]!==p){u=allInputs[z];break;}}}" +
+            "if(u)setV(u,'$uEsc');if(p)setV(p,'$pEsc');}" +
+            "run();setTimeout(run,140);" +
+            "})();"
         onEvalJs(js)
     }
 
