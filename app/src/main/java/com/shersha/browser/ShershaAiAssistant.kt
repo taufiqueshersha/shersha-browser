@@ -623,7 +623,8 @@ object ShershaAiAssistant {
         onRequestFilePick: (() -> Unit)? = null,
         onRequestVoiceInput: (() -> Unit)? = null,
         onSmartGroupTabs: (() -> Unit)? = null,
-        onCollectTabsSummary: (() -> String)? = null
+        onCollectTabsSummary: (() -> String)? = null,
+        onBrowserCommand: ((String) -> Boolean)? = null
     ) {
         val prefs = activity.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         var autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, false)
@@ -1172,6 +1173,16 @@ object ShershaAiAssistant {
                 ShershaSciFiSuite.showNeuralMemoryDialog(activity) { u -> stopSpeaking(); dialog.dismiss(); onLoadUrl(u) }
                 return
             }
+            if (listOf("fill form", "auto fill", "cv filler", "autofill form").any { qLow.contains(it) }) {
+                ShershaAutoFormFiller.showDialog(activity, webView)
+                return
+            }
+            if (onBrowserCommand != null && onBrowserCommand(userPrompt)) {
+                pushMessage("model", "🎙️ Done: $userPrompt")
+                stopSpeaking()
+                dialog.dismiss()
+                return
+            }
             if (listOf("open budget", "fin bot", "expense tracker", "my budget", "kharch").any { qLow.contains(it) }) {
                 ShershaSciFiSuite.showFinBotDialog(activity)
                 return
@@ -1381,6 +1392,9 @@ object ShershaAiAssistant {
         // #1 Shersha Guard & #3 Shersha Zen quick chips
         // v4.0.0 Ultimate Suite Chips: Scholar, Clipboard, Continuum QR Handoff, Pay & Bills
         // v4.1.0 Sci-Fi Suite Chips: Neural Memory, Smart Fin-Bot, Vision OCR Translate
+        addChip("📝 Fill Form") {
+            ShershaAutoFormFiller.showDialog(activity, webView)
+        }
         addChip("🧠 Memory") {
             ShershaSciFiSuite.showNeuralMemoryDialog(activity) { u ->
                 stopSpeaking()

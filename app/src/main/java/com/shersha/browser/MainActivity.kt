@@ -178,6 +178,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun handleVoiceBrowserCommand(raw: String): Boolean {
+        val q = raw.lowercase().trim()
+        val tab = currentTab()
+        return when {
+            q.contains("new tab") || q.contains("naya tab") -> {
+                createNewTab(isPrivate = false); true
+            }
+            q.contains("next tab") || q.contains("agla tab") -> {
+                if (tabs.size > 1) switchToTab((currentTabIndex + 1) % tabs.size); true
+            }
+            q.contains("previous tab") || q.contains("pichla tab") -> {
+                if (tabs.size > 1) switchToTab((currentTabIndex - 1 + tabs.size) % tabs.size); true
+            }
+            q.contains("go back") || q.contains("peeche jao") || q == "back" -> {
+                if (tab != null && tab.webView.canGoBack()) tab.webView.goBack(); true
+            }
+            q.contains("reload") || q.contains("refresh") -> {
+                tab?.webView?.reload(); true
+            }
+            q.contains("scroll down") || q.contains("neeche jao") -> {
+                tab?.webView?.evaluateJavascript("window.scrollBy({top:650,behavior:'smooth'});", null); true
+            }
+            q.contains("scroll up") || q.contains("upar jao") -> {
+                tab?.webView?.evaluateJavascript("window.scrollBy({top:-650,behavior:'smooth'});", null); true
+            }
+            q.contains("open youtube") || q.contains("youtube kholo") -> {
+                loadInput("https://m.youtube.com"); true
+            }
+            q.startsWith("search ") -> {
+                val query = raw.substring(7).trim()
+                if (query.isNotEmpty()) loadInput(query)
+                true
+            }
+            else -> false
+        }
+    }
+
     private fun openSmartTabOrganizer() {
         val entries = tabs.mapIndexed { idx, t ->
             ShershaTabOrganizer.TabEntry(
@@ -391,7 +428,8 @@ class MainActivity : AppCompatActivity() {
                                 .take(10)
                                 .mapIndexed { i, t -> "${i + 1}. ${t.title.ifBlank { "Untitled" }} — ${t.url}" }
                                 .joinToString("\n")
-                        }
+                        },
+                        onBrowserCommand = { cmd -> handleVoiceBrowserCommand(cmd) }
                     )
                 }
             }
@@ -4511,7 +4549,8 @@ class MainActivity : AppCompatActivity() {
                                 .take(10)
                                 .mapIndexed { i, t -> "${i + 1}. ${t.title.ifBlank { "Untitled" }} — ${t.url}" }
                                 .joinToString("\n")
-                        }
+                        },
+                        onBrowserCommand = { cmd -> handleVoiceBrowserCommand(cmd) }
                     )
                 }
             }

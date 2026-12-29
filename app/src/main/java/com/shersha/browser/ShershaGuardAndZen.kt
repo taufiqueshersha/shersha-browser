@@ -115,6 +115,24 @@ object ShershaGuardAndZen {
             reasons.add("Suspicious multi-hyphen lookalike domain")
             penalty += 35
         }
+        // v4.2.0 Anti-Scam APK / Fake Shopping / Shortener checks
+        val fullLow = rawUrl.lowercase()
+        val trustedApkHosts = listOf("play.google.com", "github.com", "f-droid.org", "apkmirror.com")
+        if (path.endsWith(".apk") && trustedApkHosts.none { host == it || host.endsWith(".$it") }) {
+            val riskyApk = listOf("mod", "hack", "crack", "vip", "pro", "free", "gift", "reward", "kyc", "loan").any { fullLow.contains(it) }
+            reasons.add(if (riskyApk) "High-risk modified/scam APK download detected outside official stores" else "Unverified direct APK download outside official stores")
+            penalty += if (riskyApk) 60 else 35
+        }
+        val scamKeywords = listOf("free-iphone", "claim-prize", "lottery", "99-off", "urgent-kyc", "account-blocked", "double-money", "mega-giveaway", "lucky-winner")
+        if (scamKeywords.any { fullLow.contains(it) }) {
+            reasons.add("URL contains common scam/phishing giveaway or urgent-KYC lure keywords")
+            penalty += 55
+        }
+        val shorteners = listOf("bit.ly", "tinyurl.com", "is.gd", "rb.gy", "cutt.ly", "shorturl.at")
+        if (shorteners.any { host == it || host.endsWith(".$it") }) {
+            reasons.add("Shortened link hides the real destination domain")
+            penalty += 25
+        }
         val score = (100 - penalty).coerceIn(5, 100)
         val level = when {
             score <= 55 -> "HIGH"

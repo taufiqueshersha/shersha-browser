@@ -302,6 +302,9 @@ object ShershaPowerSuite {
         addTile("🔐 Password Vault & Auto-Login", "$savedCount saved logins • Auto-save & auto-fill on websites", "#38BDF8") {
             showPasswordManager(activity, currentUrl, onEvalJs)
         }
+        addTile("📝 Auto-Form & CV Filler", "Save personal/CV profile & 1-tap auto-fill forms", "#38BDF8") {
+            ShershaAutoFormFiller.showDialog(activity, null)
+        }
         addTile("🧠 Shersha Neural Memory", "AI semantic web history search ('today', 'last week', keywords)", "#A855F7") {
             ShershaSciFiSuite.showNeuralMemoryDialog(activity, onLoadUrl)
         }
