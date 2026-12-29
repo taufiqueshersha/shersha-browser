@@ -582,8 +582,8 @@ object ShershaAiAssistant {
             val hasAction = listOf("bana", "banak", "bnao", "create", "generate", "make", "design", "draw").any { qLow.contains(it) }
             if (qLow.startsWith("photo:") || qLow.startsWith("logo:") || (wantsVisual && hasAction)) {
                 val cleaned = userPrompt
-                    .replace(Regex("(?i)\b(banakar do|bana kar do|banake do|bana ke do|banao|bana do|bana|bnao|generate|create|make|design|kar do|photo:|logo:)\b"), " ")
-                    .replace(Regex("\s+"), " ")
+                    .replace(Regex("(?i)\\b(banakar do|bana kar do|banake do|bana ke do|banao|bana do|bana|bnao|generate|create|make|design|kar do|photo:|logo:)\\b"), " ")
+                    .replace(Regex("\\s+"), " ")
                     .trim()
                 generatePhoto(cleaned.ifBlank { userPrompt })
                 return
