@@ -281,44 +281,46 @@ object ShershaAiAssistant {
         if (!expr.matches(Regex("[0-9.+\\-*/()%]+")) || expr.length < 3) return null
         if (!expr.any { it in "+-*/%" }) return null
         return try {
-            var pos = 0
-            fun peek() = if (pos < expr.length) expr[pos] else '\u0000'
-            fun consume() = expr[pos++]
-            fun parseExpr(): Double {
-                var v = parseTerm()
-                while (true) {
-                    when (peek()) {
-                        '+' -> { consume(); v += parseTerm() }
-                        '-' -> { consume(); v -= parseTerm() }
-                        else -> return v
+            val parser = object {
+                var pos = 0
+                fun peek() = if (pos < expr.length) expr[pos] else '\u0000'
+                fun consume() = expr[pos++]
+                fun parseExpr(): Double {
+                    var v = parseTerm()
+                    while (true) {
+                        when (peek()) {
+                            '+' -> { consume(); v += parseTerm() }
+                            '-' -> { consume(); v -= parseTerm() }
+                            else -> return v
+                        }
                     }
                 }
-            }
-            fun parseTerm(): Double {
-                var v = parseFactor()
-                while (true) {
-                    when (peek()) {
-                        '*' -> { consume(); v *= parseFactor() }
-                        '/' -> { consume(); val d = parseFactor(); if (d == 0.0) throw ArithmeticException(); v /= d }
-                        '%' -> { consume(); v /= 100.0 }
-                        else -> return v
+                fun parseTerm(): Double {
+                    var v = parseFactor()
+                    while (true) {
+                        when (peek()) {
+                            '*' -> { consume(); v *= parseFactor() }
+                            '/' -> { consume(); val d = parseFactor(); if (d == 0.0) throw ArithmeticException(); v /= d }
+                            '%' -> { consume(); v /= 100.0 }
+                            else -> return v
+                        }
                     }
                 }
-            }
-            fun parseFactor(): Double {
-                if (peek() == '(') {
-                    consume()
-                    val v = parseExpr()
-                    if (peek() == ')') consume()
-                    return v
+                fun parseFactor(): Double {
+                    if (peek() == '(') {
+                        consume()
+                        val v = parseExpr()
+                        if (peek() == ')') consume()
+                        return v
+                    }
+                    if (peek() == '-') { consume(); return -parseFactor() }
+                    val start = pos
+                    while (peek().isDigit() || peek() == '.') consume()
+                    return expr.substring(start, pos).toDouble()
                 }
-                if (peek() == '-') { consume(); return -parseFactor() }
-                val start = pos
-                while (peek().isDigit() || peek() == '.') consume()
-                return expr.substring(start, pos).toDouble()
             }
-            val res = parseExpr()
-            if (pos != expr.length) null else res
+            val res = parser.parseExpr()
+            if (parser.pos != expr.length) null else res
         } catch (_: Exception) {
             null
         }
