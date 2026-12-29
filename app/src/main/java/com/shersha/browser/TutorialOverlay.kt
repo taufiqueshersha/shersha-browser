@@ -27,38 +27,80 @@ object TutorialOverlay {
     private val BROWSER_SLIDES = listOf(
         Slide(
             icon = "🦁",
-            badge = "WELCOME • BY MD TAUFIQUE",
-            title = "Shersha Browser",
-            body = "Fast, private, and powerful browsing built with built-in AdBlock, Shields, Private Tabs, and synced Ambition Themes across all 3 apps.",
-            highlight = "Tip: Tap '🎨 Theme' anytime to switch between 6 animated aurora themes."
+            badge = "WELCOME • SHERSHA SUITE v4.5",
+            title = "Shersha Browser Super App",
+            body = "Fast, private browsing with AdBlock, Shields, Gecko Engine, 32x Turbo Downloader, Shersha Player, Shersha Share, aur built-in Shersha AI — sab ek hi app mein.",
+            highlight = "Tip: Home screen '❓' button se yeh full guide kabhi bhi dubara dekhein."
+        ),
+        Slide(
+            icon = "🌌",
+            badge = "NEW • ZEN SPACE & THEME STUDIO",
+            title = "Glassmorphism & Zen Space",
+            body = "Shersha AI ya Power Suite mein '🌌 Zen Space' kholein — live Battery Saved, Scams Blocked widget, 2x2 AI Cards grid, aur expanding floating search bar ke saath. '🎨 Theme' se Glassmorphism, Blur (0–28dp), Wallpaper-Aware accents, Haptics & Breathing Glow toggle karein.",
+            highlight = "Auto mode aapke phone wallpaper aur Dark/Light mode se neon accents adapt karta hai."
+        ),
+        Slide(
+            icon = "🤖",
+            badge = "SHERSHA AI STUDIO",
+            title = "AI Chat, Image Gen & OCR",
+            body = "Chat box mein kuch bhi poochein ya 'create logo/photo...' likh kar AI image banayein (auto-watermark + 1-tap Save to Pictures/ShershaAI). '📄' se image/PDF se text padhein (ML Kit OCR) ya Image→PDF convert karein.",
+            highlight = "Mic button dabakar Hindi/Hinglish/English mein bolein — Auto-Speak ON/OFF supported."
+        ),
+        Slide(
+            icon = "🎙️",
+            badge = "VOICE NAVIGATOR & AUTOMATION",
+            title = "Hands-Free Browsing & Agent",
+            body = "Shersha AI ko bol kar control karein: 'Open YouTube', 'Summarize this page', 'Search Flipkart white sneakers', ya 'Compare tabs'. Guided Task Runner Flipkart, Amazon, Meesho, YouTube aur Wikipedia par safe search open karta hai.",
+            highlight = "Quick chips mein '🎭 Tone' se text ko Formal/Casual/Professional/Concise banayein."
+        ),
+        Slide(
+            icon = "📚",
+            badge = "KNOWLEDGE VAULT & SCHOLAR",
+            title = "Vault, Podcast & Study Mode",
+            body = "Kisi bhi AI answer par '🔖' daba kar Knowledge Vault ('📚') mein save karein. '🎓 Scholar' chip se study page ke Flashcards, Mind Map & Exam Points banayein. Podcast Mode (0.75x–2x speed) se articles suniye.",
+            highlight = "2+ tabs khule hon toh '🔎 Compare Tabs' se Cross-Tab Research summary payein."
+        ),
+        Slide(
+            icon = "🛡️",
+            badge = "SECURITY & FOCUS",
+            title = "Shersha Guard & Zen Focus",
+            body = "Har website par real-time Phishing, Scam APK, fake lottery aur risky short-link scanning chalta hai — high-risk site par red alert popup aata hai. 'Zen Focus' social/distracting sites ko kaam ke waqt pause karta hai.",
+            highlight = "Power Suite mein Custom DoH DNS (Cloudflare / Quad9 / AdGuard / Custom URL) set karein."
+        ),
+        Slide(
+            icon = "🪙",
+            badge = "PAY, CLIPBOARD & CONTINUUM",
+            title = "Smart Utilities Suite",
+            body = "'Pay & Bills' checkout par gateway check aur bill reminders deta hai. 'Smart Clipboard AI' copied addresses/links categorize karta hai (passwords/OTPs/cards ko skip karke). 'Continuum' se 1-tap QR code handoff karein.",
+            highlight = "Power Suite ya Shersha AI quick chips se turant access karein."
+        ),
+        Slide(
+            icon = "🧠",
+            badge = "SCI-FI LOCAL AI",
+            title = "Neural Memory, Fin-Bot & Vision",
+            body = "'🧠 Memory' se web history ko 'today', 'last week' ya keywords se semantic search karein. '📊 Fin-Bot' aapka 100% local monthly budget & neon expense chart track karta hai. '👁 Vision' image/page text OCR + translate karta hai.",
+            highlight = "Budget aur Memory data sirf aapke device par locally store hota hai."
+        ),
+        Slide(
+            icon = "📝",
+            badge = "AUTO-FILL & VAULT",
+            title = "Auto-Form, CV & Passwords",
+            body = "'📝 Fill Form' mein apni details (name, email, address, skills) save karke job/gov forms 1-tap mein bharein. '🔐 Password Vault' logins locally save aur auto-fill karta hai.",
+            highlight = "Smart Tab Organizer ek tap mein tabs ko category ke hisaab se group karta hai."
+        ),
+        Slide(
+            icon = "🔋",
+            badge = "PERFORMANCE & PROFILES",
+            title = "Eco-Mode & Multi-Persona",
+            body = "'🔋 Eco-Mode' live RAM stats dikhata hai aur background tabs freeze karke battery/RAM bachata hai. '👥 Profile' se Personal, Work/Study (auto Zen Focus), aur Private/Isolated tab mode mein switch karein.",
+            highlight = "Frozen tabs & blocked scams ka live count Zen Space Dashboard par dikhta hai."
         ),
         Slide(
             icon = "⚡",
-            badge = "32x TURBO DOWNLOADER",
-            title = "Play Store-Speed Downloads",
-            body = "Every file over 256 KB automatically uses parallel segmented downloading (4x / 16x / 32x Turbo) with 64-connection pooling, pause/resume, and auto-retry.",
-            highlight = "Works for APKs, PDFs, ZIPs, videos, and large documents."
-        ),
-        Slide(
-            icon = "📄",
-            badge = "HD PDF + OCR COPY",
-            title = "Crisp PDF Viewer & Text Copy",
-            body = "Open any PDF from WhatsApp or storage in sharp high-DPI quality. Long-press directly on any word to select & copy, or tap '📝 Select Text' / '📋 Copy' above any page.",
-            highlight = "PDFs always open in a clean front tab — never stuck behind portals."
-        ),
-        Slide(
-            icon = "🔓",
-            badge = "SMART PORTAL TOOLS",
-            title = "Right-Click Unlock & Gecko",
-            body = "Automatically unlocks disabled right-click and hold-to-copy on locked websites. Switch to built-in Firefox Gecko engine anytime for complex portals.",
-            highlight = "Also includes AI Captcha Auto-Fill and full scrollable History."
-        ),
-        Slide(
-            icon = "🛡",
-            badge = "3-IN-1 SUITE",
-            title = "Browser + Player + Share",
-            body = "Your install includes Shersha Browser, Shersha Player (with Private PIN Vault), and Shersha Share (32x Turbo offline transfer) — all built by MD TAUFIQUE.",
-            highlight = "You can replay this guide anytime from the Home Screen '❓' button."
+            badge = "CORE BROWSER POWER",
+            title = "32x Turbo, PDF & 3-in-1 Suite",
+            body = "256KB+ files par 32x segmented downloader, crisp HD PDF viewer with long-press OCR copy, right-click unlock, Firefox Gecko engine fallback, Shersha Player (PIN Vault), aur Shersha Share (offline turbo transfer).",
+            highlight = "Questions or support: taufiqueshersha@gmail.com"
         )
     )
 
