@@ -1272,6 +1272,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 view?.evaluateJavascript(AUTO_CAPTCHA_JS, null)
                 ShershaPowerSuite.onPageFinishedAutofill(this@MainActivity, view, url)
+                ShershaGuardAndZen.onPageLoadCheck(this@MainActivity, view, url)
                 if (currentTab() == tab) updateVideoButtonUi()
             }
         }

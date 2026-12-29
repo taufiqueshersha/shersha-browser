@@ -302,6 +302,12 @@ object ShershaPowerSuite {
         addTile("🔐 Password Vault & Auto-Login", "$savedCount saved logins • Auto-save & auto-fill on websites", "#38BDF8") {
             showPasswordManager(activity, currentUrl, onEvalJs)
         }
+        addTile("🛡️ Shersha Guard (Security Scan)", "Real-time phishing & risky link scanner on active site", "#FB7185") {
+            ShershaGuardAndZen.showSecurityScanDialog(activity, currentUrl)
+        }
+        addTile("🎯 Shersha Zen (Focus Mode)", if (ShershaGuardAndZen.isFocusModeActive(activity)) "Status: ON • Distracting sites limited" else "Status: OFF • Tap to enable distraction shield", "#34D399") {
+            ShershaGuardAndZen.showZenControlDialog(activity)
+        }
         addTile("🛡️ Custom DNS (DoH)", "Active: ${getActiveDnsLabel(activity)} • Presets + Custom URL", "#FBBF24") {
             showDnsDialog(activity)
         }

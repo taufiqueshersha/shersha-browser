@@ -1160,7 +1160,45 @@ object ShershaAiAssistant {
         }
 
         fun sendPrompt(userPrompt: String) {
-            val qLow = userPrompt.lowercase()
+            val qLow = userPrompt.lowercase().trim()
+
+            // #4 Voice-to-Action Command Automation
+            val liveUrlNow = try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }
+            if (listOf("group tabs", "organize tabs", "tab organize", "sort tabs").any { qLow.contains(it) }) {
+                if (onSmartGroupTabs != null) { stopSpeaking(); dialog.dismiss(); onSmartGroupTabs(); return }
+            }
+            if (listOf("open vault", "knowledge vault", "show vault", "my notes").any { qLow.contains(it) }) {
+                val t = try { webView?.title ?: "" } catch (_: Exception) { "" }
+                ShershaKnowledgeVault.show(activity, t, liveUrlNow, { u -> stopSpeaking(); dialog.dismiss(); onLoadUrl(u) }, { p -> sendPrompt(p) })
+                return
+            }
+            if (listOf("focus mode on", "zen mode on", "start focus", "enable focus").any { qLow.contains(it) }) {
+                ShershaGuardAndZen.setFocusMode(activity, true)
+                pushMessage("model", "🎯 Shersha Zen Focus Mode ON! Distracting sites ab limit rahenge.")
+                return
+            }
+            if (listOf("focus mode off", "zen mode off", "stop focus", "disable focus").any { qLow.contains(it) }) {
+                ShershaGuardAndZen.setFocusMode(activity, false)
+                pushMessage("model", "🎯 Shersha Zen Focus Mode OFF.")
+                return
+            }
+            if (listOf("scan site", "security check", "shersha guard", "check safe", "is this safe").any { qLow.contains(it) }) {
+                ShershaGuardAndZen.showSecurityScanDialog(activity, liveUrlNow)
+                return
+            }
+            if (listOf("podcast mode", "read aloud", "padh kar sunao", "article sunao").any { qLow.contains(it) }) {
+                extractPageText { title, body ->
+                    if (body.isBlank()) {
+                        pushMessage("model", "Pehle koi article ya webpage kholein, phir Podcast Mode bolein!")
+                    } else {
+                        lastPodcastText = "${title.ifBlank { "Article" }}. $body"
+                        podcastTitleTv.text = "🎧 Playing: ${title.ifBlank { "Active Page" }.take(34)}"
+                        podcastBar.visibility = View.VISIBLE
+                        speakText(activity, lastPodcastText, podcastSpeed)
+                    }
+                }
+                return
+            }
 
             // Real Image -> PDF Conversion
             val isAttachedImage = attachedUri != null && (
@@ -1331,6 +1369,31 @@ object ShershaAiAssistant {
             }
         }
         // #5 Built-in Smart Grammar Fixer & Translator
+        // #1 Shersha Guard & #3 Shersha Zen quick chips
+        addChip("🛡️ Guard") {
+            val u = try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }
+            ShershaGuardAndZen.showSecurityScanDialog(activity, u)
+        }
+        addChip("🎯 Zen") {
+            ShershaGuardAndZen.showZenControlDialog(activity)
+        }
+        // #2 Tone Changer (Style Editor)
+        addChip("🎭 Tone") {
+            val typed = promptInputRef?.text?.toString()?.trim().orEmpty()
+            val targetText = typed.ifBlank { messages.lastOrNull { it.role == "user" }?.text.orEmpty() }
+            if (targetText.isBlank()) {
+                Toast.makeText(activity, "Type or paste a message in box first", Toast.LENGTH_SHORT).show()
+            } else {
+                val tones = arrayOf("Formal", "Casual", "Professional", "Concise (Short)")
+                androidx.appcompat.app.AlertDialog.Builder(activity)
+                    .setTitle("🎭 Rewrite Tone")
+                    .setItems(tones) { _, idx ->
+                        promptInputRef?.setText("")
+                        sendPrompt("Rewrite the following message in a ${tones[idx]} tone (keep the same language):\n\n$targetText")
+                    }
+                    .show()
+            }
+        }
         addChip("✍ Fix Grammar") {
             val typed = promptInputRef?.text?.toString()?.trim().orEmpty()
             if (typed.isEmpty()) {
