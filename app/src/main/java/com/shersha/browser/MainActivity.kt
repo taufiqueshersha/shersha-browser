@@ -215,6 +215,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun freezeBackgroundTabs(): Int {
+        var count = 0
+        tabs.forEachIndexed { idx, t ->
+            if (idx != currentTabIndex) {
+                try {
+                    t.webView.onPause()
+                    count++
+                } catch (_: Exception) {}
+            }
+        }
+        return count
+    }
+
+    private fun openEcoModeDialog() {
+        ShershaFinalTouch.showEcoModeDialog(this, tabs.size) { freezeBackgroundTabs() }
+    }
+
+    private fun openPersonaDialog() {
+        ShershaFinalTouch.showPersonaDialog(this) { createNewTab(isPrivate = true) }
+    }
+
     private fun openSmartTabOrganizer() {
         val entries = tabs.mapIndexed { idx, t ->
             ShershaTabOrganizer.TabEntry(
@@ -429,7 +450,9 @@ class MainActivity : AppCompatActivity() {
                                 .mapIndexed { i, t -> "${i + 1}. ${t.title.ifBlank { "Untitled" }} — ${t.url}" }
                                 .joinToString("\n")
                         },
-                        onBrowserCommand = { cmd -> handleVoiceBrowserCommand(cmd) }
+                        onBrowserCommand = { cmd -> handleVoiceBrowserCommand(cmd) },
+                        onEcoMode = { openEcoModeDialog() },
+                        onSwitchPersona = { openPersonaDialog() }
                     )
                 }
             }
@@ -4550,7 +4573,9 @@ class MainActivity : AppCompatActivity() {
                                 .mapIndexed { i, t -> "${i + 1}. ${t.title.ifBlank { "Untitled" }} — ${t.url}" }
                                 .joinToString("\n")
                         },
-                        onBrowserCommand = { cmd -> handleVoiceBrowserCommand(cmd) }
+                        onBrowserCommand = { cmd -> handleVoiceBrowserCommand(cmd) },
+                        onEcoMode = { openEcoModeDialog() },
+                        onSwitchPersona = { openPersonaDialog() }
                     )
                 }
             }

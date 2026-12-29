@@ -624,7 +624,9 @@ object ShershaAiAssistant {
         onRequestVoiceInput: (() -> Unit)? = null,
         onSmartGroupTabs: (() -> Unit)? = null,
         onCollectTabsSummary: (() -> String)? = null,
-        onBrowserCommand: ((String) -> Boolean)? = null
+        onBrowserCommand: ((String) -> Boolean)? = null,
+        onEcoMode: (() -> Unit)? = null,
+        onSwitchPersona: (() -> Unit)? = null
     ) {
         val prefs = activity.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         var autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, false)
@@ -1177,6 +1179,15 @@ object ShershaAiAssistant {
                 ShershaAutoFormFiller.showDialog(activity, webView)
                 return
             }
+            // v4.3.0 Guided AI Task Runner (Flipkart / Amazon / Meesho / YouTube / Wikipedia)
+            val agentTask = ShershaFinalTouch.parseAgentTask(userPrompt)
+            if (agentTask != null) {
+                pushMessage("model", "🤖 Task Runner → ${agentTask.siteLabel}\n${agentTask.note}")
+                stopSpeaking()
+                dialog.dismiss()
+                onLoadUrl(agentTask.url)
+                return
+            }
             if (onBrowserCommand != null && onBrowserCommand(userPrompt)) {
                 pushMessage("model", "🎙️ Done: $userPrompt")
                 stopSpeaking()
@@ -1392,6 +1403,14 @@ object ShershaAiAssistant {
         // #1 Shersha Guard & #3 Shersha Zen quick chips
         // v4.0.0 Ultimate Suite Chips: Scholar, Clipboard, Continuum QR Handoff, Pay & Bills
         // v4.1.0 Sci-Fi Suite Chips: Neural Memory, Smart Fin-Bot, Vision OCR Translate
+        addChip("🔋 Eco") {
+            if (onEcoMode != null) { stopSpeaking(); dialog.dismiss(); onEcoMode() }
+            else ShershaFinalTouch.showEcoModeDialog(activity, 1) { 0 }
+        }
+        addChip("👥 Profile") {
+            if (onSwitchPersona != null) { stopSpeaking(); dialog.dismiss(); onSwitchPersona() }
+            else ShershaFinalTouch.showPersonaDialog(activity) {}
+        }
         addChip("📝 Fill Form") {
             ShershaAutoFormFiller.showDialog(activity, webView)
         }

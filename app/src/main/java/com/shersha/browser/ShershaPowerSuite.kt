@@ -230,7 +230,9 @@ object ShershaPowerSuite {
         activity: Activity,
         currentUrl: String,
         onLoadUrl: (String) -> Unit,
-        onEvalJs: (String) -> Unit
+        onEvalJs: (String) -> Unit,
+        onEcoMode: (() -> Unit)? = null,
+        onSwitchPersona: (() -> Unit)? = null
     ) {
         val theme = AmbitionTheme.getCurrent(activity)
         val dp = activity.resources.displayMetrics.density
@@ -301,6 +303,12 @@ object ShershaPowerSuite {
         val savedCount = loadPasswordArray(activity).length()
         addTile("🔐 Password Vault & Auto-Login", "$savedCount saved logins • Auto-save & auto-fill on websites", "#38BDF8") {
             showPasswordManager(activity, currentUrl, onEvalJs)
+        }
+        addTile("🔋 Battery & RAM Optimizer (Eco-Mode)", "Freeze background tabs & boost device RAM/battery", "#34D399") {
+            if (onEcoMode != null) onEcoMode() else ShershaFinalTouch.showEcoModeDialog(activity, 1) { 0 }
+        }
+        addTile("👥 Multi-Persona Profiles", "Active: ${ShershaFinalTouch.getPersonaLabel(activity)} • Personal / Work / Private", "#A855F7") {
+            if (onSwitchPersona != null) onSwitchPersona() else ShershaFinalTouch.showPersonaDialog(activity) {}
         }
         addTile("📝 Auto-Form & CV Filler", "Save personal/CV profile & 1-tap auto-fill forms", "#38BDF8") {
             ShershaAutoFormFiller.showDialog(activity, null)
