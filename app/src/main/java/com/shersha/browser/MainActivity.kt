@@ -710,6 +710,7 @@ class MainActivity : AppCompatActivity() {
 
         applyWebViewModeSettings(wv, isPrivate)
         wv.addJavascriptInterface(ShershaVideoBridge(tab), "ShershaVideoBridge")
+        ShershaPowerSuite.attachVaultBridge(wv, this)
 
         wv.setOnLongClickListener {
             val curUrl = wv.url ?: ""
@@ -1198,6 +1199,7 @@ class MainActivity : AppCompatActivity() {
                     view?.evaluateJavascript(VideoDetector.VIDEO_SCAN_JS, null)
                 }
                 view?.evaluateJavascript(AUTO_CAPTCHA_JS, null)
+                ShershaPowerSuite.onPageFinishedAutofill(this@MainActivity, view, url)
                 if (currentTab() == tab) updateVideoButtonUi()
             }
         }
@@ -4621,6 +4623,14 @@ class MainActivity : AppCompatActivity() {
         val dialog = BottomSheetDialog(this)
         val view = LayoutInflater.from(this).inflate(R.layout.bottom_sheet_menu, null)
         dialog.setContentView(view)
+        dialog.setOnShowListener {
+            val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            if (sheet != null) {
+                val beh = com.google.android.material.bottomsheet.BottomSheetBehavior.from(sheet)
+                beh.skipCollapsed = true
+                beh.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+            }
+        }
 
         view.findViewById<View>(R.id.menuQuickBookmark).setOnClickListener {
             dialog.dismiss()

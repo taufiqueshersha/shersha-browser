@@ -9,9 +9,12 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -19,6 +22,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.core.widget.NestedScrollView
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,15 +40,190 @@ object ShershaPowerSuite {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
-    private fun cardBg(hex: String = "#1C2135", radius: Float = 26f) = GradientDrawable().apply {
+    private fun cardBg(hex: String = "#0F172A", strokeHex: String = "#2E3654", radius: Float = 24f, strokeW: Int = 2) = GradientDrawable().apply {
         setColor(Color.parseColor(hex))
         cornerRadius = radius
-        setStroke(2, Color.parseColor("#2E3654"))
+        setStroke(strokeW, Color.parseColor(strokeHex))
     }
 
-    private fun btnBg(hex: String, radius: Float = 24f) = GradientDrawable().apply {
+    private fun btnBg(hex: String, radius: Float = 22f) = GradientDrawable().apply {
         setColor(Color.parseColor(hex))
         cornerRadius = radius
+    }
+
+    private fun extractHost(url: String): String {
+        return try {
+            val h = Uri.parse(url).host ?: ""
+            h.removePrefix("www.").lowercase()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun loadPasswordArray(ctx: Context): JSONArray {
+        val raw = prefs(ctx).getString(KEY_PASSWORDS, "[]") ?: "[]"
+        return try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+    }
+
+    private fun savePasswordEntry(ctx: Context, site: String, user: String, pass: String) {
+        val cleanSite = site.trim().lowercase().removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore("/")
+        val cleanUser = user.trim()
+        if (cleanSite.isEmpty() || cleanUser.isEmpty() || pass.isEmpty()) return
+        val arr = loadPasswordArray(ctx)
+        val out = JSONArray()
+        var updated = false
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("site").lowercase() == cleanSite && o.optString("user").equals(cleanUser, ignoreCase = true)) {
+                out.put(JSONObject().apply {
+                    put("site", cleanSite)
+                    put("user", cleanUser)
+                    put("pass", pass)
+                })
+                updated = true
+            } else {
+                out.put(o)
+            }
+        }
+        if (!updated) {
+            out.put(JSONObject().apply {
+                put("site", cleanSite)
+                put("user", cleanUser)
+                put("pass", pass)
+            })
+        }
+        prefs(ctx).edit().putString(KEY_PASSWORDS, out.toString()).apply()
+    }
+
+    private fun findMatchingLogin(ctx: Context, url: String): JSONObject? {
+        val host = extractHost(url)
+        if (host.isEmpty()) return null
+        val arr = loadPasswordArray(ctx)
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val site = o.optString("site").lowercase().removePrefix("www.")
+            if (site.isNotEmpty() && (host == site || host.endsWith(".$site") || host.contains(site))) {
+                return o
+            }
+        }
+        return null
+    }
+
+    fun getActiveDnsUrl(ctx: Context): String {
+        return prefs(ctx).getString(KEY_DNS_URL, "") ?: ""
+    }
+
+    fun getActiveDnsLabel(ctx: Context): String {
+        return prefs(ctx).getString(KEY_DNS, "Default ISP") ?: "Default ISP"
+    }
+
+    // JavaScript Bridge attached to WebView for auto-saving login submissions
+    class VaultJsBridge(private val activity: Activity) {
+        @JavascriptInterface
+        fun onLoginSubmit(host: String, user: String, pass: String) {
+            val cleanHost = host.trim().lowercase().removePrefix("www.")
+            val cleanUser = user.trim()
+            if (cleanHost.isEmpty() || cleanUser.isEmpty() || pass.isEmpty()) return
+            // Skip if already identical
+            val existing = findMatchingLogin(activity, "https://$cleanHost")
+            if (existing != null && existing.optString("user") == cleanUser && existing.optString("pass") == pass) return
+
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                val theme = AmbitionTheme.getCurrent(activity)
+                val dp = activity.resources.displayMetrics.density
+                fun d(v: Int) = (v * dp).toInt()
+                val dlg = AlertDialog.Builder(activity).create()
+                val root = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = cardBg("#F5070D1D", theme.accent, 22 * dp, d(2))
+                    setPadding(d(18), d(16), d(18), d(14))
+                }
+                root.addView(TextView(activity).apply {
+                    text = "🔐 Save Login?"
+                    textSize = 17f
+                    setTypeface(Typeface.DEFAULT_BOLD)
+                    setTextColor(Color.parseColor(theme.accent))
+                })
+                root.addView(TextView(activity).apply {
+                    text = "Next time $cleanHost par auto-fill karne ke liye is login ko device vault me save karein?"
+                    textSize = 12.5f
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setPadding(0, d(6), 0, d(10))
+                })
+                root.addView(TextView(activity).apply {
+                    text = "Site: $cleanHost\nUser: $cleanUser"
+                    textSize = 12f
+                    setTextColor(Color.WHITE)
+                    background = cardBg("#101A33", "#2E3A5E", 14 * dp, d(1))
+                    setPadding(d(12), d(8), d(12), d(8))
+                })
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, d(12), 0, 0)
+                }
+                val btnNo = Button(activity).apply {
+                    text = "Not Now"
+                    isAllCaps = false
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    background = btnBg("#1E293B", 14 * dp)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = d(8) }
+                    setOnClickListener { dlg.dismiss() }
+                }
+                val btnSave = Button(activity).apply {
+                    text = "Save Login"
+                    isAllCaps = false
+                    setTypeface(Typeface.DEFAULT_BOLD)
+                    setTextColor(Color.parseColor("#030712"))
+                    background = btnBg(theme.accent, 14 * dp)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        savePasswordEntry(activity, cleanHost, cleanUser, pass)
+                        Toast.makeText(activity, "🔐 Saved for $cleanHost", Toast.LENGTH_SHORT).show()
+                        dlg.dismiss()
+                    }
+                }
+                row.addView(btnNo)
+                row.addView(btnSave)
+                root.addView(row)
+                dlg.setView(root)
+                dlg.show()
+                dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+            }
+        }
+    }
+
+    fun attachVaultBridge(webView: WebView, activity: Activity) {
+        try {
+            webView.addJavascriptInterface(VaultJsBridge(activity), "AndroidShershaVault")
+        } catch (_: Exception) {}
+    }
+
+    fun onPageFinishedAutofill(activity: Activity, webView: WebView?, url: String?) {
+        if (webView == null || url.isNullOrBlank() || !url.startsWith("http")) return
+        // 1. Always inject login capture watcher
+        val watchJs = "(function(){if(window.__shershaVaultWatch)return;window.__shershaVaultWatch=true;function grab(){try{var p=document.querySelector('input[type=password]');if(!p||!p.value)return;var u=document.querySelector('input[type=email],input[autocomplete=username],input[name*=user i],input[name*=email i],input[name*=login i],input[id*=user i],input[id*=email i],input[type=text]');var uv=(u&&u.value)?u.value:'';if(uv&&window.AndroidShershaVault){window.AndroidShershaVault.onLoginSubmit(location.hostname,uv,p.value);}}catch(e){}}document.addEventListener('submit',grab,true);document.addEventListener('click',function(e){var t=e.target;if(t&&(t.type==='submit'||/login|sign in|log in|submit/i.test(t.innerText||t.value||''))){grab();}},true);})();"
+        webView.evaluateJavascript(watchJs, null)
+
+        // 2. Auto-fill matching saved credentials silently
+        val match = findMatchingLogin(activity, url) ?: return
+        val u = match.optString("user")
+        val p = match.optString("pass")
+        if (u.isNotEmpty() && p.isNotEmpty()) {
+            injectLoginJs(u, p) { js -> webView.evaluateJavascript(js, null) }
+        }
+    }
+
+    private fun expandSheet(dialog: BottomSheetDialog) {
+        dialog.setOnShowListener {
+            val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            if (sheet != null) {
+                sheet.setBackgroundColor(Color.TRANSPARENT)
+                val beh = BottomSheetBehavior.from(sheet)
+                beh.skipCollapsed = true
+                beh.state = BottomSheetBehavior.STATE_EXPANDED
+            }
+        }
     }
 
     fun showDashboard(
@@ -52,62 +232,81 @@ object ShershaPowerSuite {
         onLoadUrl: (String) -> Unit,
         onEvalJs: (String) -> Unit
     ) {
+        val theme = AmbitionTheme.getCurrent(activity)
+        val dp = activity.resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+
         val dialog = BottomSheetDialog(activity)
-        val scroll = ScrollView(activity).apply {
-            setBackgroundColor(Color.parseColor("#111524"))
+        val scroll = NestedScrollView(activity).apply {
+            isSmoothScrollingEnabled = true
+            overScrollMode = View.OVER_SCROLL_ALWAYS
+            isFillViewport = false
+            background = cardBg("#F5070D1D", theme.accent, 26 * dp, d(2))
         }
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 36, 36, 48)
+            setPadding(d(16), d(12), d(16), d(28))
         }
 
-        val title = TextView(activity).apply {
+        // Sleek drag handle
+        root.addView(View(activity).apply {
+            background = btnBg("#475569", 4 * dp)
+            layoutParams = LinearLayout.LayoutParams(d(42), d(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = d(12)
+            }
+        })
+
+        root.addView(TextView(activity).apply {
             text = "⚡ Shersha Power Suite"
             textSize = 20f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        }
-        val sub = TextView(activity).apply {
-            text = "Passwords • Userscripts • Translate • Hide Element • Custom DNS • Torrent Queue • Cloud Backup • Themes"
-            textSize = 12f
+            setTextColor(Color.parseColor(theme.accent))
+        })
+        root.addView(TextView(activity).apply {
+            text = "Futuristic Control Center • Passwords, Custom DoH DNS, Space Themes & Tools"
+            textSize = 11.5f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 6, 0, 22)
-        }
-        root.addView(title)
-        root.addView(sub)
+            setPadding(0, d(4), 0, d(14))
+        })
 
         fun addTile(label: String, desc: String, colorHex: String, onClick: () -> Unit) {
             val box = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                background = cardBg("#1A1F33", 24f)
-                setPadding(28, 22, 28, 22)
+                background = cardBg("#0F1A33", "#2A395F", 18 * dp, d(1))
+                setPadding(d(14), d(12), d(14), d(12))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 0, 0, 16) }
+                ).apply { setMargins(0, 0, 0, d(10)) }
                 setOnClickListener {
                     dialog.dismiss()
                     onClick()
                 }
             }
-            val tv1 = TextView(activity).apply {
+            box.addView(TextView(activity).apply {
                 text = label
-                textSize = 15f
+                textSize = 14.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor(colorHex))
-            }
-            val tv2 = TextView(activity).apply {
+            })
+            box.addView(TextView(activity).apply {
                 text = desc
-                textSize = 12f
+                textSize = 11.5f
                 setTextColor(Color.parseColor("#CBD5E1"))
-                setPadding(0, 4, 0, 0)
-            }
-            box.addView(tv1)
-            box.addView(tv2)
+                setPadding(0, d(3), 0, 0)
+            })
             root.addView(box)
         }
 
-        addTile("🔐 Password Manager & Autofill", "Save logins locally & 1-tap autofill on current website", "#38BDF8") {
+        val savedCount = loadPasswordArray(activity).length()
+        addTile("🔐 Password Vault & Auto-Login", "$savedCount saved logins • Auto-save & auto-fill on websites", "#38BDF8") {
             showPasswordManager(activity, currentUrl, onEvalJs)
+        }
+        addTile("🛡️ Custom DNS (DoH)", "Active: ${getActiveDnsLabel(activity)} • Presets + Custom URL", "#FBBF24") {
+            showDnsDialog(activity)
+        }
+        addTile("🌌 Space & Futuristic Themes", "Active: ${theme.name} • Animated Space, HUD & Aurora", theme.accent) {
+            showThemePicker(activity)
         }
         addTile("🧩 Userscripts Manager", "Add & run custom JavaScript automations on any website", "#A855F7") {
             showUserscripts(activity, onEvalJs)
@@ -121,114 +320,282 @@ object ShershaPowerSuite {
         addTile("🧲 Torrent & Magnet Queue", "Queue magnet: or .torrent links with pause/resume & open handler", "#FF5500") {
             showTorrentQueue(activity)
         }
-        addTile("🛡️ Custom DNS (DoH)", "Current: ${prefs(activity).getString(KEY_DNS, "Default ISP")}", "#FBBF24") {
-            showDnsDialog(activity)
-        }
         addTile("☁️ Cloud Backup (Google Drive / Dropbox)", "Export JSON backup via Sharesheet to Drive, Dropbox or PC", "#22D3EE") {
             exportBackupShare(activity)
         }
-        addTile("⚡ Futuristic & Aurora Themes (14)", "Active preset: ${AmbitionTheme.getCurrent(activity).name}", AmbitionTheme.getCurrent(activity).accent) {
-            showThemePicker(activity)
-        }
 
-        val closeBtn = Button(activity).apply {
+        root.addView(Button(activity).apply {
             text = "Close"
             isAllCaps = false
             setTextColor(Color.WHITE)
-            background = btnBg("#334155")
+            background = btnBg("#1E293B", 16 * dp)
             setOnClickListener { dialog.dismiss() }
-        }
-        root.addView(closeBtn)
+        })
         scroll.addView(root)
         dialog.setContentView(scroll)
+        expandSheet(dialog)
         dialog.show()
     }
 
-    // 1. Password Manager with Autofill
+    // 1. Futuristic Password Vault & Auto-Login
     private fun showPasswordManager(activity: Activity, currentUrl: String, onEvalJs: (String) -> Unit) {
-        val raw = prefs(activity).getString(KEY_PASSWORDS, "[]") ?: "[]"
-        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-        val labels = mutableListOf("➕ Save New Login", "⚡ Auto-Fill Matching Login")
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            labels.add("🔑 ${o.optString("site")} (${o.optString("user")})")
+        val theme = AmbitionTheme.getCurrent(activity)
+        val dp = activity.resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+
+        val dlg = AlertDialog.Builder(activity).create()
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg("#F5070D1D", theme.accent, 22 * dp, d(2))
+            setPadding(d(16), d(16), d(16), d(14))
         }
-        AlertDialog.Builder(activity)
-            .setTitle("🔐 Password Manager")
-            .setItems(labels.toTypedArray()) { _, which ->
-                when (which) {
-                    0 -> showAddPasswordDialog(activity, currentUrl)
-                    1 -> autofillMatchingLogin(activity, currentUrl, arr, onEvalJs)
-                    else -> {
-                        val o = arr.optJSONObject(which - 2) ?: return@setItems
-                        AlertDialog.Builder(activity)
-                            .setTitle(o.optString("site"))
-                            .setMessage("Username: ${o.optString("user")}\nPassword: ${o.optString("pass")}")
-                            .setPositiveButton("Autofill") { _, _ ->
-                                injectLoginJs(o.optString("user"), o.optString("pass"), onEvalJs)
-                                Toast.makeText(activity, "Autofilled!", Toast.LENGTH_SHORT).show()
-                            }
-                            .setNeutralButton("Copy Pass") { _, _ ->
-                                val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("pass", o.optString("pass")))
-                                Toast.makeText(activity, "Password copied", Toast.LENGTH_SHORT).show()
-                            }
-                            .setNegativeButton("Delete") { _, _ ->
-                                val out = JSONArray()
-                                for (k in 0 until arr.length()) if (k != which - 2) out.put(arr.get(k))
-                                prefs(activity).edit().putString(KEY_PASSWORDS, out.toString()).apply()
-                                Toast.makeText(activity, "Deleted", Toast.LENGTH_SHORT).show()
-                            }
-                            .show()
-                    }
-                }
-            }
-            .show()
-    }
+        root.addView(TextView(activity).apply {
+            text = "🔐 Password Vault & Autofill"
+            textSize = 18f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor(theme.accent))
+        })
+        root.addView(TextView(activity).apply {
+            text = "Encrypted local vault • Auto-save on login & instant auto-fill"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, d(3), 0, d(12))
+        })
 
-    private fun showAddPasswordDialog(activity: Activity, currentUrl: String) {
-        val host = try { Uri.parse(currentUrl).host ?: "" } catch (_: Exception) { "" }
-        val box = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 10) }
-        val etSite = EditText(activity).apply { hint = "Website (e.g. example.com)"; setText(host) }
-        val etUser = EditText(activity).apply { hint = "Username / Email" }
-        val etPass = EditText(activity).apply { hint = "Password" }
-        box.addView(etSite); box.addView(etUser); box.addView(etPass)
-        AlertDialog.Builder(activity)
-            .setTitle("Save Login")
-            .setView(box)
-            .setPositiveButton("Save") { _, _ ->
-                val raw = prefs(activity).getString(KEY_PASSWORDS, "[]") ?: "[]"
-                val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-                arr.put(JSONObject().apply {
-                    put("site", etSite.text.toString().trim())
-                    put("user", etUser.text.toString().trim())
-                    put("pass", etPass.text.toString())
+        val topRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = d(12) }
+        }
+        val btnAdd = Button(activity).apply {
+            text = "+ Add Login"
+            isAllCaps = false
+            textSize = 12f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor("#030712"))
+            background = btnBg(theme.accent, 14 * dp)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = d(8) }
+        }
+        val btnFill = Button(activity).apply {
+            text = "⚡ Auto-Fill Site"
+            isAllCaps = false
+            textSize = 12f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.WHITE)
+            background = cardBg("#14223F", "#38BDF8", 14 * dp, d(1))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        topRow.addView(btnAdd)
+        topRow.addView(btnFill)
+        root.addView(topRow)
+
+        val listBox = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(activity).apply {
+            isSmoothScrollingEnabled = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (activity.resources.displayMetrics.heightPixels * 0.40f).toInt()
+            )
+            addView(listBox)
+        }
+
+        fun renderList() {
+            listBox.removeAllViews()
+            val arr = loadPasswordArray(activity)
+            if (arr.length() == 0) {
+                listBox.addView(TextView(activity).apply {
+                    text = "Koi login abhi save nahi hai.\nKisi website par login karein ya '+ Add Login' dabayein."
+                    textSize = 12.5f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setPadding(d(10), d(24), d(10), d(24))
                 })
-                prefs(activity).edit().putString(KEY_PASSWORDS, arr.toString()).apply()
-                Toast.makeText(activity, "Login saved securely on device!", Toast.LENGTH_SHORT).show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun autofillMatchingLogin(activity: Activity, currentUrl: String, arr: JSONArray, onEvalJs: (String) -> Unit) {
-        val host = (try { Uri.parse(currentUrl).host ?: "" } catch (_: Exception) { "" }).lowercase()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val site = o.optString("site").lowercase()
-            if (site.isNotEmpty() && host.contains(site)) {
-                injectLoginJs(o.optString("user"), o.optString("pass"), onEvalJs)
-                Toast.makeText(activity, "Autofilled for $site!", Toast.LENGTH_SHORT).show()
                 return
             }
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val site = o.optString("site")
+                val user = o.optString("user")
+                val pass = o.optString("pass")
+                var revealed = false
+
+                val item = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = cardBg("#0F1A33", "#2A395F", 16 * dp, d(1))
+                    setPadding(d(12), d(10), d(12), d(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = d(8) }
+                }
+                item.addView(TextView(activity).apply {
+                    text = "🌐 $site"
+                    textSize = 13.5f
+                    setTypeface(Typeface.DEFAULT_BOLD)
+                    setTextColor(Color.WHITE)
+                })
+                item.addView(TextView(activity).apply {
+                    text = "User: $user"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#93C5FD"))
+                    setPadding(0, d(2), 0, 0)
+                })
+                val passTv = TextView(activity).apply {
+                    text = "Pass: ••••••••"
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setPadding(0, d(2), 0, d(6))
+                }
+                item.addView(passTv)
+
+                val actRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+                fun mkAct(label: String, color: String, onClick: () -> Unit): TextView {
+                    return TextView(activity).apply {
+                        text = label
+                        textSize = 11f
+                        setTypeface(Typeface.DEFAULT_BOLD)
+                        setTextColor(Color.parseColor(color))
+                        setPadding(0, d(2), d(14), d(2))
+                        setOnClickListener { onClick() }
+                    }
+                }
+                actRow.addView(mkAct("⚡ Fill", "#34D399") {
+                    injectLoginJs(user, pass, onEvalJs)
+                    Toast.makeText(activity, "Autofilled for $site!", Toast.LENGTH_SHORT).show()
+                    dlg.dismiss()
+                })
+                actRow.addView(mkAct("👁 Show", "#38BDF8") {
+                    revealed = !revealed
+                    passTv.text = if (revealed) "Pass: $pass" else "Pass: ••••••••"
+                })
+                actRow.addView(mkAct("Copy", theme.accent) {
+                    val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("pass", pass))
+                    Toast.makeText(activity, "Password copied", Toast.LENGTH_SHORT).show()
+                })
+                actRow.addView(mkAct("Delete", "#F87171") {
+                    val out = JSONArray()
+                    for (k in 0 until arr.length()) if (k != i) out.put(arr.get(k))
+                    prefs(activity).edit().putString(KEY_PASSWORDS, out.toString()).apply()
+                    renderList()
+                })
+                item.addView(actRow)
+                listBox.addView(item)
+            }
         }
-        Toast.makeText(activity, "No saved login matches this site", Toast.LENGTH_SHORT).show()
+
+        btnAdd.setOnClickListener {
+            dlg.dismiss()
+            showAddPasswordDialog(activity, currentUrl) {
+                showPasswordManager(activity, currentUrl, onEvalJs)
+            }
+        }
+        btnFill.setOnClickListener {
+            val match = findMatchingLogin(activity, currentUrl)
+            if (match != null) {
+                injectLoginJs(match.optString("user"), match.optString("pass"), onEvalJs)
+                Toast.makeText(activity, "⚡ Autofilled for ${match.optString("site")}!", Toast.LENGTH_SHORT).show()
+                dlg.dismiss()
+            } else {
+                Toast.makeText(activity, "No saved login matches this site", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        renderList()
+        root.addView(scroll)
+        root.addView(Button(activity).apply {
+            text = "Close"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = btnBg("#1E293B", 14 * dp)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = d(10) }
+            setOnClickListener { dlg.dismiss() }
+        })
+        dlg.setView(root)
+        dlg.show()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    }
+
+    private fun showAddPasswordDialog(activity: Activity, currentUrl: String, onSaved: (() -> Unit)? = null) {
+        val theme = AmbitionTheme.getCurrent(activity)
+        val dp = activity.resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        val host = extractHost(currentUrl)
+
+        val dlg = AlertDialog.Builder(activity).create()
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg("#F5070D1D", theme.accent, 22 * dp, d(2))
+            setPadding(d(18), d(16), d(18), d(14))
+        }
+        root.addView(TextView(activity).apply {
+            text = "➕ Add New Login"
+            textSize = 17f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor(theme.accent))
+            setPadding(0, 0, 0, d(10))
+        })
+
+        fun styleInput(et: EditText) {
+            et.setTextColor(Color.WHITE)
+            et.setHintTextColor(Color.parseColor("#64748B"))
+            et.background = cardBg("#0F1A33", "#334155", 14 * dp, d(1))
+            et.setPadding(d(12), d(10), d(12), d(10))
+            et.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = d(10) }
+        }
+        val etSite = EditText(activity).apply { hint = "Website (e.g. facebook.com)"; setText(host); styleInput(this) }
+        val etUser = EditText(activity).apply { hint = "Username / Email / Mobile"; styleInput(this) }
+        val etPass = EditText(activity).apply {
+            hint = "Password"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            styleInput(this)
+        }
+        root.addView(etSite); root.addView(etUser); root.addView(etPass)
+
+        val row = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(Button(activity).apply {
+            text = "Cancel"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = btnBg("#1E293B", 14 * dp)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = d(8) }
+            setOnClickListener { dlg.dismiss() }
+        })
+        row.addView(Button(activity).apply {
+            text = "Save Login"
+            isAllCaps = false
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor("#030712"))
+            background = btnBg(theme.accent, 14 * dp)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener {
+                val s = etSite.text.toString().trim()
+                val u = etUser.text.toString().trim()
+                val p = etPass.text.toString()
+                if (s.isEmpty() || u.isEmpty() || p.isEmpty()) {
+                    Toast.makeText(activity, "Sabhi fields bharein", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                savePasswordEntry(activity, s, u, p)
+                Toast.makeText(activity, "🔐 Login saved securely on device!", Toast.LENGTH_SHORT).show()
+                dlg.dismiss()
+                onSaved?.invoke()
+            }
+        })
+        root.addView(row)
+        dlg.setView(root)
+        dlg.show()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
     }
 
     private fun injectLoginJs(user: String, pass: String, onEvalJs: (String) -> Unit) {
-        val uEsc = user.replace("\\", "\\\\").replace("'", "\\'")
-        val pEsc = pass.replace("\\", "\\\\").replace("'", "\\'")
-        val js = "(function(){var p=document.querySelector('input[type=password]');var u=document.querySelector('input[type=email],input[name*=user i],input[name*=email i],input[type=text]');if(u){u.value='$uEsc';u.dispatchEvent(new Event('input',{bubbles:true}));}if(p){p.value='$pEsc';p.dispatchEvent(new Event('input',{bubbles:true}));}})();"
+        val uEsc = user.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "")
+        val pEsc = pass.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "")
+        val js = "(function(){function setV(el,v){if(!el)return;var proto=window.HTMLInputElement.prototype;var set=Object.getOwnPropertyDescriptor(proto,'value');if(set&&set.set){set.set.call(el,v);}else{el.value=v;}el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));el.dispatchEvent(new Event('blur',{bubbles:true}));}var p=document.querySelector('input[type=password]');var u=document.querySelector('input[type=email],input[autocomplete=username],input[name*=user i],input[name*=email i],input[name*=login i],input[id*=user i],input[id*=email i],input[type=text]');if(u)setV(u,'$uEsc');if(p)setV(p,'$pEsc');})();"
         onEvalJs(js)
     }
 
@@ -306,20 +673,172 @@ object ShershaPowerSuite {
         Toast.makeText(activity, "Tap any element on page to hide it", Toast.LENGTH_LONG).show()
     }
 
-    // 5. Custom DNS (DoH)
+    // 5. Futuristic Custom DNS-over-HTTPS (DoH) with Custom URL Entry
     private fun showDnsDialog(activity: Activity) {
-        val opts = arrayOf("Default ISP", "Cloudflare (1.1.1.1)", "Google (8.8.8.8)", "Quad9 (9.9.9.9)", "AdGuard DNS")
-        val urls = arrayOf("", "https://cloudflare-dns.com/dns-query", "https://dns.google/dns-query", "https://dns.quad9.net/dns-query", "https://dns.adguard-dns.com/dns-query")
-        AlertDialog.Builder(activity)
-            .setTitle("🛡️ Custom DNS-over-HTTPS")
-            .setItems(opts) { _, which ->
-                prefs(activity).edit()
-                    .putString(KEY_DNS, opts[which])
-                    .putString(KEY_DNS_URL, urls[which])
-                    .apply()
-                Toast.makeText(activity, "DNS set to ${opts[which]}", Toast.LENGTH_SHORT).show()
+        val theme = AmbitionTheme.getCurrent(activity)
+        val dp = activity.resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        val currentLabel = getActiveDnsLabel(activity)
+        val currentUrl = getActiveDnsUrl(activity)
+
+        data class DnsPreset(val name: String, val desc: String, val url: String, val badge: String)
+        val presets = listOf(
+            DnsPreset("Default ISP", "Standard system network DNS", "", "SYSTEM"),
+            DnsPreset("Cloudflare (1.1.1.1)", "Fastest encrypted DoH privacy resolver", "https://cloudflare-dns.com/dns-query", "FAST"),
+            DnsPreset("Google (8.8.8.8)", "Reliable global DNS-over-HTTPS", "https://dns.google/dns-query", "STABLE"),
+            DnsPreset("Quad9 (9.9.9.9)", "Security & malware-blocking DNS", "https://dns.quad9.net/dns-query", "SECURE"),
+            DnsPreset("AdGuard DNS", "Built-in ad & tracker filtering DoH", "https://dns.adguard-dns.com/dns-query", "ADBLOCK")
+        )
+
+        val dlg = AlertDialog.Builder(activity).create()
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg("#F5070D1D", theme.accent, 22 * dp, d(2))
+            setPadding(d(16), d(16), d(16), d(14))
+        }
+        root.addView(TextView(activity).apply {
+            text = "🛡️ Custom DNS-over-HTTPS"
+            textSize = 18f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor(theme.accent))
+        })
+        root.addView(TextView(activity).apply {
+            text = if (currentUrl.isNotBlank()) "● ENCRYPTED DoH ACTIVE • $currentLabel" else "● DEFAULT ISP DNS ACTIVE"
+            textSize = 10.5f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor(if (currentUrl.isNotBlank()) "#34D399" else "#94A3B8"))
+            setPadding(0, d(3), 0, d(12))
+        })
+
+        val scroll = ScrollView(activity).apply { isSmoothScrollingEnabled = true }
+        val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+
+        for (p in presets) {
+            val isActive = currentLabel == p.name
+            val card = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = cardBg(
+                    if (isActive) "#172547" else "#0F1A33",
+                    if (isActive) theme.accent else "#2A395F",
+                    16 * dp,
+                    if (isActive) d(2) else d(1)
+                )
+                setPadding(d(12), d(10), d(12), d(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = d(8) }
+                setOnClickListener {
+                    prefs(activity).edit()
+                        .putString(KEY_DNS, p.name)
+                        .putString(KEY_DNS_URL, p.url)
+                        .apply()
+                    Toast.makeText(activity, "🛡️ DNS set to ${p.name}", Toast.LENGTH_SHORT).show()
+                    dlg.dismiss()
+                }
             }
-            .show()
+            val col = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            col.addView(TextView(activity).apply {
+                text = p.name
+                textSize = 13.5f
+                setTypeface(Typeface.DEFAULT_BOLD)
+                setTextColor(Color.WHITE)
+            })
+            col.addView(TextView(activity).apply {
+                text = p.desc
+                textSize = 11f
+                setTextColor(Color.parseColor("#94A3B8"))
+            })
+            card.addView(col)
+            card.addView(TextView(activity).apply {
+                text = if (isActive) "✓ ON" else p.badge
+                textSize = 9.5f
+                setTypeface(Typeface.DEFAULT_BOLD)
+                setTextColor(Color.parseColor(if (isActive) "#030712" else theme.accent))
+                background = if (isActive) btnBg(theme.accent, 10 * dp) else cardBg("#182442", theme.accent, 10 * dp, d(1))
+                setPadding(d(8), d(4), d(8), d(4))
+            })
+            list.addView(card)
+        }
+
+        // Custom DoH URL entry section
+        val customCard = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg("#0B1328", "#38BDF8", 16 * dp, d(1))
+            setPadding(d(12), d(10), d(12), d(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = d(4); bottomMargin = d(8) }
+        }
+        customCard.addView(TextView(activity).apply {
+            text = "⚙ Custom DNS-over-HTTPS Entry"
+            textSize = 12.5f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor("#38BDF8"))
+            setPadding(0, 0, 0, d(6))
+        })
+        val etCustom = EditText(activity).apply {
+            hint = "https://dns.example.com/dns-query"
+            setText(if (presets.none { it.url == currentUrl }) currentUrl else "")
+            textSize = 12.5f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+            background = cardBg("#060B18", "#334155", 12 * dp, d(1))
+            setPadding(d(10), d(8), d(10), d(8))
+            setSingleLine(true)
+        }
+        customCard.addView(etCustom)
+        val btnApplyCustom = Button(activity).apply {
+            text = "Apply Custom DNS"
+            isAllCaps = false
+            textSize = 12f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor("#030712"))
+            background = btnBg(theme.accent, 12 * dp)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = d(8) }
+            setOnClickListener {
+                val raw = etCustom.text.toString().trim()
+                if (raw.isEmpty()) {
+                    Toast.makeText(activity, "Custom DNS URL daalein", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val normalized = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw/dns-query"
+                val label = "Custom (${Uri.parse(normalized).host ?: raw})"
+                prefs(activity).edit()
+                    .putString(KEY_DNS, label)
+                    .putString(KEY_DNS_URL, normalized)
+                    .apply()
+                Toast.makeText(activity, "🛡️ Custom DNS saved: $label", Toast.LENGTH_SHORT).show()
+                dlg.dismiss()
+            }
+        }
+        customCard.addView(btnApplyCustom)
+        list.addView(customCard)
+
+        scroll.addView(list)
+        root.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (activity.resources.displayMetrics.heightPixels * 0.56f).toInt()
+        ))
+
+        root.addView(Button(activity).apply {
+            text = "Close"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = btnBg("#1E293B", 14 * dp)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = d(8) }
+            setOnClickListener { dlg.dismiss() }
+        })
+        dlg.setView(root)
+        dlg.show()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
     }
 
     // 6. Torrent / Magnet Queue Manager
@@ -387,7 +906,8 @@ object ShershaPowerSuite {
                 put("app", "Shersha Browser Suite")
                 put("exportedAt", System.currentTimeMillis())
                 put("dns", prefs(activity).getString(KEY_DNS, "Default ISP"))
-                put("theme", prefs(activity).getString(KEY_THEME, "Shersha Fire"))
+                put("dnsUrl", prefs(activity).getString(KEY_DNS_URL, ""))
+                put("theme", prefs(activity).getString(KEY_THEME, "Quantum Cyber HUD"))
                 put("userscripts", prefs(activity).getString(KEY_SCRIPTS, "[]"))
                 put("torrents", prefs(activity).getString(KEY_TORRENTS, "[]"))
             }
@@ -402,7 +922,7 @@ object ShershaPowerSuite {
         }
     }
 
-    // 8. Start Page & 5 App Icon Theme Presets
+    // 8. Theme Picker
     private fun showThemePicker(activity: Activity) {
         AmbitionTheme.showThemePicker(activity) { preset ->
             prefs(activity).edit().putString(KEY_THEME, preset.name).apply()

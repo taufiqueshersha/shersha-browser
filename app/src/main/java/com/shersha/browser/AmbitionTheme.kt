@@ -30,6 +30,7 @@ import kotlin.math.sin
 object AmbitionTheme {
     private const val PREF_NAME = "shersha_theme_prefs"
     private const val KEY_THEME = "active_theme_id"
+    const val STYLE_COSMIC = "COSMIC"
     const val STYLE_FUTURISTIC = "FUTURISTIC"
     const val STYLE_AURORA = "AURORA"
 
@@ -48,6 +49,46 @@ object AmbitionTheme {
     )
 
     val PRESETS = listOf(
+        // 3 Animated Space / Cosmic Themes (Antariksh)
+        ThemePreset(
+            id = "deep_space_nebula",
+            name = "Deep Space Nebula",
+            subtitle = "Twinkling Stars, Ringed Planet, Nebula & Shooting Stars",
+            baseTop = "#030414",
+            baseBottom = "#010108",
+            orb1 = "#7C3AED",
+            orb2 = "#06B6D4",
+            orb3 = "#EC4899",
+            accent = "#38BDF8",
+            style = STYLE_COSMIC,
+            badge = "SPACE"
+        ),
+        ThemePreset(
+            id = "interstellar_cosmos",
+            name = "Interstellar Cosmos",
+            subtitle = "Black Hole Horizon, Golden Accretion Ring & Starfield",
+            baseTop = "#06040A",
+            baseBottom = "#010103",
+            orb1 = "#F59E0B",
+            orb2 = "#7C2D12",
+            orb3 = "#38BDF8",
+            accent = "#FBBF24",
+            style = STYLE_COSMIC,
+            badge = "SPACE"
+        ),
+        ThemePreset(
+            id = "orbital_station_hud",
+            name = "Orbital Station HUD",
+            subtitle = "Earth Orbit Blue Glow, Rotating Rings & Space Dust",
+            baseTop = "#020B1C",
+            baseBottom = "#01040B",
+            orb1 = "#0EA5E9",
+            orb2 = "#1D4ED8",
+            orb3 = "#22D3EE",
+            accent = "#22D3EE",
+            style = STYLE_COSMIC,
+            badge = "SPACE"
+        ),
         // 8 Brand-New Full Futuristic Themes
         ThemePreset(
             id = "quantum_cyber",
@@ -321,7 +362,7 @@ object AmbitionTheme {
             setPadding(d(4), 0, d(4), d(2))
         }
         val sub = TextView(context).apply {
-            text = "8 Futuristic HUD + 6 Aurora • Browser, Player & Share me instant sync"
+            text = "3 Animated Space + 8 Futuristic HUD + 6 Aurora • Instant Sync"
             textSize = 11.5f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(d(4), 0, d(4), d(12))
@@ -354,12 +395,14 @@ object AmbitionTheme {
         fun renderPresets() {
             list.removeAllViews()
             val shown = when (activeFilter) {
+                STYLE_COSMIC -> PRESETS.filter { it.style == STYLE_COSMIC }
                 STYLE_FUTURISTIC -> PRESETS.filter { it.style == STYLE_FUTURISTIC }
                 STYLE_AURORA -> PRESETS.filter { it.style == STYLE_AURORA }
                 else -> PRESETS
             }
             shown.forEach { preset ->
                 val isActive = preset.id == current.id
+                val isCosmic = preset.style == STYLE_COSMIC
                 val isFuturistic = preset.style == STYLE_FUTURISTIC
                 val card = LinearLayout(context).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -401,7 +444,7 @@ object AmbitionTheme {
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 val tvName = TextView(context).apply {
-                    text = if (isFuturistic) "⚡ ${preset.name}" else preset.name
+                    text = when { isCosmic -> "🌌 ${preset.name}"; isFuturistic -> "⚡ ${preset.name}"; else -> preset.name }
                     textSize = 14f
                     setTypeface(Typeface.DEFAULT_BOLD)
                     setTextColor(Color.WHITE)
@@ -451,11 +494,13 @@ object AmbitionTheme {
             }
         }
 
+        val cosmicCount = PRESETS.count { it.style == STYLE_COSMIC }
         val futuristicCount = PRESETS.count { it.style == STYLE_FUTURISTIC }
         val auroraCount = PRESETS.count { it.style == STYLE_AURORA }
         val tabDefs = listOf(
             "ALL" to "All (${PRESETS.size})",
-            STYLE_FUTURISTIC to "⚡ Futuristic ($futuristicCount)",
+            STYLE_COSMIC to "🌌 Space ($cosmicCount)",
+            STYLE_FUTURISTIC to "⚡ HUD ($futuristicCount)",
             STYLE_AURORA to "✨ Aurora ($auroraCount)"
         )
         val tabViews = mutableListOf<Pair<String, TextView>>()
@@ -514,7 +559,7 @@ object AmbitionTheme {
                 1f
             ).apply { rightMargin = d(8) }
             setOnClickListener {
-                val pool = PRESETS.filter { it.style == STYLE_FUTURISTIC && it.id != current.id }
+                val pool = PRESETS.filter { (it.style == STYLE_COSMIC || it.style == STYLE_FUTURISTIC) && it.id != current.id }
                 val pick = pool.randomOrNull() ?: PRESETS.first()
                 val saved = setCurrent(context, pick.id)
                 if (context is Activity) applyWindowChrome(context, saved)
@@ -570,7 +615,20 @@ object AmbitionTheme {
             canvas.drawRoundRect(0f, 0f, w, h, r, r, p)
             p.shader = null
 
-            if (preset.style == STYLE_FUTURISTIC) {
+            if (preset.style == STYLE_COSMIC) {
+                p.style = Paint.Style.FILL
+                p.color = Color.WHITE
+                canvas.drawCircle(w * 0.24f, h * 0.26f, 2.2f, p)
+                canvas.drawCircle(w * 0.78f, h * 0.22f, 1.8f, p)
+                canvas.drawCircle(w * 0.68f, h * 0.74f, 1.5f, p)
+                // Mini ringed planet
+                p.color = Color.parseColor(preset.orb1)
+                canvas.drawCircle(w * 0.50f, h * 0.52f, w * 0.16f, p)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 2.0f
+                p.color = Color.parseColor(preset.accent)
+                canvas.drawOval(w * 0.18f, h * 0.44f, w * 0.82f, h * 0.60f, p)
+            } else if (preset.style == STYLE_FUTURISTIC) {
                 p.style = Paint.Style.STROKE
                 p.strokeWidth = 1.6f
                 p.color = Color.argb(120, 255, 255, 255)
@@ -604,6 +662,7 @@ object AmbitionTheme {
         private val handler = Handler(Looper.getMainLooper())
         private var phase = 0f
         private var running = false
+        private val isCosmic = preset.style == STYLE_COSMIC
         private val isFuturistic = preset.style == STYLE_FUTURISTIC
         private val baseTopInt = Color.parseColor(preset.baseTop)
         private val baseBottomInt = Color.parseColor(preset.baseBottom)
@@ -616,11 +675,15 @@ object AmbitionTheme {
         private val particleX = FloatArray(14) { i -> ((i * 37 + 13) % 100) / 100f }
         private val particleY = FloatArray(14) { i -> ((i * 53 + 29) % 100) / 100f }
         private val particleSpeed = FloatArray(14) { i -> 0.002f + (i % 4) * 0.0009f }
+        private val starX = FloatArray(48) { i -> ((i * 73 + 17) % 1000) / 1000f }
+        private val starY = FloatArray(48) { i -> ((i * 41 + 83) % 1000) / 1000f }
+        private val starSize = FloatArray(48) { i -> 1.1f + (i % 5) * 0.58f }
+        private val starPhase = FloatArray(48) { i -> i * 0.67f }
 
         private val ticker = object : Runnable {
             override fun run() {
                 if (!running) return
-                phase += if (isFuturistic) 0.028f else 0.024f
+                phase += if (isCosmic) 0.026f else if (isFuturistic) 0.028f else 0.024f
                 invalidateSelf()
                 handler.postDelayed(this, 33L)
             }
@@ -687,6 +750,94 @@ object AmbitionTheme {
                 Shader.TileMode.CLAMP
             )
             canvas.drawCircle(x3, y3, r3, orbPaint)
+
+            // 1.5. Animated Space / Cosmic Layer (Twinkling Starfield, Ringed Planet, Shooting Stars)
+            if (isCosmic) {
+                fxPaint.shader = null
+                // Twinkling starfield
+                fxPaint.style = Paint.Style.FILL
+                for (i in starX.indices) {
+                    val tw = 0.35f + 0.65f * (0.5f + 0.5f * sin((phase * 1.8f + starPhase[i]).toDouble()).toFloat())
+                    val driftX = (starX[i] + phase * (0.0012f + (i % 3) * 0.0006f)) % 1f
+                    val sx = w * driftX
+                    val sy = h * starY[i]
+                    val col = when (i % 6) {
+                        0 -> accentInt
+                        1 -> orb3Int
+                        else -> Color.WHITE
+                    }
+                    fxPaint.color = withAlpha(col, (tw * 235).toInt())
+                    canvas.drawCircle(sx, sy, starSize[i], fxPaint)
+                }
+
+                // Glowing Saturn-like ringed planet / cosmic horizon
+                val planetX = w * 0.74f
+                val planetY = h * 0.23f
+                val planetR = minOf(w, h) * 0.115f
+                orbPaint.shader = RadialGradient(
+                    planetX - planetR * 0.3f, planetY - planetR * 0.3f, planetR * 1.65f,
+                    intArrayOf(withAlpha(accentInt, 130), withAlpha(orb1Int, 95), withAlpha(baseTopInt, 210), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.38f, 0.65f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(planetX, planetY, planetR * 1.65f, orbPaint)
+
+                // Back orbital ring arc
+                canvas.save()
+                canvas.rotate(-18f, planetX, planetY)
+                fxPaint.style = Paint.Style.STROKE
+                fxPaint.strokeWidth = 3.0f
+                fxPaint.color = withAlpha(accentInt, 140)
+                canvas.drawOval(
+                    planetX - planetR * 2.15f, planetY - planetR * 0.42f,
+                    planetX + planetR * 2.15f, planetY + planetR * 0.42f,
+                    fxPaint
+                )
+                fxPaint.strokeWidth = 1.4f
+                fxPaint.color = withAlpha(orb3Int, 95)
+                canvas.drawOval(
+                    planetX - planetR * 2.55f, planetY - planetR * 0.56f,
+                    planetX + planetR * 2.55f, planetY + planetR * 0.56f,
+                    fxPaint
+                )
+                canvas.restore()
+
+                // Shooting star streaks
+                val stProg1 = (phase * 0.16f) % 1f
+                if (stProg1 < 0.32f) {
+                    val t = stProg1 / 0.32f
+                    val hx = w * (0.12f + t * 0.85f)
+                    val hy = h * (0.08f + t * 0.46f)
+                    val alpha = (sin(t * Math.PI) * 210).toInt().coerceIn(0, 255)
+                    fxPaint.shader = LinearGradient(
+                        hx - 120f, hy - 66f, hx, hy,
+                        intArrayOf(Color.TRANSPARENT, withAlpha(accentInt, alpha), withAlpha(Color.WHITE, alpha)),
+                        floatArrayOf(0f, 0.72f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    fxPaint.style = Paint.Style.STROKE
+                    fxPaint.strokeWidth = 2.6f
+                    canvas.drawLine(hx - 120f, hy - 66f, hx, hy, fxPaint)
+                    fxPaint.shader = null
+                }
+                val stProg2 = ((phase * 0.11f) + 0.55f) % 1f
+                if (stProg2 < 0.28f) {
+                    val t = stProg2 / 0.28f
+                    val hx = w * (0.85f - t * 0.78f)
+                    val hy = h * (0.35f + t * 0.40f)
+                    val alpha = (sin(t * Math.PI) * 180).toInt().coerceIn(0, 255)
+                    fxPaint.shader = LinearGradient(
+                        hx + 100f, hy - 52f, hx, hy,
+                        intArrayOf(Color.TRANSPARENT, withAlpha(orb3Int, alpha), withAlpha(Color.WHITE, alpha)),
+                        floatArrayOf(0f, 0.72f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    fxPaint.style = Paint.Style.STROKE
+                    fxPaint.strokeWidth = 2.0f
+                    canvas.drawLine(hx + 100f, hy - 52f, hx, hy, fxPaint)
+                    fxPaint.shader = null
+                }
+            }
 
             // 2. Full Futuristic HUD Layer (Grid + Radar + Scanline + Particles + Brackets)
             if (isFuturistic) {
