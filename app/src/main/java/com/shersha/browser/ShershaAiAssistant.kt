@@ -1408,12 +1408,12 @@ object ShershaAiAssistant {
             ShershaThemeEngine.showZenSpaceDashboard(
                 activity = activity,
                 openTabsCount = 1,
-                onSearch = { q -> onLoadUrl?.invoke(if (q.startsWith("http")) q else "https://www.google.com/search?q=" + android.net.Uri.encode(q)) },
+                onSearch = { q -> onLoadUrl(if (q.startsWith("http")) q else "https://www.google.com/search?q=" + android.net.Uri.encode(q)) },
                 onVoice = { Toast.makeText(activity, "Tap the mic button in Shersha AI", Toast.LENGTH_SHORT).show() },
                 onFinBot = { ShershaSciFiSuite.showFinBotDialog(activity) },
                 onFormFiller = { ShershaAutoFormFiller.showDialog(activity, webView) },
                 onEcoMode = { if (onEcoMode != null) onEcoMode() else ShershaFinalTouch.showEcoModeDialog(activity, 1) { 0 } },
-                onSecurityScan = { ShershaGuardAndZen.showSecurityScanDialog(activity, pageUrl) }
+                onSecurityScan = { ShershaGuardAndZen.showSecurityScanDialog(activity, try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }) }
             )
         }
         addChip("🎨 Theme") {

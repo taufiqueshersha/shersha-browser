@@ -680,7 +680,7 @@ object ShershaThemeEngine {
             setTextColor(cfg.textPrimary)
             textSize = 13.5f
             background = null
-            singleLine = true
+            isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_GO
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnFocusChangeListener { _, hasFocus ->
