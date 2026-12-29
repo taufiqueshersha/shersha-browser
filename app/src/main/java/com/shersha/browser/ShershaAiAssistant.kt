@@ -112,17 +112,20 @@ object ShershaAiAssistant {
         } catch (_: Exception) {}
     }
 
-    private fun speakText(context: Context, rawText: String) {
+    private var podcastSpeed = 1.0f
+
+    private fun speakText(context: Context, rawText: String, rate: Float = podcastSpeed) {
         val clean = rawText
-            .replace(Regex("[✨🖼🎨🎬📝🌐📄📎✅❌⚡🔊👍👎↻]"), "")
+            .replace(Regex("[✨🖼🎨🎬📝🌐📄📎✅❌⚡🔊👍👎↻🎧🔖🔎✍📚]"), "")
             .trim()
-            .take(1200)
+            .take(3600)
         if (clean.isEmpty()) return
         ensureTts(context) {
             try {
                 val hasDevanagari = clean.any { it in '\u0900'..'\u097F' }
                 val locale = if (hasDevanagari) Locale("hi", "IN") else Locale.getDefault()
                 tts?.language = locale
+                tts?.setSpeechRate(rate.coerceIn(0.6f, 2.2f))
                 tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "shersha_ai_${System.currentTimeMillis()}")
             } catch (_: Exception) {}
         }
@@ -619,7 +622,8 @@ object ShershaAiAssistant {
         onLoadUrl: (String) -> Unit,
         onRequestFilePick: (() -> Unit)? = null,
         onRequestVoiceInput: (() -> Unit)? = null,
-        onSmartGroupTabs: (() -> Unit)? = null
+        onSmartGroupTabs: (() -> Unit)? = null,
+        onCollectTabsSummary: (() -> String)? = null
     ) {
         val prefs = activity.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         var autoSpeak = prefs.getBoolean(KEY_AUTO_SPEAK, false)
@@ -724,11 +728,93 @@ object ShershaAiAssistant {
             setPadding(d(10), d(5), d(10), d(5))
             setOnClickListener { stopSpeaking(); dialog.dismiss() }
         }
+        val btnVault = TextView(activity).apply {
+            text = "📚"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = roundedBox("#111B33", "#38BDF8", 16 * dp, d(1))
+            setPadding(d(8), d(5), d(8), d(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = d(5) }
+        }
         header.addView(titleCol)
+        header.addView(btnVault)
         header.addView(btnAutoSpeak)
         header.addView(btnNewChat)
         header.addView(btnClose)
         sheet.addView(header)
+
+        // #2 AI Article Podcast Player Bar (with 0.75x - 2x speed controls)
+        val podcastBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = roundedBox("#0E1D38", "#FBBF24", 14 * dp, d(1))
+            setPadding(d(10), d(7), d(10), d(7))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = d(6) }
+        }
+        val podcastTitleTv = TextView(activity).apply {
+            text = "🎧 Podcast Mode"
+            textSize = 11.5f
+            maxLines = 1
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor("#FBBF24"))
+        }
+        val podcastControls = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, d(5), 0, 0)
+        }
+        val speedButtons = mutableListOf<Pair<Float, TextView>>()
+        var lastPodcastText = ""
+        fun refreshSpeedUi() {
+            speedButtons.forEach { (rate, tv) ->
+                val active = (rate == podcastSpeed)
+                tv.setTextColor(Color.parseColor(if (active) "#030712" else "#CBD5E1"))
+                tv.background = if (active) roundedBox("#FBBF24", "#FBBF24", 10 * dp, 1)
+                                else roundedBox("#111B33", "#334155", 10 * dp, 1)
+            }
+        }
+        for (rate in listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)) {
+            val lbl = if (rate % 1f == 0f) "${rate.toInt()}x" else "${rate}x"
+            val spTv = TextView(activity).apply {
+                text = lbl
+                textSize = 10f
+                setTypeface(Typeface.DEFAULT_BOLD)
+                setPadding(d(7), d(3), d(7), d(3))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = d(4) }
+                setOnClickListener {
+                    podcastSpeed = rate
+                    refreshSpeedUi()
+                    if (lastPodcastText.isNotBlank()) speakText(activity, lastPodcastText, rate)
+                }
+            }
+            speedButtons.add(rate to spTv)
+            podcastControls.addView(spTv)
+        }
+        refreshSpeedUi()
+        val podcastStop = TextView(activity).apply {
+            text = "■ Stop"
+            textSize = 10.5f
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor("#F87171"))
+            background = roundedBox("#2A1215", "#7F1D1D", 10 * dp, 1)
+            setPadding(d(8), d(3), d(8), d(3))
+            setOnClickListener {
+                stopSpeaking()
+                podcastBar.visibility = View.GONE
+            }
+        }
+        podcastControls.addView(podcastStop)
+        podcastBar.addView(podcastTitleTv)
+        podcastBar.addView(podcastControls)
+        sheet.addView(podcastBar)
 
         val chatScroll = ScrollView(activity).apply {
             isSmoothScrollingEnabled = true
@@ -924,6 +1010,17 @@ object ShershaAiAssistant {
                         Toast.makeText(activity, "Copied!", Toast.LENGTH_SHORT).show()
                     }
                 }
+                val vaultSaveTv = TextView(activity).apply {
+                    text = "🔖"
+                    textSize = 11f
+                    setPadding(0, 0, d(9), 0)
+                    setOnClickListener {
+                        val t = try { webView?.title ?: "" } catch (_: Exception) { "" }
+                        val u = try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }
+                        ShershaKnowledgeVault.saveSnippet(activity, t.ifBlank { "AI Note" }, msg.text, u)
+                        Toast.makeText(activity, "🔖 Saved to AI Knowledge Vault!", Toast.LENGTH_SHORT).show()
+                    }
+                }
                 val dlTv = TextView(activity).apply {
                     text = if (msg.imageUrl.isNotBlank()) "⬇ Photo" else "⬇ Save"
                     textSize = 10.5f
@@ -937,6 +1034,7 @@ object ShershaAiAssistant {
                 actRow.addView(likeTv)
                 actRow.addView(dislikeTv)
                 actRow.addView(speakTv)
+                actRow.addView(vaultSaveTv)
                 actRow.addView(copyTv)
                 actRow.addView(dlTv)
                 bubble.addView(actRow)
@@ -1196,6 +1294,68 @@ object ShershaAiAssistant {
             }
         }
 
+        // #1 Smart Contextual Copilot — auto-suggest chip based on active screen/website
+        val liveLow = (try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }).lowercase()
+        when {
+            listOf("amazon", "flipkart", "meesho", "myntra", "ajio", "shop", "cart").any { liveLow.contains(it) } -> {
+                addChip("🛒 Compare & Coupons") {
+                    sendPrompt("I am on this shopping page. Summarize the product, list key pros/cons, and give smart tips to find the best price or coupons.")
+                }
+            }
+            listOf(".gov.in", ".nic.in", "smartpds", "epos", "aadhaar", "csc", "form", "apply", "login").any { liveLow.contains(it) } -> {
+                addChip("🏛 Form Helper") {
+                    sendPrompt("Explain step-by-step how to fill or complete this government/online form safely and list required documents.")
+                }
+            }
+        }
+        // #2 Article Podcast Mode
+        addChip("🎧 Podcast") {
+            extractPageText { title, body ->
+                if (body.isBlank()) {
+                    Toast.makeText(activity, "Open an article or webpage first", Toast.LENGTH_SHORT).show()
+                } else {
+                    lastPodcastText = "${title.ifBlank { "Article" }}. $body"
+                    podcastTitleTv.text = "🎧 Playing: ${title.ifBlank { "Active Page" }.take(34)}"
+                    podcastBar.visibility = View.VISIBLE
+                    speakText(activity, lastPodcastText, podcastSpeed)
+                }
+            }
+        }
+        // #4 Cross-Tab Research & Comparison
+        addChip("🔎 Compare Tabs") {
+            val summary = onCollectTabsSummary?.invoke().orEmpty()
+            if (summary.isBlank()) {
+                Toast.makeText(activity, "Open 2+ tabs to compare", Toast.LENGTH_SHORT).show()
+            } else {
+                sendPrompt("Analyze all my open browser tabs below and create a clear comparison summary and table:\n\n$summary")
+            }
+        }
+        // #5 Built-in Smart Grammar Fixer & Translator
+        addChip("✍ Fix Grammar") {
+            val typed = promptInputRef?.text?.toString()?.trim().orEmpty()
+            if (typed.isEmpty()) {
+                Toast.makeText(activity, "Type or paste text in box first", Toast.LENGTH_SHORT).show()
+            } else {
+                promptInputRef?.setText("")
+                sendPrompt("Fix the grammar, spelling, and tone of this message to sound clean and professional (keep the same language):\n\n$typed")
+            }
+        }
+        addChip("🌐 Translate") {
+            val typed = promptInputRef?.text?.toString()?.trim().orEmpty()
+            val langs = arrayOf("Hindi (हिन्दी)", "English", "Hinglish", "Urdu (اردو)", "Bengali (বাংলা)", "Tamil", "Telugu")
+            androidx.appcompat.app.AlertDialog.Builder(activity)
+                .setTitle("🌐 Translate To")
+                .setItems(langs) { _, idx ->
+                    val targetLang = langs[idx]
+                    if (typed.isNotEmpty()) {
+                        promptInputRef?.setText("")
+                        sendPrompt("Translate the following text accurately into $targetLang:\n\n$typed")
+                    } else {
+                        sendPrompt("Translate and explain this active webpage clearly into $targetLang.")
+                    }
+                }
+                .show()
+        }
         addChip("📄 Read Doc / OCR") { triggerFilePicker() }
         addChip("🗂 Group Tabs") {
             if (onSmartGroupTabs != null) {
@@ -1227,6 +1387,22 @@ object ShershaAiAssistant {
             pushMessage("model", "Hi! Main Shersha AI Studio hoon ✨\n• 🎤 Mic dabakar Hindi/English/regional language me bolein\n• 📄 Photo/PDF attach karke OCR se text read karein\n• 🗂 'Group Tabs' se open tabs auto-organize karein\n• ⚡ Offline Mode: bina internet bhi calculator, OCR, drafts & page summary!\n• Chat auto-save hota hai!")
         } else {
             messages.forEach { renderMessageBubble(it) }
+        }
+
+        btnVault.setOnClickListener {
+            val t = try { webView?.title ?: "" } catch (_: Exception) { "" }
+            val u = try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }
+            ShershaKnowledgeVault.show(
+                activity = activity,
+                currentTitle = t,
+                currentUrl = u,
+                onOpenUrl = { target ->
+                    stopSpeaking()
+                    dialog.dismiss()
+                    onLoadUrl(target)
+                },
+                onAskAi = { prompt -> sendPrompt(prompt) }
+            )
         }
 
         btnNewChat.setOnClickListener {

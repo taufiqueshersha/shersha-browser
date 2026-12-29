@@ -385,7 +385,13 @@ class MainActivity : AppCompatActivity() {
                         onLoadUrl = { u -> loadInput(u) },
                         onRequestFilePick = { aiFilePickerLauncher.launch(arrayOf("*/*")) },
                         onRequestVoiceInput = { launchAiVoiceInput() },
-                        onSmartGroupTabs = { openSmartTabOrganizer() }
+                        onSmartGroupTabs = { openSmartTabOrganizer() },
+                        onCollectTabsSummary = {
+                            tabs.filter { (VaultBrowserManager.isUnlocked || !it.isVault) && !it.isHome }
+                                .take(10)
+                                .mapIndexed { i, t -> "${i + 1}. ${t.title.ifBlank { "Untitled" }} — ${t.url}" }
+                                .joinToString("\n")
+                        }
                     )
                 }
             }
@@ -4497,7 +4503,13 @@ class MainActivity : AppCompatActivity() {
                         onLoadUrl = { u -> loadInput(u) },
                         onRequestFilePick = { aiFilePickerLauncher.launch(arrayOf("*/*")) },
                         onRequestVoiceInput = { launchAiVoiceInput() },
-                        onSmartGroupTabs = { openSmartTabOrganizer() }
+                        onSmartGroupTabs = { openSmartTabOrganizer() },
+                        onCollectTabsSummary = {
+                            tabs.filter { (VaultBrowserManager.isUnlocked || !it.isVault) && !it.isHome }
+                                .take(10)
+                                .mapIndexed { i, t -> "${i + 1}. ${t.title.ifBlank { "Untitled" }} — ${t.url}" }
+                                .joinToString("\n")
+                        }
                     )
                 }
             }
