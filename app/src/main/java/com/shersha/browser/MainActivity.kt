@@ -129,6 +129,79 @@ class MainActivity : AppCompatActivity() {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var customFullscreenView: View? = null
+    private var customFullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var customFullscreenContainer: FrameLayout? = null
+    private var prevRequestedOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+    private fun enterWebFullscreen(view: View, callback: WebChromeClient.CustomViewCallback?) {
+        if (customFullscreenView != null) {
+            try { callback?.onCustomViewHidden() } catch (_: Exception) {}
+            return
+        }
+        prevRequestedOrientation = requestedOrientation
+        customFullscreenView = view
+        customFullscreenCallback = callback
+        val decor = window.decorView as? FrameLayout ?: return
+        val container = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            keepScreenOn = true
+        }
+        container.addView(
+            view,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        customFullscreenContainer = container
+        decor.addView(container)
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.insetsController?.let { ic ->
+                    ic.hide(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
+                    ic.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                )
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun exitWebFullscreen() {
+        val container = customFullscreenContainer ?: return
+        val decor = window.decorView as? FrameLayout
+        try { container.removeAllViews() } catch (_: Exception) {}
+        try { decor?.removeView(container) } catch (_: Exception) {}
+        customFullscreenContainer = null
+        customFullscreenView = null
+        try { customFullscreenCallback?.onCustomViewHidden() } catch (_: Exception) {}
+        customFullscreenCallback = null
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.insetsController?.show(
+                    android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars()
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            }
+        } catch (_: Exception) {}
+    }
     private var pendingGeckoFilePrompt: Pair<GeckoSession.PromptDelegate.FilePrompt, GeckoResult<GeckoSession.PromptDelegate.PromptResponse>>? = null
     private var cameraPhotoUri: Uri? = null
     private var pendingWebPermission: PermissionRequest? = null
@@ -932,6 +1005,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         wv.webChromeClient = object : WebChromeClient() {
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view != null) enterWebFullscreen(view, callback)
+                else super.onShowCustomView(view, callback)
+            }
+
+            override fun onHideCustomView() {
+                if (customFullscreenView != null) exitWebFullscreen()
+                else super.onHideCustomView()
+            }
+
             override fun onConsoleMessage(cm: android.webkit.ConsoleMessage?): Boolean {
                 return super.onConsoleMessage(cm)
             }
@@ -5988,6 +6071,10 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (customFullscreenView != null) {
+            exitWebFullscreen()
+            return
+        }
         val tab = currentTab()
         if (tab != null && !tab.isHome && tab.isGeckoMode && tab.geckoCanGoBack) {
             tab.geckoSession?.goBack()
