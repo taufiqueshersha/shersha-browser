@@ -1,6 +1,7 @@
 package com.shersha.browser
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -73,21 +74,247 @@ object ShershaAiAssistant {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             .getString(KEY_VOICE_LANG, "hi-IN") ?: "hi-IN"
 
+    private const val KEY_TTS_VOICE_NAME = "tts_selected_voice_name"
+    private const val KEY_TTS_PITCH = "tts_pitch_float"
+    private const val KEY_TTS_RATE = "tts_rate_float"
+    private const val KEY_TTS_PRESET = "tts_preset_name"
+
+    val REGIONAL_VOICE_LANGS = listOf(
+        "hi-IN" to "Hindi (हिन्दी)",
+        "ur-IN" to "Urdu (اردو)",
+        "bho-IN" to "Bhojpuri (भोजपुरी)",
+        "ta-IN" to "Tamil (தமிழ்)",
+        "bn-IN" to "Bengali (বাংলা)",
+        "mr-IN" to "Marathi (मराठी)",
+        "en-IN" to "English (India)",
+        "auto" to "System Auto"
+    )
+
+    fun setVoiceLang(context: Context, tag: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_VOICE_LANG, tag).apply()
+    }
+
     fun getVoiceLangLabel(context: Context): String = when (getVoiceLang(context)) {
+        "ur-IN" -> "UR"
+        "bho-IN" -> "BHO"
+        "ta-IN" -> "TA"
+        "bn-IN" -> "BN"
+        "mr-IN" -> "MR"
         "en-IN" -> "EN"
         "auto" -> "AUTO"
         else -> "HI"
     }
 
     fun cycleVoiceLang(context: Context): String {
-        val next = when (getVoiceLang(context)) {
-            "hi-IN" -> "en-IN"
-            "en-IN" -> "auto"
-            else -> "hi-IN"
-        }
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .edit().putString(KEY_VOICE_LANG, next).apply()
+        val order = listOf("hi-IN", "ur-IN", "bho-IN", "ta-IN", "bn-IN", "mr-IN", "en-IN", "auto")
+        val cur = getVoiceLang(context)
+        val idx = order.indexOf(cur)
+        val next = order[(idx + 1) % order.size]
+        setVoiceLang(context, next)
         return next
+    }
+
+    fun getTtsPitch(ctx: Context): Float = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getFloat(KEY_TTS_PITCH, 0.96f)
+    fun getTtsRate(ctx: Context): Float = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getFloat(KEY_TTS_RATE, 0.98f)
+    fun getTtsVoiceName(ctx: Context): String = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_TTS_VOICE_NAME, "") ?: ""
+    fun getTtsPreset(ctx: Context): String = ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).getString(KEY_TTS_PRESET, "Pro Anchor") ?: "Pro Anchor"
+
+    private fun saveTtsSettings(ctx: Context, preset: String, pitch: Float, rate: Float, voiceName: String = getTtsVoiceName(ctx)) {
+        ctx.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_TTS_PRESET, preset)
+            .putFloat(KEY_TTS_PITCH, pitch.coerceIn(0.7f, 1.35f))
+            .putFloat(KEY_TTS_RATE, rate.coerceIn(0.7f, 1.8f))
+            .putString(KEY_TTS_VOICE_NAME, voiceName)
+            .apply()
+    }
+
+    private fun applyBestVoice(context: Context, engine: TextToSpeech, targetLocale: Locale) {
+        try {
+            val savedName = getTtsVoiceName(context)
+            val available = engine.voices?.filter { !it.isNetworkConnectionRequired || it.quality >= 300 }.orEmpty()
+            val explicit = if (savedName.isNotBlank()) available.firstOrNull { it.name == savedName } else null
+            if (explicit != null) {
+                engine.voice = explicit
+                return
+            }
+            val langMatches = available.filter { it.locale.language.equals(targetLocale.language, ignoreCase = true) }
+            val best = langMatches.sortedWith(
+                compareByDescending<android.speech.tts.Voice> { it.quality }
+                    .thenByDescending { it.locale.country.equals("IN", ignoreCase = true) }
+                    .thenBy { it.isNetworkConnectionRequired }
+            ).firstOrNull()
+            if (best != null) {
+                engine.voice = best
+            } else {
+                engine.language = targetLocale
+            }
+        } catch (_: Exception) {
+            try { engine.language = targetLocale } catch (_: Exception) {}
+        }
+    }
+
+    fun showVoiceStudioDialog(activity: Activity, onLangChanged: ((String) -> Unit)? = null) {
+        val dp = activity.resources.displayMetrics.density
+        fun d(v: Int) = (v * dp).toInt()
+        val cfg = ShershaThemeEngine.resolveTheme(activity)
+        val dlg = android.app.Dialog(activity)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+
+        val root = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(d(16), d(16), d(16), d(16))
+            background = ShershaThemeEngine.makeGlassDrawable(cfg.glassSurfaceColor, cfg.accentColor, d(22).toFloat(), 3)
+        }
+        root.addView(TextView(activity).apply {
+            text = "🎙 Professional Voice Studio"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(cfg.textPrimary)
+        })
+        root.addView(TextView(activity).apply {
+            text = "Preset: ${getTtsPreset(activity)} • Mic: ${getVoiceLangLabel(activity)}"
+            textSize = 11.5f
+            setTextColor(cfg.accentColor)
+            setPadding(0, d(2), 0, d(10))
+        })
+
+        val scroll = android.widget.ScrollView(activity)
+        val col = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(col)
+
+        col.addView(TextView(activity).apply {
+            text = "1. STUDIO VOICE PRESETS (Tone & Clarity)"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(cfg.accentColor)
+            setPadding(0, 0, 0, d(6))
+        })
+        val presets = listOf(
+            Triple("Pro Anchor", 0.96f, 0.98f),
+            Triple("Deep Male / Calm", 0.84f, 0.92f),
+            Triple("Warm Natural", 1.04f, 0.96f),
+            Triple("Crisp Assistant", 1.08f, 1.08f)
+        )
+        presets.forEach { (name, pitch, rate) ->
+            val active = getTtsPreset(activity) == name
+            col.addView(Button(activity).apply {
+                text = if (active) "✓ $name (Pitch $pitch • Speed ${rate}x)" else "$name (Pitch $pitch • Speed ${rate}x)"
+                textSize = 12f
+                isAllCaps = false
+                setTextColor(if (active) Color.parseColor("#0B1120") else cfg.textPrimary)
+                background = ShershaThemeEngine.makeGlassDrawable(
+                    if (active) cfg.accentColor else cfg.cardSurfaceColor,
+                    cfg.strokeColor,
+                    d(12).toFloat(),
+                    1
+                )
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(38)).apply { bottomMargin = d(5) }
+                setOnClickListener {
+                    saveTtsSettings(activity, name, pitch, rate)
+                    Toast.makeText(activity, "Voice Preset: $name", Toast.LENGTH_SHORT).show()
+                    speakText(activity, "Namaste! Main Shersha AI hoon. Aapki selected voice bilkul ready hai.")
+                    dlg.dismiss()
+                    showVoiceStudioDialog(activity, onLangChanged)
+                }
+            })
+        }
+
+        col.addView(TextView(activity).apply {
+            text = "2. REGIONAL VOICE LANGUAGE (Mic & Reply)"
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(cfg.accentColor)
+            setPadding(0, d(10), 0, d(6))
+        })
+        REGIONAL_VOICE_LANGS.forEach { (tag, label) ->
+            val active = getVoiceLang(activity) == tag
+            col.addView(Button(activity).apply {
+                text = if (active) "✓ $label" else label
+                textSize = 12f
+                isAllCaps = false
+                setTextColor(if (active) Color.parseColor("#0B1120") else cfg.textPrimary)
+                background = ShershaThemeEngine.makeGlassDrawable(
+                    if (active) Color.parseColor("#34D399") else cfg.cardSurfaceColor,
+                    cfg.strokeColor,
+                    d(12).toFloat(),
+                    1
+                )
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(36)).apply { bottomMargin = d(5) }
+                setOnClickListener {
+                    setVoiceLang(activity, tag)
+                    onLangChanged?.invoke(getVoiceLangLabel(activity))
+                    Toast.makeText(activity, "Voice Language: $label", Toast.LENGTH_SHORT).show()
+                    dlg.dismiss()
+                    showVoiceStudioDialog(activity, onLangChanged)
+                }
+            })
+        }
+
+        val testBtn = Button(activity).apply {
+            text = "🔊 Test Voice Now"
+            isAllCaps = false
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#0B1120"))
+            background = ShershaThemeEngine.makeGlassDrawable(Color.parseColor("#38BDF8"), Color.parseColor("#38BDF8"), d(12).toFloat(), 1)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(40)).apply { topMargin = d(8); bottomMargin = d(6) }
+            setOnClickListener {
+                speakText(activity, "Namaste! Main Shersha AI Studio hoon. Ab aap Hindi, Urdu, Bhojpuri, Tamil, Bengali aur Marathi mein bol kar search kar sakte hain.")
+            }
+        }
+        col.addView(testBtn)
+
+        val sysVoiceBtn = Button(activity).apply {
+            text = "🎚 Pick Specific Installed Voice"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(cfg.textPrimary)
+            background = ShershaThemeEngine.makeGlassDrawable(cfg.cardSurfaceColor, cfg.strokeColor, d(12).toFloat(), 1)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(38))
+            setOnClickListener {
+                ensureTts(activity) {
+                    mainHandler.post {
+                        val voices = tts?.voices?.sortedWith(
+                            compareByDescending<android.speech.tts.Voice> { it.quality }
+                                .thenBy { it.locale.displayLanguage }
+                        )?.take(40).orEmpty()
+                        if (voices.isEmpty()) {
+                            Toast.makeText(activity, "No extra voices found on device", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val labels = listOf("✨ Auto Best HD Voice") + voices.map { v ->
+                                val q = if (v.quality >= 400) "★ HD" else if (v.quality >= 300) "Natural" else "Std"
+                                "${v.locale.displayLanguage} (${v.locale.country}) • $q • ${v.name.take(18)}"
+                            }
+                            AlertDialog.Builder(activity)
+                                .setTitle("Select Device TTS Voice")
+                                .setItems(labels.toTypedArray()) { _, which ->
+                                    val chosen = if (which == 0) "" else voices[which - 1].name
+                                    saveTtsSettings(activity, getTtsPreset(activity), getTtsPitch(activity), getTtsRate(activity), chosen)
+                                    Toast.makeText(activity, "Voice updated!", Toast.LENGTH_SHORT).show()
+                                    speakText(activity, "Voice changed successfully!")
+                                }
+                                .show()
+                        }
+                    }
+                }
+            }
+        }
+        col.addView(sysVoiceBtn)
+
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(Button(activity).apply {
+            text = "Done"
+            isAllCaps = false
+            setTextColor(cfg.textPrimary)
+            background = ShershaThemeEngine.makeGlassDrawable(cfg.cardSurfaceColor, cfg.strokeColor, d(12).toFloat(), 1)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(40)).apply { topMargin = d(8) }
+            setOnClickListener { dlg.dismiss() }
+        })
+        dlg.setContentView(root)
+        val dm = activity.resources.displayMetrics
+        dlg.window?.setLayout((dm.widthPixels * 0.92).toInt(), (dm.heightPixels * 0.80).toInt())
+        dlg.show()
     }
     // Locked server proxy URL (zero API key inside APK, settings permanently hidden)
     private const val DEFAULT_PROXY_URL = "https://script.google.com/macros/s/AKfycbwAYKKkHc07OvzdVZjo1SiT9-hgNHO2garAtgEezFU56SRyOGbBkEW7DFKhVv_ecHVQ/exec"
@@ -145,10 +372,24 @@ object ShershaAiAssistant {
         ensureTts(context) {
             try {
                 val hasDevanagari = clean.any { it in '\u0900'..'\u097F' }
-                val locale = if (hasDevanagari) Locale("hi", "IN") else Locale.getDefault()
-                tts?.language = locale
-                tts?.setSpeechRate(rate.coerceIn(0.6f, 2.2f))
-                tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "shersha_ai_${System.currentTimeMillis()}")
+                val savedTag = getVoiceLang(context)
+                val locale = when {
+                    hasDevanagari -> Locale("hi", "IN")
+                    savedTag == "ur-IN" -> Locale("ur", "IN")
+                    savedTag == "ta-IN" -> Locale("ta", "IN")
+                    savedTag == "bn-IN" -> Locale("bn", "IN")
+                    savedTag == "mr-IN" -> Locale("mr", "IN")
+                    savedTag == "en-IN" -> Locale("en", "IN")
+                    savedTag == "hi-IN" || savedTag == "bho-IN" -> Locale("hi", "IN")
+                    else -> Locale.getDefault()
+                }
+                tts?.let { engine ->
+                    applyBestVoice(context, engine, locale)
+                    engine.setPitch(getTtsPitch(context))
+                    val effectiveRate = if (rate == 1.0f) getTtsRate(context) else rate
+                    engine.setSpeechRate(effectiveRate.coerceIn(0.65f, 2.2f))
+                    engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "shersha_ai_${System.currentTimeMillis()}")
+                }
             } catch (_: Exception) {}
         }
     }
@@ -1438,6 +1679,12 @@ object ShershaAiAssistant {
                 onSecurityScan = { ShershaGuardAndZen.showSecurityScanDialog(activity, try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }) }
             )
         }
+        addChip("⧉ Split") {
+            ShershaSplitAndOffline.showSplitScreenDialog(activity, try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl })
+        }
+        addChip("📥 Offline") {
+            ShershaSplitAndOffline.showOfflineLibraryDialog(activity, webView, try { webView?.title ?: "" } catch (_: Exception) { "" }, try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }) { u -> stopSpeaking(); dialog.dismiss(); onLoadUrl(u) }
+        }
         addChip("🎨 Theme") {
             ShershaThemeEngine.showThemeStudioDialog(activity)
         }
@@ -1702,15 +1949,9 @@ object ShershaAiAssistant {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { rightMargin = d(4) }
             setOnClickListener {
-                val next = cycleVoiceLang(activity)
-                val lbl = getVoiceLangLabel(activity)
-                text = lbl
-                val desc = when (next) {
-                    "en-IN" -> "English (en-IN)"
-                    "auto" -> "System Auto"
-                    else -> "Hindi (hi-IN)"
+                showVoiceStudioDialog(activity) { newLbl ->
+                    text = newLbl
                 }
-                Toast.makeText(activity, "Voice Mic: $desc", Toast.LENGTH_SHORT).show()
             }
         }
         inputRow.addView(uploadBtn)

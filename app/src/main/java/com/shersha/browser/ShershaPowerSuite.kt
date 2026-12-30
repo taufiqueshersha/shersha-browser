@@ -316,6 +316,15 @@ object ShershaPowerSuite {
                 onSecurityScan = { ShershaGuardAndZen.showSecurityScanDialog(activity, currentUrl) }
             )
         }
+        addTile("⧉ Multi-Tasking Split Screen", "2 live webpages side-by-side (50/50, 65/35, Swap)", "#38BDF8") {
+            ShershaSplitAndOffline.showSplitScreenDialog(activity, currentUrl)
+        }
+        addTile("📥 Offline Pages & AI Notepad", "Save full webpages (.mht) offline + attach AI notes", "#34D399") {
+            ShershaSplitAndOffline.showOfflineLibraryDialog(activity, null, "", currentUrl, onLoadUrl)
+        }
+        addTile("🎙 Professional Voice Studio", "8 regional languages, HD voice picker & pitch/speed presets", "#FBBF24") {
+            ShershaAiAssistant.showVoiceStudioDialog(activity)
+        }
         addTile("🎨 Shersha Theme Studio", "Active: ${ShershaThemeEngine.getAccentLabel(activity)} • Glassmorphism & haptics", "#A855F7") {
             ShershaThemeEngine.showThemeStudioDialog(activity)
         }
