@@ -363,6 +363,10 @@ object ShershaAiAssistant {
 
     private var podcastSpeed = 1.0f
 
+    fun speakExternal(context: Context, rawText: String) = speakText(context, rawText, podcastSpeed)
+
+    fun stopSpeakingExternal() = stopSpeaking()
+
     private fun speakText(context: Context, rawText: String, rate: Float = podcastSpeed) {
         val clean = rawText
             .replace(Regex("[✨🖼🎨🎬📝🌐📄📎✅❌⚡🔊👍👎↻🎧🔖🔎✍📚]"), "")
@@ -1678,6 +1682,21 @@ object ShershaAiAssistant {
                 onEcoMode = { if (onEcoMode != null) onEcoMode() else ShershaFinalTouch.showEcoModeDialog(activity, 1) { 0 } },
                 onSecurityScan = { ShershaGuardAndZen.showSecurityScanDialog(activity, try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }) }
             )
+        }
+        addChip("📖 Reader") {
+            ShershaReaderAndDownloads.showReadingModeDialog(
+                activity,
+                webView,
+                try { webView?.title ?: "" } catch (_: Exception) { "" },
+                try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }
+            )
+        }
+        addChip("📂 Downloads") {
+            ShershaReaderAndDownloads.showSmartDownloadsDialog(activity)
+        }
+        addChip("🗂 Workspaces") {
+            val liveU = try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl }
+            ShershaReaderAndDownloads.showWorkspacesDialog(activity, listOf(liveU)) { u -> stopSpeaking(); dialog.dismiss(); onLoadUrl(u) }
         }
         addChip("⧉ Split") {
             ShershaSplitAndOffline.showSplitScreenDialog(activity, try { webView?.url ?: currentUrl } catch (_: Exception) { currentUrl })

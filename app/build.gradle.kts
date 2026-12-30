@@ -11,8 +11,8 @@ android {
         applicationId = "com.shersha.browser"
         minSdk = 24
         targetSdk = 35
-        versionCode = 135
-        versionName = "4.6.0"
+        versionCode = 136
+        versionName = "4.7.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

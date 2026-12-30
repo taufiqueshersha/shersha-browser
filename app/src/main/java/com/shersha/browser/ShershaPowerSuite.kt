@@ -316,6 +316,15 @@ object ShershaPowerSuite {
                 onSecurityScan = { ShershaGuardAndZen.showSecurityScanDialog(activity, currentUrl) }
             )
         }
+        addTile("📖 AI Reading Mode & Summary", "Ad-free reader (Dark/Sepia/Light), 4-bullet summary & Pro Voice", "#34D399") {
+            Toast.makeText(activity, "Open Shersha AI → tap 📖 Reader on any article!", Toast.LENGTH_SHORT).show()
+        }
+        addTile("📂 Smart Downloads (Auto-Sorted)", "PDFs, Images, Videos, Docs & Archives auto-sorted locally", "#38BDF8") {
+            ShershaReaderAndDownloads.showSmartDownloadsDialog(activity)
+        }
+        addTile("🗂 Saved Tab Workspaces", "Save & restore Study / Work / SmartPDS tab groups", "#A855F7") {
+            ShershaReaderAndDownloads.showWorkspacesDialog(activity, listOf(currentUrl), onLoadUrl)
+        }
         addTile("⧉ Multi-Tasking Split Screen", "2 live webpages side-by-side (50/50, 65/35, Swap)", "#38BDF8") {
             ShershaSplitAndOffline.showSplitScreenDialog(activity, currentUrl)
         }
