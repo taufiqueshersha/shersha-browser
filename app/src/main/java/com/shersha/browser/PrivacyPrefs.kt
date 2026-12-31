@@ -194,29 +194,81 @@ class PrivacyPrefs(context: Context) {
         prefs.edit().remove("history_json").apply()
     }
 
-    fun saveSessionTabs(items: List<Pair<String, Boolean>>, activeIndex: Int) {
+    data class SavedTabRecord(
+        val id: Long,
+        val url: String,
+        val title: String,
+        val isHome: Boolean,
+        val scrollX: Int,
+        val scrollY: Int,
+        val isPrivate: Boolean
+    )
+
+    fun saveSessionTabRecords(items: List<SavedTabRecord>, activeIndex: Int) {
         val arr = JSONArray()
-        items.forEach { (u, isHome) ->
+        items.forEach { r ->
             arr.put(JSONObject().apply {
-                put("url", u)
-                put("home", isHome)
+                put("id", r.id)
+                put("url", r.url)
+                put("title", r.title)
+                put("home", r.isHome)
+                put("scrollX", r.scrollX)
+                put("scrollY", r.scrollY)
+                put("private", r.isPrivate)
             })
         }
         prefs.edit()
             .putString("session_tabs_json", arr.toString())
             .putInt("session_active_idx", activeIndex)
-            .apply()
+            .commit()
+    }
+
+    fun getSessionTabRecords(): List<SavedTabRecord> {
+        val raw = prefs.getString("session_tabs_json", "[]") ?: "[]"
+        val out = mutableListOf<SavedTabRecord>()
+        try {
+            val arr = JSONArray(raw)
+            val usedIds = mutableSetOf<Long>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                var tid = obj.optLong("id", 0L)
+                if (tid <= 0L || !usedIds.add(tid)) {
+                    tid = System.nanoTime() + i
+                    usedIds.add(tid)
+                }
+                val u = obj.optString("url", "")
+                val h = obj.optBoolean("home", u.isBlank())
+                val t = obj.optString("title", if (h) "New Tab" else u)
+                val sx = obj.optInt("scrollX", 0).coerceAtLeast(0)
+                val sy = obj.optInt("scrollY", 0).coerceAtLeast(0)
+                val priv = obj.optBoolean("private", true)
+                out.add(SavedTabRecord(tid, u, t, h, sx, sy, priv))
+            }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    fun saveSessionTabs(items: List<Pair<String, Boolean>>, activeIndex: Int) {
+        val arr = JSONArray()
+        items.forEachIndexed { idx, (u, isHome) ->
+            arr.put(JSONObject().apply {
+                put("id", System.nanoTime() + idx)
+                put("url", u)
+                put("title", if (isHome) "New Tab" else u)
+                put("home", isHome)
+                put("scrollX", 0)
+                put("scrollY", 0)
+                put("private", true)
+            })
+        }
+        prefs.edit()
+            .putString("session_tabs_json", arr.toString())
+            .putInt("session_active_idx", activeIndex)
+            .commit()
     }
 
     fun getSessionTabs(): List<Pair<String, Boolean>> {
-        val raw = prefs.getString("session_tabs_json", "[]") ?: "[]"
-        val out = mutableListOf<Pair<String, Boolean>>()
-        val arr = JSONArray(raw)
-        for (i in 0 until arr.length()) {
-            val obj = arr.getJSONObject(i)
-            out.add(obj.optString("url", "") to obj.optBoolean("home", true))
-        }
-        return out
+        return getSessionTabRecords().map { it.url to it.isHome }
     }
 
     fun getSessionActiveIndex(): Int = prefs.getInt("session_active_idx", 0)
@@ -225,7 +277,7 @@ class PrivacyPrefs(context: Context) {
         prefs.edit()
             .remove("session_tabs_json")
             .remove("session_active_idx")
-            .apply()
+            .commit()
     }
 
     fun getDownloads(): MutableList<DownloadRecord> {

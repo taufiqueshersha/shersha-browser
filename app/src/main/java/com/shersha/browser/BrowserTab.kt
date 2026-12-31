@@ -5,7 +5,7 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 
 data class BrowserTab(
-    val id: Long = System.currentTimeMillis(),
+    var id: Long = System.nanoTime(),
     val webView: WebView,
     var title: String = "New Tab",
     var url: String = "",
@@ -22,5 +22,8 @@ data class BrowserTab(
     var geckoSession: GeckoSession? = null,
     var geckoCanGoBack: Boolean = false,
     var geckoCanGoForward: Boolean = false,
-    var isVault: Boolean = false
+    var isVault: Boolean = false,
+    var savedScrollX: Int = 0,
+    var savedScrollY: Int = 0,
+    var needsStateRestore: Boolean = false
 )

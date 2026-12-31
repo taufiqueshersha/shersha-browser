@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Parcel
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.MediaStore
@@ -548,6 +549,7 @@ class MainActivity : AppCompatActivity() {
                 for (i in descIndices) {
                     if (i in tabs.indices && tabs.size > 1) {
                         val removed = tabs.removeAt(i)
+                        deleteTabStateFile(removed.id)
                         try {
                             removed.webView.destroy()
                             removed.geckoSession?.close()
@@ -858,14 +860,19 @@ class MainActivity : AppCompatActivity() {
         } else if (!incomingUrl.isNullOrBlank()) {
             createNewTab(isPrivate = true, initialUrl = incomingUrl)
         } else {
-            val savedTabs = if (!prefs.clearOnExit && crashLog.isBlank()) prefs.getSessionTabs() else emptyList()
+            val savedTabs = if (!prefs.clearOnExit) prefs.getSessionTabRecords() else emptyList()
             if (savedTabs.isNotEmpty()) {
                 val targetIdx = prefs.getSessionActiveIndex().coerceIn(0, savedTabs.size - 1)
-                savedTabs.forEach { (u, isHome) ->
-                    val (_, t) = createConfiguredWebView(true)
-                    t.isHome = isHome || u.isBlank()
-                    t.url = u
-                    t.isGeckoMode = !t.isHome && !isEciPortal(u) && (u.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault)
+                savedTabs.forEach { rec ->
+                    val (_, t) = createConfiguredWebView(rec.isPrivate)
+                    t.id = rec.id
+                    t.isHome = rec.isHome || rec.url.isBlank()
+                    t.url = rec.url
+                    t.title = rec.title.ifBlank { if (t.isHome) "New Tab" else rec.url }
+                    t.savedScrollX = rec.scrollX
+                    t.savedScrollY = rec.scrollY
+                    t.isGeckoMode = !t.isHome && !isEciPortal(rec.url) && (rec.url.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault)
+                    t.needsStateRestore = !t.isHome && !t.isGeckoMode && rec.url.startsWith("http")
                     tabs.add(t)
                 }
                 switchToTab(targetIdx)
@@ -2601,6 +2608,7 @@ class MainActivity : AppCompatActivity() {
         if (!initialUrl.isNullOrBlank()) {
             loadInput(initialUrl)
         }
+        persistSession()
     }
 
     private fun switchToTab(index: Int) {
@@ -2658,7 +2666,13 @@ class MainActivity : AppCompatActivity() {
             loadIntoGeckoTab(tab, tab.url, makeVisible = true)
             return
         }
-        if (!tab.isGeckoMode && !tab.isHome && tab.url.startsWith("http") && tab.webView.url.isNullOrBlank()) {
+        if (!tab.isGeckoMode && !tab.isHome && tab.needsStateRestore) {
+            val restored = restoreWebViewStateFromDisk(tab)
+            tab.needsStateRestore = false
+            if (!restored && tab.url.startsWith("http") && tab.webView.url.isNullOrBlank()) {
+                tab.webView.loadUrl(tab.url)
+            }
+        } else if (!tab.isGeckoMode && !tab.isHome && tab.url.startsWith("http") && tab.webView.url.isNullOrBlank()) {
             tab.webView.loadUrl(tab.url)
         }
         if (tab.isGeckoMode && tab.geckoSession != null && !tab.isHome) {
@@ -5080,6 +5094,7 @@ class MainActivity : AppCompatActivity() {
             closeBtn.setOnClickListener {
                 if (tabs.size > 1) {
                     val removed = tabs.removeAt(idx)
+                    deleteTabStateFile(removed.id)
                     removed.geckoView?.let { gv ->
                         try { gv.releaseSession() } catch (_: Exception) {}
                         binding.webViewContainer.removeView(gv)
@@ -5089,6 +5104,7 @@ class MainActivity : AppCompatActivity() {
                     removed.webView.destroy()
                     if (currentTabIndex >= tabs.size) currentTabIndex = tabs.size - 1
                     switchToTab(currentTabIndex)
+                    persistSession()
                 } else {
                     showHomeForCurrentTab()
                 }
@@ -5101,6 +5117,7 @@ class MainActivity : AppCompatActivity() {
         btnCloseAll.setOnClickListener {
             while (tabs.size > 1) {
                 val rem = tabs.removeAt(tabs.size - 1)
+                deleteTabStateFile(rem.id)
                 rem.geckoView?.let { gv ->
                     try { gv.releaseSession() } catch (_: Exception) {}
                     binding.webViewContainer.removeView(gv)
@@ -6239,14 +6256,127 @@ class MainActivity : AppCompatActivity() {
         imm.hideSoftInputFromWindow(binding.etUrl.windowToken, 0)
     }
 
+    private fun tabStateDir(): java.io.File {
+        return java.io.File(filesDir, "tab_states").apply { if (!exists()) mkdirs() }
+    }
+
+    private fun tabStateFile(tabId: Long): java.io.File {
+        return java.io.File(tabStateDir(), "tab_${tabId}.state")
+    }
+
+    private fun deleteTabStateFile(tabId: Long) {
+        try {
+            val f = tabStateFile(tabId)
+            if (f.exists()) f.delete()
+        } catch (_: Exception) {}
+    }
+
+    private fun clearAllTabStateFiles() {
+        try {
+            tabStateDir().listFiles()?.forEach { it.delete() }
+        } catch (_: Exception) {}
+    }
+
+    private fun saveWebViewStateToDisk(tab: BrowserTab) {
+        if (tab.isHome || tab.isVault || tab.isGeckoMode || tab.needsStateRestore) return
+        val liveUrl = try { tab.webView.url } catch (_: Exception) { null }
+        if (liveUrl.isNullOrBlank() || !liveUrl.startsWith("http")) return
+        var parcel: Parcel? = null
+        try {
+            tab.url = liveUrl
+            tab.savedScrollX = tab.webView.scrollX.coerceAtLeast(0)
+            tab.savedScrollY = tab.webView.scrollY.coerceAtLeast(0)
+            val bundle = Bundle()
+            val savedList = tab.webView.saveState(bundle)
+            if (savedList != null) {
+                parcel = Parcel.obtain()
+                bundle.writeToParcel(parcel, 0)
+                val bytes = parcel.marshall()
+                if (bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) {
+                    val target = tabStateFile(tab.id)
+                    val tmp = java.io.File(target.parentFile, "${target.name}.tmp")
+                    tmp.writeBytes(bytes)
+                    if (!tmp.renameTo(target)) {
+                        target.writeBytes(bytes)
+                        tmp.delete()
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { parcel?.recycle() } catch (_: Exception) {}
+        }
+    }
+
+    private fun restoreWebViewStateFromDisk(tab: BrowserTab): Boolean {
+        val f = tabStateFile(tab.id)
+        if (!f.exists() || f.length() <= 0L) return false
+        var parcel: Parcel? = null
+        return try {
+            val bytes = f.readBytes()
+            parcel = Parcel.obtain()
+            parcel.unmarshall(bytes, 0, bytes.size)
+            parcel.setDataPosition(0)
+            val bundle = parcel.readBundle(javaClass.classLoader)
+            val ok = bundle != null && tab.webView.restoreState(bundle) != null
+            if (ok) {
+                val sx = tab.savedScrollX
+                val sy = tab.savedScrollY
+                if (sx > 0 || sy > 0) {
+                    tab.webView.postDelayed({
+                        try { tab.webView.scrollTo(sx, sy) } catch (_: Exception) {}
+                    }, 220L)
+                    tab.webView.postDelayed({
+                        try {
+                            if (tab.webView.scrollY == 0 && sy > 0) {
+                                tab.webView.scrollTo(sx, sy)
+                            }
+                        } catch (_: Exception) {}
+                    }, 700L)
+                }
+            }
+            ok
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { parcel?.recycle() } catch (_: Exception) {}
+        }
+    }
+
     private fun persistSession() {
         if (!::prefs.isInitialized) return
         if (prefs.clearOnExit) {
             prefs.clearSessionTabs()
+            clearAllTabStateFiles()
             return
         }
-        val items = tabs.map { it.url to it.isHome }
-        prefs.saveSessionTabs(items, currentTabIndex)
+        val activeNonVault = tabs.filter { !it.isVault }
+        if (activeNonVault.isEmpty()) return
+        val activeIds = mutableSetOf<Long>()
+        val records = mutableListOf<PrivacyPrefs.SavedTabRecord>()
+        activeNonVault.forEach { tab ->
+            activeIds.add(tab.id)
+            saveWebViewStateToDisk(tab)
+            records.add(
+                PrivacyPrefs.SavedTabRecord(
+                    id = tab.id,
+                    url = tab.url,
+                    title = tab.title.ifBlank { if (tab.isHome) "New Tab" else tab.url },
+                    isHome = tab.isHome,
+                    scrollX = tab.savedScrollX,
+                    scrollY = tab.savedScrollY,
+                    isPrivate = tab.isPrivate
+                )
+            )
+        }
+        try {
+            tabStateDir().listFiles()?.forEach { file ->
+                val keep = activeIds.any { file.name == "tab_${it}.state" }
+                if (!keep && !file.name.endsWith(".tmp")) file.delete()
+            }
+        } catch (_: Exception) {}
+        val safeIdx = currentTabIndex.coerceIn(0, (records.size - 1).coerceAtLeast(0))
+        prefs.saveSessionTabRecords(records, safeIdx)
         try { CookieManager.getInstance().flush() } catch (_: Exception) {}
     }
 
@@ -6269,6 +6399,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        persistSession()
         super.onStop()
         val tab = currentTab()
         if (prefs.backgroundPlayEnabled && tab != null && !tab.isHome) {
