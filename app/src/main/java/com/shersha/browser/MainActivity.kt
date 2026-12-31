@@ -2138,7 +2138,7 @@ class MainActivity : AppCompatActivity() {
                 text = "▶ Play Online in Shersha Player (${bestStream.quality})"
                 isAllCaps = false
                 textSize = 13f
-                setTypeface(Typeface.DEFAULT_BOLD)
+                setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
                 setTextColor(Color.parseColor("#0B1120"))
                 background = makeBg("#34D399", 14f)
                 layoutParams = LinearLayout.LayoutParams(
