@@ -134,6 +134,65 @@ class MainActivity : AppCompatActivity() {
     private var customFullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var customFullscreenContainer: FrameLayout? = null
     private var prevRequestedOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var isCssFullscreenActive = false
+
+    private fun applyImmersiveFullscreenChrome(enable: Boolean) {
+        try {
+            if (enable) {
+                binding.topBar.visibility = View.GONE
+                binding.bottomBar.visibility = View.GONE
+                binding.progressBar.visibility = View.GONE
+                binding.btnDownloadVideo.visibility = View.GONE
+                binding.adBannerContainer.visibility = View.GONE
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val lp = window.attributes
+                    lp.layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    window.attributes = lp
+                }
+                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    window.setDecorFitsSystemWindows(false)
+                    window.insetsController?.let { ic ->
+                        ic.hide(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
+                        ic.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    window.decorView.systemUiVisibility = (
+                        View.SYSTEM_UI_FLAG_FULLSCREEN
+                            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    )
+                }
+            } else {
+                binding.topBar.visibility = View.VISIBLE
+                binding.bottomBar.visibility = View.VISIBLE
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val lp = window.attributes
+                    lp.layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                    window.attributes = lp
+                }
+                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    window.setDecorFitsSystemWindows(true)
+                    window.insetsController?.show(
+                        android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars()
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                }
+                try { updateVideoButtonUi() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+    }
 
     private fun enterWebFullscreen(view: View, callback: WebChromeClient.CustomViewCallback?) {
         if (customFullscreenView != null) {
@@ -161,47 +220,58 @@ class MainActivity : AppCompatActivity() {
         )
         customFullscreenContainer = container
         decor.addView(container)
-        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                window.insetsController?.let { ic ->
-                    ic.hide(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
-                    ic.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                window.decorView.systemUiVisibility = (
-                    View.SYSTEM_UI_FLAG_FULLSCREEN
-                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                )
-            }
-        } catch (_: Exception) {}
+        applyImmersiveFullscreenChrome(true)
     }
 
     private fun exitWebFullscreen() {
-        val container = customFullscreenContainer ?: return
+        val hadCustom = customFullscreenContainer != null
+        val container = customFullscreenContainer
         val decor = window.decorView as? FrameLayout
-        try { container.removeAllViews() } catch (_: Exception) {}
-        try { decor?.removeView(container) } catch (_: Exception) {}
+        if (container != null) {
+            try { container.removeAllViews() } catch (_: Exception) {}
+            try { decor?.removeView(container) } catch (_: Exception) {}
+        }
         customFullscreenContainer = null
         customFullscreenView = null
+        isCssFullscreenActive = false
         try { customFullscreenCallback?.onCustomViewHidden() } catch (_: Exception) {}
         customFullscreenCallback = null
-        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                window.insetsController?.show(
-                    android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars()
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        if (hadCustom || requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+            applyImmersiveFullscreenChrome(false)
+        }
+    }
+
+    private inner class ShershaFullscreenBridge {
+        @JavascriptInterface
+        fun setFullscreen(active: Boolean) {
+            runOnUiThread {
+                if (active) {
+                    isCssFullscreenActive = true
+                    applyImmersiveFullscreenChrome(true)
+                } else {
+                    isCssFullscreenActive = false
+                    if (customFullscreenView == null) {
+                        applyImmersiveFullscreenChrome(false)
+                    }
+                }
             }
-        } catch (_: Exception) {}
+        }
+    }
+
+    private fun openOnlineInShershaPlayer(url: String, title: String) {
+        if (url.isBlank()) {
+            Toast.makeText(this, "No playable stream URL found", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val intent = Intent(this, VideoPlayerActivity::class.java).apply {
+                putExtra("video_uri", url)
+                putExtra("video_title", title.ifBlank { "Shersha Online Player" })
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not launch Shersha Player: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
     private var pendingGeckoFilePrompt: Pair<GeckoSession.PromptDelegate.FilePrompt, GeckoResult<GeckoSession.PromptDelegate.PromptResponse>>? = null
     private var cameraPhotoUri: Uri? = null
@@ -917,6 +987,7 @@ class MainActivity : AppCompatActivity() {
 
         applyWebViewModeSettings(wv, isPrivate)
         wv.addJavascriptInterface(ShershaVideoBridge(tab), "ShershaVideoBridge")
+        wv.addJavascriptInterface(ShershaFullscreenBridge(), "AndroidShershaFullscreen")
         ShershaPowerSuite.attachVaultBridge(wv, this)
 
         wv.setOnLongClickListener {
@@ -1352,6 +1423,15 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
                 view?.setBackgroundColor(if (isGovPage) Color.WHITE else Color.TRANSPARENT)
+                view?.evaluateJavascript(
+                    "(function(){if(window.__shFsHooked)return;window.__shFsHooked=true;" +
+                    "function notify(){try{var fs=!!(document.fullscreenElement||document.webkitFullscreenElement||document.querySelector('.ytp-fullscreen,.fullscreen-icon[aria-pressed=true]'));" +
+                    "if(window.AndroidShershaFullscreen)window.AndroidShershaFullscreen.setFullscreen(fs);}catch(e){}}" +
+                    "document.addEventListener('fullscreenchange',notify,true);" +
+                    "document.addEventListener('webkitfullscreenchange',notify,true);" +
+                    "document.addEventListener('click',function(e){setTimeout(notify,220);setTimeout(notify,650);},true);})();",
+                    null
+                )
                 if (!isGovPage && (prefs.desktopMode || isAutoDesktopSite(tab.url))) {
                     view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
                 }
@@ -2051,6 +2131,25 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             background = makeBg("#0F111A", 20f, "#2C3147")
             setPadding((16 * d).toInt(), (14 * d).toInt(), (16 * d).toInt(), (18 * d).toInt())
+        }
+        if (options.isNotEmpty()) {
+            val bestStream = options.first()
+            root.addView(Button(this).apply {
+                text = "▶ Play Online in Shersha Player (${bestStream.quality})"
+                isAllCaps = false
+                textSize = 13f
+                setTypeface(Typeface.DEFAULT_BOLD)
+                setTextColor(Color.parseColor("#0B1120"))
+                background = makeBg("#34D399", 14f)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (44 * d).toInt()
+                ).apply { bottomMargin = (10 * d).toInt() }
+                setOnClickListener {
+                    dialog.dismiss()
+                    openOnlineInShershaPlayer(bestStream.url, pageTitle)
+                }
+            })
         }
 
         // Top handle
@@ -6072,7 +6171,8 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (customFullscreenView != null) {
+        if (customFullscreenView != null || isCssFullscreenActive) {
+            try { currentTab()?.webView?.evaluateJavascript("if(document.exitFullscreen)document.exitFullscreen();if(document.webkitExitFullscreen)document.webkitExitFullscreen();", null) } catch (_: Exception) {}
             exitWebFullscreen()
             return
         }
