@@ -137,6 +137,65 @@ class MainActivity : AppCompatActivity() {
     private var prevRequestedOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var isCssFullscreenActive = false
 
+    private var fsSpeechRecognizer: android.speech.SpeechRecognizer? = null
+    private var fsZoomResetAction: (() -> Unit)? = null
+
+    private fun applyVideoObjectFitCss(fitMode: String) {
+        val wv = currentTab()?.webView ?: return
+        val cssFit = when (fitMode) {
+            "crop" -> "cover"
+            "stretch" -> "fill"
+            else -> "contain"
+        }
+        val js = """
+            (function(){
+              try {
+                var id = 'shersha_fs_fit_style';
+                var el = document.getElementById(id);
+                if (!el) {
+                  el = document.createElement('style');
+                  el.id = id;
+                  (document.head || document.documentElement).appendChild(el);
+                }
+                el.textContent = 'video, .html5-main-video { object-fit: $cssFit !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; left: 0 !important; top: 0 !important; background: #000 !important; }';
+                document.querySelectorAll('video').forEach(function(v){
+                  v.style.setProperty('object-fit', '$cssFit', 'important');
+                });
+              } catch(e){}
+            })();
+        """.trimIndent()
+        try { wv.evaluateJavascript(js, null) } catch (_: Exception) {}
+    }
+
+    private fun clearVideoObjectFitCss() {
+        val wv = currentTab()?.webView ?: return
+        val js = """
+            (function(){
+              try {
+                var el = document.getElementById('shersha_fs_fit_style');
+                if (el) el.remove();
+                document.querySelectorAll('video').forEach(function(v){
+                  v.style.removeProperty('object-fit');
+                });
+              } catch(e){}
+            })();
+        """.trimIndent()
+        try { wv.evaluateJavascript(js, null) } catch (_: Exception) {}
+    }
+
+    private fun controlActiveVideoJs(cmd: String, value: Double = 0.0) {
+        val wv = currentTab()?.webView ?: return
+        val js = when (cmd) {
+            "seek_rel" -> "(function(){var v=document.querySelector('video');if(v){v.currentTime=Math.max(0,(v.currentTime||0)+($value));}})();"
+            "play" -> "(function(){var v=document.querySelector('video');if(v)v.play();})();"
+            "pause" -> "(function(){var v=document.querySelector('video');if(v)v.pause();})();"
+            else -> ""
+        }
+        if (js.isNotEmpty()) {
+            try { wv.evaluateJavascript(js, null) } catch (_: Exception) {}
+        }
+    }
+
     private fun applyImmersiveFullscreenChrome(enable: Boolean) {
         try {
             if (enable) {
@@ -145,6 +204,7 @@ class MainActivity : AppCompatActivity() {
                 binding.progressBar.visibility = View.GONE
                 binding.btnDownloadVideo.visibility = View.GONE
                 binding.adBannerContainer.visibility = View.GONE
+                binding.root.setPadding(0, 0, 0, 0)
                 window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     val lp = window.attributes
@@ -171,6 +231,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             } else {
+                clearVideoObjectFitCss()
                 binding.topBar.visibility = View.VISIBLE
                 binding.bottomBar.visibility = View.VISIBLE
                 window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -180,9 +241,9 @@ class MainActivity : AppCompatActivity() {
                         android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
                     window.attributes = lp
                 }
-                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                // Snap cleanly back to portrait first so Vivo/FuntouchOS never leaves tilted/gapped chrome
+                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    window.setDecorFitsSystemWindows(true)
                     window.insetsController?.show(
                         android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars()
                     )
@@ -190,22 +251,27 @@ class MainActivity : AppCompatActivity() {
                     @Suppress("DEPRECATION")
                     window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
                 }
-                try {
-                    window.decorView.requestApplyInsets()
-                    binding.root.requestApplyInsets()
-                    binding.root.requestLayout()
-                    binding.webViewContainer.requestLayout()
-                    binding.root.postDelayed({
-                        try {
-                            window.decorView.requestApplyInsets()
-                            binding.root.requestApplyInsets()
-                            binding.root.requestLayout()
-                            binding.webViewContainer.requestLayout()
-                            updateVideoButtonUi()
-                        } catch (_: Exception) {}
-                    }, 180L)
-                } catch (_: Exception) {}
-                try { updateVideoButtonUi() } catch (_: Exception) {}
+                // Keep setDecorFitsSystemWindows consistent with initial launch to avoid double inset padding!
+                val refreshInsets = Runnable {
+                    try {
+                        androidx.core.view.ViewCompat.requestApplyInsets(binding.root)
+                        window.decorView.requestApplyInsets()
+                        binding.root.requestLayout()
+                        binding.webViewContainer.requestLayout()
+                        updateVideoButtonUi()
+                    } catch (_: Exception) {}
+                }
+                refreshInsets.run()
+                binding.root.postDelayed(refreshInsets, 160L)
+                binding.root.postDelayed(refreshInsets, 450L)
+                binding.root.postDelayed({
+                    try {
+                        if (customFullscreenContainer == null && !isCssFullscreenActive) {
+                            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            refreshInsets.run()
+                        }
+                    } catch (_: Exception) {}
+                }, 650L)
             }
         } catch (_: Exception) {}
     }
@@ -219,15 +285,10 @@ class MainActivity : AppCompatActivity() {
         customFullscreenView = view
         customFullscreenCallback = callback
         val decor = window.decorView as? FrameLayout ?: return
-        val container = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            keepScreenOn = true
-        }
+        val dp = resources.displayMetrics.density
+
         val videoWrap = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -240,138 +301,393 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
-        container.addView(videoWrap)
 
-        // Sleek Shersha Player-style HUD (Zoom / Brightness / Volume)
-        val dp = resources.displayMetrics.density
+        var currentScale = 1.0f
+        var panX = 0f
+        var panY = 0f
+        var fitMode = "fit" // fit | crop | stretch
+
         val hudTv = TextView(this).apply {
             visibility = View.GONE
-            textSize = 14f
+            textSize = 15f
             setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
             setTextColor(Color.WHITE)
-            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+            setPadding((18 * dp).toInt(), (9 * dp).toInt(), (18 * dp).toInt(), (9 * dp).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 18 * dp
-                setColor(Color.argb(190, 15, 23, 42))
-                setStroke((1 * dp).toInt(), Color.parseColor("#38BDF8"))
+                cornerRadius = 20 * dp
+                setColor(Color.argb(205, 10, 15, 28))
+                setStroke((1.5f * dp).toInt(), Color.parseColor("#38BDF8"))
             }
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
-            ).apply { topMargin = (24 * dp).toInt() }
-        }
-        val resetZoomBtn = Button(this).apply {
-            visibility = View.GONE
-            text = "1x Reset"
-            isAllCaps = false
-            textSize = 11.5f
-            setTextColor(Color.WHITE)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 14 * dp
-                setColor(Color.argb(180, 15, 23, 42))
-                setStroke((1 * dp).toInt(), Color.parseColor("#A855F7"))
-            }
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                (34 * dp).toInt(),
-                android.view.Gravity.TOP or android.view.Gravity.END
-            ).apply {
-                topMargin = (20 * dp).toInt()
-                rightMargin = (20 * dp).toInt()
-            }
-        }
-        var currentScale = 1.0f
-        resetZoomBtn.setOnClickListener {
-            currentScale = 1.0f
-            videoWrap.scaleX = 1.0f
-            videoWrap.scaleY = 1.0f
-            resetZoomBtn.visibility = View.GONE
+                android.view.Gravity.CENTER
+            )
         }
         val hideHudRunnable = Runnable { hudTv.visibility = View.GONE }
-        fun showHud(msg: String) {
+        fun showHud(msg: String, durationMs: Long = 950L) {
             hudTv.text = msg
             hudTv.visibility = View.VISIBLE
             hudTv.removeCallbacks(hideHudRunnable)
-            hudTv.postDelayed(hideHudRunnable, 950L)
+            hudTv.postDelayed(hideHudRunnable, durationMs)
         }
+
+        // Floating MX Player-style top bar (Exit + Fit/Crop/Stretch + Mic Voice Control + 1x Reset)
+        val topHudBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.argb(185, 0, 0, 0), Color.TRANSPARENT)
+            )
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP
+            )
+        }
+        val hideBarRunnable = Runnable { topHudBar.visibility = View.GONE }
+        fun showTopBarBriefly() {
+            topHudBar.visibility = View.VISIBLE
+            topHudBar.removeCallbacks(hideBarRunnable)
+            topHudBar.postDelayed(hideBarRunnable, 3800L)
+        }
+
+        fun makePillBtn(label: String, strokeHex: String): Button {
+            return Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 11.5f
+                setTextColor(Color.WHITE)
+                setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 16 * dp
+                    setColor(Color.argb(190, 15, 23, 42))
+                    setStroke((1 * dp).toInt(), Color.parseColor(strokeHex))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    (34 * dp).toInt()
+                ).apply { rightMargin = (8 * dp).toInt() }
+            }
+        }
+
+        val btnExit = makePillBtn("← Exit", "#EF4444").apply {
+            setOnClickListener { exitWebFullscreen() }
+        }
+        val btnFit = makePillBtn("Fit Screen", "#38BDF8")
+        val btnReset = makePillBtn("1x Reset", "#A855F7").apply { visibility = View.GONE }
+        val btnVoice = makePillBtn("🎤 Voice", "#FBBF24")
+
+        fun applyScaleTransform(scale: Float) {
+            currentScale = scale.coerceIn(1.0f, 3.5f)
+            videoWrap.scaleX = currentScale
+            videoWrap.scaleY = currentScale
+            if (currentScale <= 1.02f) {
+                panX = 0f
+                panY = 0f
+                videoWrap.translationX = 0f
+                videoWrap.translationY = 0f
+                btnReset.visibility = View.GONE
+            } else {
+                val maxTx = (videoWrap.width * (currentScale - 1f)) / 2f
+                val maxTy = (videoWrap.height * (currentScale - 1f)) / 2f
+                panX = panX.coerceIn(-maxTx, maxTx)
+                panY = panY.coerceIn(-maxTy, maxTy)
+                videoWrap.translationX = panX
+                videoWrap.translationY = panY
+                btnReset.visibility = View.VISIBLE
+            }
+        }
+
+        fun cycleFitMode(target: String? = null) {
+            fitMode = target ?: when (fitMode) {
+                "fit" -> "crop"
+                "crop" -> "stretch"
+                else -> "fit"
+            }
+            when (fitMode) {
+                "crop" -> {
+                    btnFit.text = "Crop (Full)"
+                    applyVideoObjectFitCss("crop")
+                    applyScaleTransform(1.28f)
+                    showHud("Fill Screen (No Sidebars)")
+                }
+                "stretch" -> {
+                    btnFit.text = "Stretch"
+                    applyVideoObjectFitCss("stretch")
+                    applyScaleTransform(1.0f)
+                    showHud("Stretch Mode")
+                }
+                else -> {
+                    btnFit.text = "Fit Screen"
+                    applyVideoObjectFitCss("fit")
+                    applyScaleTransform(1.0f)
+                    showHud("Fit Mode")
+                }
+            }
+            showTopBarBriefly()
+        }
+
+        btnFit.setOnClickListener { cycleFitMode() }
+        btnReset.setOnClickListener {
+            fitMode = "fit"
+            btnFit.text = "Fit Screen"
+            applyVideoObjectFitCss("fit")
+            applyScaleTransform(1.0f)
+            showHud("Zoom 1.0x Reset")
+            showTopBarBriefly()
+        }
+        fsZoomResetAction = { btnReset.performClick() }
+
         val audioMgr = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val maxVol = audioMgr.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+
+        fun handleFullscreenVoiceCommand(rawText: String) {
+            val t = rawText.lowercase(java.util.Locale.ROOT)
+            when {
+                t.contains("exit") || t.contains("bahar") || t.contains("band") || t.contains("close") -> {
+                    showHud("Exiting Fullscreen")
+                    exitWebFullscreen()
+                }
+                t.contains("mute") || t.contains("chup") || t.contains("silent") -> {
+                    audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0)
+                    showHud("Muted 🔇")
+                }
+                t.contains("unmute") -> {
+                    val v = (maxVol * 0.6f).toInt().coerceIn(1, maxVol)
+                    audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, v, 0)
+                    showHud("Unmuted 🔊")
+                }
+                t.contains("volume") || t.contains("awaaz") || t.contains("awaz") || t.contains("sound") -> {
+                    val cur = audioMgr.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+                    val down = t.contains("kam") || t.contains("down") || t.contains("low") || t.contains("ghata")
+                    val step = (maxVol * 0.2f).toInt().coerceAtLeast(1)
+                    val nv = if (down) (cur - step).coerceAtLeast(0) else (cur + step).coerceAtMost(maxVol)
+                    audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, nv, 0)
+                    showHud("🔊 Volume ${((nv * 100f) / maxVol).toInt()}%")
+                }
+                t.contains("brightness") || t.contains("light") || t.contains("roshni") -> {
+                    val cur = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
+                    val down = t.contains("kam") || t.contains("down") || t.contains("low") || t.contains("ghata")
+                    val nb = if (down) (cur - 0.2f).coerceAtLeast(0.05f) else (cur + 0.2f).coerceAtMost(1.0f)
+                    val lp = window.attributes
+                    lp.screenBrightness = nb
+                    window.attributes = lp
+                    showHud("☀ Brightness ${(nb * 100).toInt()}%")
+                }
+                t.contains("zoom out") || t.contains("fit") || t.contains("normal") || t.contains("chhota") -> {
+                    cycleFitMode("fit")
+                }
+                t.contains("zoom") || t.contains("bada") || t.contains("crop") || t.contains("fill") || t.contains("full") -> {
+                    cycleFitMode("crop")
+                }
+                t.contains("aage") || t.contains("forward") || t.contains("skip") || t.contains("next") -> {
+                    controlActiveVideoJs("seek_rel", 15.0)
+                    showHud("⏩ +15s")
+                }
+                t.contains("peeche") || t.contains("piche") || t.contains("back") || t.contains("rewind") -> {
+                    controlActiveVideoJs("seek_rel", -15.0)
+                    showHud("⏪ -15s")
+                }
+                t.contains("pause") || t.contains("roko") || t.contains("stop") || t.contains("ruk") -> {
+                    controlActiveVideoJs("pause")
+                    showHud("⏸ Paused")
+                }
+                t.contains("play") || t.contains("chalao") || t.contains("resume") -> {
+                    controlActiveVideoJs("play")
+                    showHud("▶ Playing")
+                }
+                else -> showHud("Heard: $rawText", 1500L)
+            }
+        }
+
+        btnVoice.setOnClickListener {
+            showTopBarBriefly()
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                showHud("Grant Mic permission in Settings")
+                return@setOnClickListener
+            }
+            try {
+                fsSpeechRecognizer?.destroy()
+                val sr = android.speech.SpeechRecognizer.createSpeechRecognizer(this)
+                fsSpeechRecognizer = sr
+                sr.setRecognitionListener(object : android.speech.RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) { showHud("🎤 Listening…", 2500L) }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onError(error: Int) { showHud("Voice: try again") }
+                    override fun onResults(results: Bundle?) {
+                        val list = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)
+                        val cmd = list?.firstOrNull().orEmpty()
+                        if (cmd.isNotBlank()) handleFullscreenVoiceCommand(cmd)
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+                    putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                }
+                sr.startListening(intent)
+            } catch (_: Exception) {
+                showHud("Voice unavailable")
+            }
+        }
+
+        topHudBar.addView(btnExit)
+        topHudBar.addView(btnFit)
+        topHudBar.addView(btnReset)
+        topHudBar.addView(btnVoice)
+
         val scaleDetector = android.view.ScaleGestureDetector(
             this,
             object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
-                    currentScale = (currentScale * detector.scaleFactor).coerceIn(1.0f, 3.0f)
-                    videoWrap.scaleX = currentScale
-                    videoWrap.scaleY = currentScale
-                    resetZoomBtn.visibility = if (currentScale > 1.05f) View.VISIBLE else View.GONE
+                    applyScaleTransform(currentScale * detector.scaleFactor)
                     showHud(String.format(java.util.Locale.US, "Zoom %.1fx", currentScale))
                     return true
                 }
             }
         )
-        var startY = 0f
-        var startX = 0f
-        var isVerticalDrag = false
+
+        var downX = 0f
+        var downY = 0f
+        var lastX = 0f
+        var lastY = 0f
+        var dragMode = 0 // 0=none, 1=bright, 2=vol, 3=seek, 4=pan
         var startBright = 0.5f
         var startVol = 0
-        val maxVol = audioMgr.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val gestureOverlay = View(this).apply {
+        var lastTapTime = 0L
+        var lastTapX = 0f
+
+        // Custom FrameLayout that PROPERLY intercepts Pinch, Brightness, Volume, Seek & Pan without breaking single-tap YouTube controls!
+        val container = object : FrameLayout(this) {
+            override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
+                scaleDetector.onTouchEvent(ev)
+                if (ev.pointerCount >= 2 || scaleDetector.isInProgress) {
+                    return true
+                }
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        downX = ev.x
+                        downY = ev.y
+                        lastX = ev.x
+                        lastY = ev.y
+                        dragMode = 0
+                        startBright = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
+                        startVol = audioMgr.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+                        val now = System.currentTimeMillis()
+                        if (now - lastTapTime < 280L && kotlin.math.abs(ev.x - lastTapX) < 120 * dp) {
+                            lastTapTime = 0L
+                            if (ev.x < width / 2f) {
+                                controlActiveVideoJs("seek_rel", -10.0)
+                                showHud("⏪ -10s")
+                            } else {
+                                controlActiveVideoJs("seek_rel", 10.0)
+                                showHud("⏩ +10s")
+                            }
+                            return true
+                        }
+                        lastTapTime = now
+                        lastTapX = ev.x
+                        showTopBarBriefly()
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.x - downX
+                        val dy = downY - ev.y
+                        if (kotlin.math.abs(dx) > 22 * dp || kotlin.math.abs(dy) > 22 * dp) {
+                            dragMode = when {
+                                currentScale > 1.08f -> 4
+                                kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.25f -> if (downX < width / 2f) 1 else 2
+                                kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f -> 3
+                                else -> 0
+                            }
+                            if (dragMode != 0) return true
+                        }
+                    }
+                }
+                return super.onInterceptTouchEvent(ev)
+            }
+
+            override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
+                scaleDetector.onTouchEvent(ev)
+                if (ev.pointerCount >= 2 || scaleDetector.isInProgress) return true
+                when (ev.actionMasked) {
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val h = height.coerceAtLeast(1).toFloat()
+                        val w = width.coerceAtLeast(1).toFloat()
+                        val dyTotal = downY - ev.y
+                        val dxStep = ev.x - lastX
+                        val dyStep = ev.y - lastY
+                        lastX = ev.x
+                        lastY = ev.y
+                        when (dragMode) {
+                            1 -> {
+                                val nb = (startBright + (dyTotal / (h * 0.65f))).coerceIn(0.05f, 1.0f)
+                                val lp = window.attributes
+                                lp.screenBrightness = nb
+                                window.attributes = lp
+                                showHud("☀ Brightness ${(nb * 100).toInt()}%")
+                            }
+                            2 -> {
+                                val nv = (startVol + ((dyTotal / (h * 0.65f)) * maxVol).toInt()).coerceIn(0, maxVol)
+                                audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, nv, 0)
+                                showHud("🔊 Volume ${((nv * 100f) / maxVol).toInt()}%")
+                            }
+                            3 -> {
+                                val deltaSec = ((ev.x - downX) / w) * 60.0
+                                showHud(String.format(java.util.Locale.US, "%s %.0fs", if (deltaSec >= 0) "⏩ +" else "⏪ ", deltaSec))
+                            }
+                            4 -> {
+                                panX += dxStep
+                                panY += dyStep
+                                applyScaleTransform(currentScale)
+                            }
+                        }
+                        return true
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        if (dragMode == 3) {
+                            val w = width.coerceAtLeast(1).toFloat()
+                            val deltaSec = ((ev.x - downX) / w) * 60.0
+                            if (kotlin.math.abs(deltaSec) >= 2.0) {
+                                controlActiveVideoJs("seek_rel", deltaSec)
+                                showHud(String.format(java.util.Locale.US, "%s %.0fs", if (deltaSec >= 0) "⏩ +" else "⏪ ", deltaSec))
+                            }
+                        }
+                        dragMode = 0
+                        return true
+                    }
+                }
+                return true
+            }
+        }.apply {
+            setBackgroundColor(Color.BLACK)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
+            keepScreenOn = true
         }
-        gestureOverlay.setOnTouchListener { _, ev ->
-            scaleDetector.onTouchEvent(ev)
-            if (ev.pointerCount >= 2 || scaleDetector.isInProgress) {
-                return@setOnTouchListener true
-            }
-            when (ev.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> {
-                    startX = ev.x
-                    startY = ev.y
-                    isVerticalDrag = false
-                    startBright = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
-                    startVol = audioMgr.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
-                }
-                android.view.MotionEvent.ACTION_MOVE -> {
-                    val dy = startY - ev.y
-                    val dx = kotlin.math.abs(ev.x - startX)
-                    if (!isVerticalDrag && kotlin.math.abs(dy) > (24 * dp) && kotlin.math.abs(dy) > dx * 1.5f) {
-                        isVerticalDrag = true
-                    }
-                    if (isVerticalDrag) {
-                        val h = container.height.coerceAtLeast(1).toFloat()
-                        val deltaFrac = dy / (h * 0.65f)
-                        if (startX < container.width / 2f) {
-                            val nb = (startBright + deltaFrac).coerceIn(0.05f, 1.0f)
-                            val lp = window.attributes
-                            lp.screenBrightness = nb
-                            window.attributes = lp
-                            showHud("Brightness ${(nb * 100).toInt()}%")
-                        } else {
-                            val nv = (startVol + (deltaFrac * maxVol).toInt()).coerceIn(0, maxVol)
-                            audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, nv, 0)
-                            showHud("Volume ${((nv * 100f) / maxVol).toInt()}%")
-                        }
-                        return@setOnTouchListener true
-                    }
-                }
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    isVerticalDrag = false
-                }
-            }
-            false
-        }
-        container.addView(gestureOverlay)
+
+        container.addView(videoWrap)
+        container.addView(topHudBar)
         container.addView(hudTv)
-        container.addView(resetZoomBtn)
         customFullscreenContainer = container
         decor.addView(container)
         applyImmersiveFullscreenChrome(true)
+        showTopBarBriefly()
     }
 
     private fun exitWebFullscreen() {
+        try { fsSpeechRecognizer?.destroy() } catch (_: Exception) {}
+        fsSpeechRecognizer = null
+        fsZoomResetAction = null
         val hadCustom = customFullscreenContainer != null
         val container = customFullscreenContainer
         val decor = window.decorView as? FrameLayout
@@ -784,6 +1100,10 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, insets ->
+            if (customFullscreenContainer != null || isCssFullscreenActive) {
+                v.setPadding(0, 0, 0, 0)
+                return@setOnApplyWindowInsetsListener insets
+            }
             val bars = insets.getInsets(
                 androidx.core.view.WindowInsetsCompat.Type.systemBars() or
                 androidx.core.view.WindowInsetsCompat.Type.displayCutout() or
@@ -871,6 +1191,7 @@ class MainActivity : AppCompatActivity() {
                     t.title = rec.title.ifBlank { if (t.isHome) "New Tab" else rec.url }
                     t.savedScrollX = rec.scrollX
                     t.savedScrollY = rec.scrollY
+                    t.lastVideoTimeSec = rec.videoTimeSec
                     t.isGeckoMode = !t.isHome && !isEciPortal(rec.url) && (rec.url.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault)
                     t.needsStateRestore = !t.isHome && !t.isGeckoMode && rec.url.startsWith("http")
                     tabs.add(t)
@@ -6284,6 +6605,14 @@ class MainActivity : AppCompatActivity() {
         var parcel: Parcel? = null
         try {
             tab.url = liveUrl
+            val lt = try { tab.webView.title } catch (_: Exception) { null }
+            if (!lt.isNullOrBlank()) tab.title = lt
+            try {
+                tab.webView.evaluateJavascript("(function(){var v=document.querySelector('video');return v?(v.currentTime||0):0;})();") { res ->
+                    val parsed = res?.trim()?.trim('"')?.toDoubleOrNull() ?: 0.0
+                    if (parsed >= 0.0 && !parsed.isNaN()) tab.lastVideoTimeSec = parsed
+                }
+            } catch (_: Exception) {}
             tab.savedScrollX = tab.webView.scrollX.coerceAtLeast(0)
             tab.savedScrollY = tab.webView.scrollY.coerceAtLeast(0)
             val bundle = Bundle()
@@ -6292,7 +6621,7 @@ class MainActivity : AppCompatActivity() {
                 parcel = Parcel.obtain()
                 bundle.writeToParcel(parcel, 0)
                 val bytes = parcel.marshall()
-                if (bytes.isNotEmpty() && bytes.size <= 2 * 1024 * 1024) {
+                if (bytes.isNotEmpty() && bytes.size <= 5 * 1024 * 1024) {
                     val target = tabStateFile(tab.id)
                     val tmp = java.io.File(target.parentFile, "${target.name}.tmp")
                     tmp.writeBytes(bytes)
@@ -6317,9 +6646,17 @@ class MainActivity : AppCompatActivity() {
             parcel = Parcel.obtain()
             parcel.unmarshall(bytes, 0, bytes.size)
             parcel.setDataPosition(0)
-            val bundle = parcel.readBundle(javaClass.classLoader)
+            val bundle = try { Bundle.CREATOR.createFromParcel(parcel) } catch (_: Exception) { parcel.setDataPosition(0); parcel.readBundle(javaClass.classLoader) }
             val ok = bundle != null && tab.webView.restoreState(bundle) != null
             if (ok) {
+                val vt = tab.lastVideoTimeSec
+                if (vt >= 3.0) {
+                    tab.webView.postDelayed({
+                        try {
+                            tab.webView.evaluateJavascript("(function(){var v=document.querySelector('video');if(v&&Math.abs((v.currentTime||0)-$vt)>2){v.currentTime=$vt;}})();", null)
+                        } catch (_: Exception) {}
+                    }, 1200L)
+                }
                 val sx = tab.savedScrollX
                 val sy = tab.savedScrollY
                 if (sx > 0 || sy > 0) {
@@ -6365,7 +6702,8 @@ class MainActivity : AppCompatActivity() {
                     isHome = tab.isHome,
                     scrollX = tab.savedScrollX,
                     scrollY = tab.savedScrollY,
-                    isPrivate = tab.isPrivate
+                    isPrivate = tab.isPrivate,
+                    videoTimeSec = tab.lastVideoTimeSec
                 )
             )
         }

@@ -25,5 +25,6 @@ data class BrowserTab(
     var isVault: Boolean = false,
     var savedScrollX: Int = 0,
     var savedScrollY: Int = 0,
-    var needsStateRestore: Boolean = false
+    var needsStateRestore: Boolean = false,
+    var lastVideoTimeSec: Double = 0.0
 )

@@ -201,7 +201,8 @@ class PrivacyPrefs(context: Context) {
         val isHome: Boolean,
         val scrollX: Int,
         val scrollY: Int,
-        val isPrivate: Boolean
+        val isPrivate: Boolean,
+        val videoTimeSec: Double = 0.0
     )
 
     fun saveSessionTabRecords(items: List<SavedTabRecord>, activeIndex: Int) {
@@ -215,6 +216,7 @@ class PrivacyPrefs(context: Context) {
                 put("scrollX", r.scrollX)
                 put("scrollY", r.scrollY)
                 put("private", r.isPrivate)
+                put("videoTimeSec", r.videoTimeSec)
             })
         }
         prefs.edit()
@@ -242,7 +244,8 @@ class PrivacyPrefs(context: Context) {
                 val sx = obj.optInt("scrollX", 0).coerceAtLeast(0)
                 val sy = obj.optInt("scrollY", 0).coerceAtLeast(0)
                 val priv = obj.optBoolean("private", true)
-                out.add(SavedTabRecord(tid, u, t, h, sx, sy, priv))
+                val vt = obj.optDouble("videoTimeSec", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
+                out.add(SavedTabRecord(tid, u, t, h, sx, sy, priv, vt))
             }
         } catch (_: Exception) {}
         return out
