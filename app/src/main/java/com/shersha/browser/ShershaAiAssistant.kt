@@ -1916,14 +1916,10 @@ object ShershaAiAssistant {
         }
         val micBtn = TextView(activity).apply {
             text = "🎤"
-            textSize = 16f
+            textSize = 18f
             gravity = Gravity.CENTER
-            background = roundedBox("#111B33", "#FBBF24", 20 * dp, d(1))
-            setPadding(d(9), d(8), d(9), d(8))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { rightMargin = d(5) }
+            background = roundedBox("#1E293B", "#FBBF24", 21 * dp, d(2))
+            layoutParams = LinearLayout.LayoutParams(d(42), d(42)).apply { rightMargin = d(5) }
             setOnClickListener {
                 if (onRequestVoiceInput != null) {
                     stopSpeaking()
@@ -1978,6 +1974,19 @@ object ShershaAiAssistant {
         inputRow.addView(voiceLangBtn)
         inputRow.addView(promptEt)
         inputRow.addView(sendBtn)
+        val voiceBannerBtn = Button(activity).apply {
+            text = "🎤 Tap to Speak (Voice Control • ${getVoiceLangLabel(activity)})"
+            textSize = 12f
+            isAllCaps = false
+            setTypeface(Typeface.DEFAULT_BOLD)
+            setTextColor(Color.parseColor("#0B1120"))
+            background = roundedBox("#FBBF24", "#F59E0B", 18 * dp, d(1))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, d(36)).apply {
+                leftMargin = d(10); rightMargin = d(10); bottomMargin = d(6)
+            }
+            setOnClickListener { micBtn.performClick() }
+        }
+        sheet.addView(voiceBannerBtn)
         sheet.addView(inputRow)
 
         overlay.addView(sheet)

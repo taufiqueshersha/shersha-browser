@@ -266,6 +266,42 @@ object AmbitionTheme {
             orb3 = "#334155",
             accent = "#818CF8",
             style = STYLE_AURORA
+        ),
+        ThemePreset(
+            id = "black_hole_singularity",
+            name = "Black Hole Singularity",
+            subtitle = "Event Horizon Gold & Deep Space Violet",
+            baseTop = "#03010A",
+            baseBottom = "#090418",
+            orb1 = "#F59E0B",
+            orb2 = "#7C3AED",
+            orb3 = "#1E1B4B",
+            accent = "#FBBF24",
+            style = STYLE_AURORA
+        ),
+        ThemePreset(
+            id = "anti_gravity_nebula",
+            name = "Anti-Gravity Nebula",
+            subtitle = "Zero-G Floating Cyan & Neon Magenta",
+            baseTop = "#020817",
+            baseBottom = "#0B1026",
+            orb1 = "#06B6D4",
+            orb2 = "#EC4899",
+            orb3 = "#3B82F6",
+            accent = "#22D3EE",
+            style = STYLE_AURORA
+        ),
+        ThemePreset(
+            id = "supernova_galaxy",
+            name = "Supernova Galaxy",
+            subtitle = "Pulsing Starfield Coral & Electric Indigo",
+            baseTop = "#060312",
+            baseBottom = "#140724",
+            orb1 = "#F43F5E",
+            orb2 = "#6366F1",
+            orb3 = "#0EA5E9",
+            accent = "#FB7185",
+            style = STYLE_AURORA
         )
     )
 

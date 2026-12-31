@@ -189,6 +189,21 @@ class MainActivity : AppCompatActivity() {
                     @Suppress("DEPRECATION")
                     window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
                 }
+                try {
+                    window.decorView.requestApplyInsets()
+                    binding.root.requestApplyInsets()
+                    binding.root.requestLayout()
+                    binding.webViewContainer.requestLayout()
+                    binding.root.postDelayed({
+                        try {
+                            window.decorView.requestApplyInsets()
+                            binding.root.requestApplyInsets()
+                            binding.root.requestLayout()
+                            binding.webViewContainer.requestLayout()
+                            updateVideoButtonUi()
+                        } catch (_: Exception) {}
+                    }, 180L)
+                } catch (_: Exception) {}
                 try { updateVideoButtonUi() } catch (_: Exception) {}
             }
         } catch (_: Exception) {}
@@ -211,13 +226,145 @@ class MainActivity : AppCompatActivity() {
             )
             keepScreenOn = true
         }
-        container.addView(
+        val videoWrap = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        videoWrap.addView(
             view,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
+        container.addView(videoWrap)
+
+        // Sleek Shersha Player-style HUD (Zoom / Brightness / Volume)
+        val dp = resources.displayMetrics.density
+        val hudTv = TextView(this).apply {
+            visibility = View.GONE
+            textSize = 14f
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+            setTextColor(Color.WHITE)
+            setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), (8 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 18 * dp
+                setColor(Color.argb(190, 15, 23, 42))
+                setStroke((1 * dp).toInt(), Color.parseColor("#38BDF8"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+            ).apply { topMargin = (24 * dp).toInt() }
+        }
+        val resetZoomBtn = Button(this).apply {
+            visibility = View.GONE
+            text = "1x Reset"
+            isAllCaps = false
+            textSize = 11.5f
+            setTextColor(Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 14 * dp
+                setColor(Color.argb(180, 15, 23, 42))
+                setStroke((1 * dp).toInt(), Color.parseColor("#A855F7"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                (34 * dp).toInt(),
+                android.view.Gravity.TOP or android.view.Gravity.END
+            ).apply {
+                topMargin = (20 * dp).toInt()
+                rightMargin = (20 * dp).toInt()
+            }
+        }
+        var currentScale = 1.0f
+        resetZoomBtn.setOnClickListener {
+            currentScale = 1.0f
+            videoWrap.scaleX = 1.0f
+            videoWrap.scaleY = 1.0f
+            resetZoomBtn.visibility = View.GONE
+        }
+        val hideHudRunnable = Runnable { hudTv.visibility = View.GONE }
+        fun showHud(msg: String) {
+            hudTv.text = msg
+            hudTv.visibility = View.VISIBLE
+            hudTv.removeCallbacks(hideHudRunnable)
+            hudTv.postDelayed(hideHudRunnable, 950L)
+        }
+        val audioMgr = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val scaleDetector = android.view.ScaleGestureDetector(
+            this,
+            object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+                    currentScale = (currentScale * detector.scaleFactor).coerceIn(1.0f, 3.0f)
+                    videoWrap.scaleX = currentScale
+                    videoWrap.scaleY = currentScale
+                    resetZoomBtn.visibility = if (currentScale > 1.05f) View.VISIBLE else View.GONE
+                    showHud(String.format(java.util.Locale.US, "Zoom %.1fx", currentScale))
+                    return true
+                }
+            }
+        )
+        var startY = 0f
+        var startX = 0f
+        var isVerticalDrag = false
+        var startBright = 0.5f
+        var startVol = 0
+        val maxVol = audioMgr.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val gestureOverlay = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        gestureOverlay.setOnTouchListener { _, ev ->
+            scaleDetector.onTouchEvent(ev)
+            if (ev.pointerCount >= 2 || scaleDetector.isInProgress) {
+                return@setOnTouchListener true
+            }
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    startX = ev.x
+                    startY = ev.y
+                    isVerticalDrag = false
+                    startBright = window.attributes.screenBrightness.let { if (it < 0f) 0.5f else it }
+                    startVol = audioMgr.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dy = startY - ev.y
+                    val dx = kotlin.math.abs(ev.x - startX)
+                    if (!isVerticalDrag && kotlin.math.abs(dy) > (24 * dp) && kotlin.math.abs(dy) > dx * 1.5f) {
+                        isVerticalDrag = true
+                    }
+                    if (isVerticalDrag) {
+                        val h = container.height.coerceAtLeast(1).toFloat()
+                        val deltaFrac = dy / (h * 0.65f)
+                        if (startX < container.width / 2f) {
+                            val nb = (startBright + deltaFrac).coerceIn(0.05f, 1.0f)
+                            val lp = window.attributes
+                            lp.screenBrightness = nb
+                            window.attributes = lp
+                            showHud("Brightness ${(nb * 100).toInt()}%")
+                        } else {
+                            val nv = (startVol + (deltaFrac * maxVol).toInt()).coerceIn(0, maxVol)
+                            audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, nv, 0)
+                            showHud("Volume ${((nv * 100f) / maxVol).toInt()}%")
+                        }
+                        return@setOnTouchListener true
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    isVerticalDrag = false
+                }
+            }
+            false
+        }
+        container.addView(gestureOverlay)
+        container.addView(hudTv)
+        container.addView(resetZoomBtn)
         customFullscreenContainer = container
         decor.addView(container)
         applyImmersiveFullscreenChrome(true)
@@ -1432,6 +1579,16 @@ class MainActivity : AppCompatActivity() {
                     "document.addEventListener('click',function(e){setTimeout(notify,220);setTimeout(notify,650);},true);})();",
                     null
                 )
+                val vipActive = prefs.shieldsEnabled && prefs.adBlockUnlockUntilMs > System.currentTimeMillis()
+                if (vipActive && (url ?: "").contains("youtube.com", ignoreCase = true)) {
+                    view?.evaluateJavascript(
+                        "(function(){if(window.__shYtAdShield)return;window.__shYtAdShield=true;" +
+                        "var st=document.createElement('style');st.textContent='ytd-ad-slot-renderer,ytm-promoted-sparkles-web-renderer,.ytp-ad-overlay-container,.ytp-ad-module,ytm-companion-ad-renderer,ad-slot-renderer{display:none!important;}';document.head.appendChild(st);" +
+                        "setInterval(function(){try{var sk=document.querySelector('.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button');if(sk)sk.click();" +
+                        "var v=document.querySelector('video');var ad=document.querySelector('.ad-showing,.ad-interrupting');if(v&&ad&&isFinite(v.duration)&&v.duration>0){v.currentTime=v.duration;v.muted=false;}}catch(e){}},600);})();",
+                        null
+                    )
+                }
                 if (!isGovPage && (prefs.desktopMode || isAutoDesktopSite(tab.url))) {
                     view?.evaluateJavascript(VideoDetector.PC_CHROME_SHIM_JS, null)
                 }
@@ -2462,6 +2619,12 @@ class MainActivity : AppCompatActivity() {
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         }
         (tab.webView.context as? MutableContextWrapper)?.baseContext = this
+        if (prefs.backgroundPlayEnabled) {
+            try {
+                tab.webView.onResume()
+                tab.webView.resumeTimers()
+            } catch (_: Exception) {}
+        }
 
         if (tab.webView.parent == null) {
             binding.webViewContainer.addView(
