@@ -30,8 +30,21 @@ class GeckoBrowserActivity : AppCompatActivity() {
 
         fun getRuntime(ctx: android.content.Context): GeckoRuntime {
             return sharedRuntime ?: synchronized(this) {
-                sharedRuntime ?: GeckoRuntime.create(ctx.applicationContext).also {
-                    sharedRuntime = it
+                sharedRuntime ?: run {
+                    val rtSettings = org.mozilla.geckoview.GeckoRuntimeSettings.Builder()
+                        .javaScriptEnabled(true)
+                        .automaticFontSizeAdjustment(true)
+                        .consoleOutput(false)
+                        .build()
+                    rtSettings.contentBlocking.setCookieBehavior(
+                        org.mozilla.geckoview.ContentBlocking.CookieBehavior.ACCEPT_ALL
+                    )
+                    rtSettings.contentBlocking.setEnhancedTrackingProtectionLevel(
+                        org.mozilla.geckoview.ContentBlocking.EtpLevel.NONE
+                    )
+                    GeckoRuntime.create(ctx.applicationContext, rtSettings).also {
+                        sharedRuntime = it
+                    }
                 }
             }
         }

@@ -4228,6 +4228,8 @@ class MainActivity : AppCompatActivity() {
                 )
                 .allowJavascript(true)
                 .useTrackingProtection(false)
+                .usePrivateMode(tab.isVault)
+                .suspendMediaWhenInactive(false)
                 .build()
             val session = GeckoSession(settings)
             session.progressDelegate = object : GeckoSession.ProgressDelegate {
@@ -4250,6 +4252,16 @@ class MainActivity : AppCompatActivity() {
                             binding.progressBar.progress = progress
                             binding.progressBar.visibility = if (progress in 1..99) View.VISIBLE else View.GONE
                         }
+                    }
+                }
+
+                override fun onSessionStateChange(s: GeckoSession, state: GeckoSession.SessionState) {
+                    tab.geckoSavedState = state
+                    if (!tab.isVault) {
+                        try {
+                            val sf = java.io.File(tabStateDir(), "gecko_${tab.id}.json")
+                            sf.writeText(state.toString())
+                        } catch (_: Exception) {}
                     }
                 }
 
@@ -4387,6 +4399,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             session.promptDelegate = createGeckoPromptDelegate()
+            session.setPriorityHint(GeckoSession.PRIORITY_HIGH)
             session.open(GeckoBrowserActivity.getRuntime(this))
             tab.geckoSession = session
             ensureGeckoCaptchaExtension()
@@ -4430,7 +4443,20 @@ class MainActivity : AppCompatActivity() {
             binding.tvModeBadge.text = "${if (tab.isPrivate) "Private" else "Standard"}$desktopTag • Firefox Gecko"
         }
 
-        tab.geckoSession?.loadUri(url)
+        val saved = tab.geckoSavedState ?: try {
+            val sf = java.io.File(tabStateDir(), "gecko_${tab.id}.json")
+            if (sf.exists() && sf.length() > 2L) GeckoSession.SessionState.fromString(sf.readText()) else null
+        } catch (_: Exception) { null }
+        if (saved != null && tab.geckoSession?.isOpen == true && tab.needsStateRestore) {
+            tab.needsStateRestore = false
+            try {
+                tab.geckoSession?.restoreState(saved)
+            } catch (_: Exception) {
+                tab.geckoSession?.loadUri(url)
+            }
+        } else {
+            tab.geckoSession?.loadUri(url)
+        }
     }
 
     private fun openInCustomTab(url: String) {
@@ -6784,6 +6810,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         persistSession()
         super.onStop()
+        try { CookieManager.getInstance().flush() } catch (_: Exception) {}
         tabs.filter { !it.isHome && (it.isMediaPlaying || it == currentTab()) }.forEach { t ->
             if (prefs.backgroundPlayEnabled) {
                 try {
@@ -6807,16 +6834,24 @@ class MainActivity : AppCompatActivity() {
             if (t.isGeckoMode && !t.isHome) {
                 if (t.geckoSession == null || t.geckoSession?.isOpen != true) {
                     if (t.url.startsWith("http")) {
+                        t.needsStateRestore = (t.geckoSavedState != null || java.io.File(tabStateDir(), "gecko_${t.id}.json").exists())
                         t.geckoSession = null
                         loadIntoGeckoTab(t, t.url, makeVisible = true)
                     }
                 } else {
                     val gv = getOrCreateGeckoViewForTab(t)
-                    gv.visibility = View.VISIBLE
-                    gv.bringToFront()
-                    gv.requestLayout()
-                    gv.invalidate()
-                    t.geckoSession?.setActive(true)
+                    t.webView.visibility = View.GONE
+                    gv.visibility = View.INVISIBLE
+                    gv.post {
+                        try {
+                            gv.visibility = View.VISIBLE
+                            gv.bringToFront()
+                            t.geckoSession?.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+                            t.geckoSession?.setActive(true)
+                            gv.requestLayout()
+                            gv.invalidate()
+                        } catch (_: Exception) {}
+                    }
                 }
                 updateFloatingCaptchaVisibility(t)
             } else if (!t.isHome) {
@@ -6837,9 +6872,11 @@ class MainActivity : AppCompatActivity() {
             if (t.isGeckoMode && !t.isHome && t.geckoSession?.isOpen == true) {
                 t.geckoView?.let { gv ->
                     gv.visibility = View.VISIBLE
+                    gv.bringToFront()
                     gv.requestLayout()
                     gv.invalidate()
                 }
+                t.geckoSession?.setPriorityHint(GeckoSession.PRIORITY_HIGH)
                 t.geckoSession?.setActive(true)
             } else if (!t.isHome) {
                 t.webView.onResume()
