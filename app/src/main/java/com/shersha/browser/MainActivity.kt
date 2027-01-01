@@ -1229,7 +1229,7 @@ class MainActivity : AppCompatActivity() {
                     t.savedScrollX = rec.scrollX
                     t.savedScrollY = rec.scrollY
                     t.lastVideoTimeSec = rec.videoTimeSec
-                    t.isGeckoMode = !t.isHome && !isEciPortal(rec.url) && (rec.url.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault)
+                    t.isGeckoMode = !t.isHome && !isEciPortal(rec.url) && prefs.geckoEngineDefault
                     t.needsStateRestore = !t.isHome && !t.isGeckoMode && rec.url.startsWith("http")
                     tabs.add(t)
                 }
@@ -1707,7 +1707,7 @@ class MainActivity : AppCompatActivity() {
             ): WebResourceResponse? {
                 val reqUrl = request?.url?.toString()
                 val isGovReq = reqUrl?.contains(".gov.in", true) == true || reqUrl?.contains(".nic.in", true) == true
-                if (request?.isForMainFrame == true && reqUrl != null && reqUrl.contains("smartpds.nic.in", true) && (request.method ?: "GET").equals("GET", true)) {
+                if (false && request?.isForMainFrame == true && reqUrl != null && reqUrl.contains("smartpds.nic.in", true) && (request.method ?: "GET").equals("GET", true)) {
                     try {
                         val conn = (java.net.URL(reqUrl).openConnection() as java.net.HttpURLConnection).apply {
                             connectTimeout = 8000
@@ -5082,7 +5082,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (!isEciPortal(url) && (url.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault || tab.isGeckoMode)) {
+        if (!isEciPortal(url) && (prefs.geckoEngineDefault || tab.isGeckoMode)) {
             loadIntoGeckoTab(tab, url, makeVisible = true)
             return
         }
@@ -6841,17 +6841,12 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     val gv = getOrCreateGeckoViewForTab(t)
                     t.webView.visibility = View.GONE
-                    gv.visibility = View.INVISIBLE
-                    gv.post {
-                        try {
-                            gv.visibility = View.VISIBLE
-                            gv.bringToFront()
-                            t.geckoSession?.setPriorityHint(GeckoSession.PRIORITY_HIGH)
-                            t.geckoSession?.setActive(true)
-                            gv.requestLayout()
-                            gv.invalidate()
-                        } catch (_: Exception) {}
-                    }
+                    gv.visibility = View.VISIBLE
+                    gv.bringToFront()
+                    t.geckoSession?.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+                    t.geckoSession?.setActive(true)
+                    gv.requestLayout()
+                    gv.invalidate()
                 }
                 updateFloatingCaptchaVisibility(t)
             } else if (!t.isHome) {
