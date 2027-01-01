@@ -1229,7 +1229,7 @@ class MainActivity : AppCompatActivity() {
                     t.savedScrollX = rec.scrollX
                     t.savedScrollY = rec.scrollY
                     t.lastVideoTimeSec = rec.videoTimeSec
-                    t.isGeckoMode = !t.isHome && !isEciPortal(rec.url) && prefs.geckoEngineDefault
+                    t.isGeckoMode = !t.isHome && !isEciPortal(rec.url) && (rec.url.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault)
                     t.needsStateRestore = !t.isHome && !t.isGeckoMode && rec.url.startsWith("http")
                     tabs.add(t)
                 }
@@ -5082,7 +5082,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        if (!isEciPortal(url) && (prefs.geckoEngineDefault || tab.isGeckoMode)) {
+        if (!isEciPortal(url) && (url.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault || tab.isGeckoMode)) {
             loadIntoGeckoTab(tab, url, makeVisible = true)
             return
         }
