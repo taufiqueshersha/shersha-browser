@@ -277,7 +277,7 @@ object AmbitionTheme {
             orb2 = "#7C3AED",
             orb3 = "#1E1B4B",
             accent = "#FBBF24",
-            style = STYLE_AURORA
+            style = STYLE_COSMIC
         ),
         ThemePreset(
             id = "anti_gravity_nebula",
@@ -289,7 +289,7 @@ object AmbitionTheme {
             orb2 = "#EC4899",
             orb3 = "#3B82F6",
             accent = "#22D3EE",
-            style = STYLE_AURORA
+            style = STYLE_COSMIC
         ),
         ThemePreset(
             id = "supernova_galaxy",
@@ -301,7 +301,67 @@ object AmbitionTheme {
             orb2 = "#6366F1",
             orb3 = "#0EA5E9",
             accent = "#FB7185",
-            style = STYLE_AURORA
+            style = STYLE_COSMIC
+        ),
+        ThemePreset(
+            id = "event_horizon_2050",
+            name = "Event Horizon 2050",
+            subtitle = "Animated Accretion Ring & Lensing Void",
+            baseTop = "#010006",
+            baseBottom = "#0D0420",
+            orb1 = "#FF6B00",
+            orb2 = "#9333EA",
+            orb3 = "#FACC15",
+            accent = "#FB923C",
+            style = STYLE_COSMIC
+        ),
+        ThemePreset(
+            id = "warp_drive_hyperjump",
+            name = "Warp Drive 2050",
+            subtitle = "Hyperspace Cyan Trails & Quantum Grid",
+            baseTop = "#010612",
+            baseBottom = "#04162E",
+            orb1 = "#00F5FF",
+            orb2 = "#2563EB",
+            orb3 = "#7C3AED",
+            accent = "#00F5FF",
+            style = STYLE_FUTURISTIC
+        ),
+        ThemePreset(
+            id = "quantum_neural_matrix",
+            name = "Quantum Neural Matrix",
+            subtitle = "2050 Holo Emerald & Synaptic Violet",
+            baseTop = "#020B0A",
+            baseBottom = "#061C1B",
+            orb1 = "#10B981",
+            orb2 = "#06B6D4",
+            orb3 = "#8B5CF6",
+            accent = "#34D399",
+            style = STYLE_FUTURISTIC
+        ),
+        ThemePreset(
+            id = "cyber_aurora_nebula",
+            name = "Cyber Aurora Nebula",
+            subtitle = "Holographic Teal Ribbons & Deep Cosmos",
+            baseTop = "#030414",
+            baseBottom = "#0E1032",
+            orb1 = "#2DD4BF",
+            orb2 = "#E879F9",
+            orb3 = "#38BDF8",
+            accent = "#2DD4BF",
+            style = STYLE_COSMIC
+        ),
+        ThemePreset(
+            id = "dyson_sphere_orbit",
+            name = "Dyson Sphere 2050",
+            subtitle = "Solar Megastructure Gold & Void Indigo",
+            baseTop = "#040308",
+            baseBottom = "#160D1E",
+            orb1 = "#FBBF24",
+            orb2 = "#F97316",
+            orb3 = "#4F46E5",
+            accent = "#FCD34D",
+            style = STYLE_COSMIC
         )
     )
 

@@ -18,7 +18,7 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="12dp">
+        android:paddingBottom="10dp">
 
         <TextView
             android:id="@+id/tvSheetTitle"
@@ -39,10 +39,56 @@
             android:textColor="@color/danger_red" />
     </LinearLayout>
 
-    <ScrollView
+    <!-- PINNED TOP ACTION BAR: ALWAYS VISIBLE EVEN WITH 50+ TABS -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:maxHeight="360dp">
+        android:layout_marginBottom="8dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnAddPrivateTab"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:backgroundTint="@color/accent_purple"
+            android:text="+ Private Tab"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnAddNormalTab"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:backgroundTint="@color/accent_orange"
+            android:text="+ Normal Tab"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/btnAddVaultTab"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_marginBottom="10dp"
+        android:backgroundTint="#F59E0B"
+        android:text="🔒 Locked Vault Tab (Full Private + History Lock)"
+        android:textAllCaps="false"
+        android:textColor="#0B0E1D"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fadeScrollbars="false"
+        android:scrollbars="vertical">
 
         <LinearLayout
             android:id="@+id/tabsListContainer"
@@ -50,42 +96,4 @@
             android:layout_height="wrap_content"
             android:orientation="vertical" />
     </ScrollView>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btnAddPrivateTab"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_marginEnd="6dp"
-            android:layout_weight="1"
-            android:backgroundTint="@color/accent_purple"
-            android:text="+ Private Tab"
-            android:textColor="#FFFFFF" />
-
-        <Button
-            android:id="@+id/btnAddNormalTab"
-            android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:backgroundTint="@color/accent_orange"
-            android:text="+ Normal Tab"
-            android:textColor="#FFFFFF" />
-    </LinearLayout>
-
-    <Button
-        android:id="@+id/btnAddVaultTab"
-        android:layout_width="match_parent"
-        android:layout_height="46dp"
-        android:layout_marginTop="8dp"
-        android:backgroundTint="#F59E0B"
-        android:text="🔒 Locked Vault Tab (Full Private + History Lock)"
-        android:textAllCaps="false"
-        android:textColor="#0B0E1D"
-        android:textStyle="bold" />
 </LinearLayout>

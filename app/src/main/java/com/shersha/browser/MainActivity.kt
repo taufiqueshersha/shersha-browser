@@ -600,11 +600,17 @@ class MainActivity : AppCompatActivity() {
                     android.view.MotionEvent.ACTION_MOVE -> {
                         val dx = ev.x - downX
                         val dy = downY - ev.y
-                        if (kotlin.math.abs(dx) > 22 * dp || kotlin.math.abs(dy) > 22 * dp) {
+                        if (kotlin.math.abs(dx) > 16 * dp || kotlin.math.abs(dy) > 16 * dp) {
+                            val inLeftEdge = downX < width * 0.22f
+                            val inRightEdge = downX > width * 0.78f
+                            val inBottomSeek = downY > height * 0.78f
                             dragMode = when {
+                                currentScale > 1.08f && inLeftEdge && kotlin.math.abs(dy) > kotlin.math.abs(dx) -> 1
+                                currentScale > 1.08f && inRightEdge && kotlin.math.abs(dy) > kotlin.math.abs(dx) -> 2
+                                currentScale > 1.08f && inBottomSeek && kotlin.math.abs(dx) > kotlin.math.abs(dy) -> 3
                                 currentScale > 1.08f -> 4
-                                kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.25f -> if (downX < width / 2f) 1 else 2
-                                kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f -> 3
+                                kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.15f -> if (downX < width / 2f) 1 else 2
+                                kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.15f -> 3
                                 else -> 0
                             }
                             if (dragMode != 0) return true
@@ -635,7 +641,7 @@ class MainActivity : AppCompatActivity() {
                                 showHud("☀ Brightness ${(nb * 100).toInt()}%")
                             }
                             2 -> {
-                                val nv = (startVol + ((dyTotal / (h * 0.65f)) * maxVol).toInt()).coerceIn(0, maxVol)
+                                val nv = (startVol + kotlin.math.round((dyTotal / (h * 0.55f)) * maxVol).toInt()).coerceIn(0, maxVol)
                                 audioMgr.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, nv, 0)
                                 showHud("🔊 Volume ${((nv * 100f) / maxVol).toInt()}%")
                             }
@@ -993,6 +999,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyFullThemeChrome(preset: AmbitionTheme.ThemePreset) {
+        try {
+            AmbitionTheme.apply(this, binding.homeDashboard)
+            AmbitionTheme.applyWindowChrome(this, preset)
+            val topCol = Color.parseColor(preset.baseTop)
+            val botCol = Color.parseColor(preset.baseBottom)
+            val accCol = Color.parseColor(preset.accent)
+            binding.topBar.setBackgroundColor(topCol)
+            binding.bottomBar.setBackgroundColor(botCol)
+            binding.progressBar.progressTintList = android.content.res.ColorStateList.valueOf(accCol)
+            val dp = resources.displayMetrics.density
+            binding.tvTabCount.setTextColor(accCol)
+            binding.etUrl.background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 18 * dp
+                setColor(Color.argb(185, 11, 16, 32))
+                setStroke((1.3f * dp).toInt(), accCol)
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun setupAnimatedBranding() {
         val dp = resources.displayMetrics.density
         loadAnimatedLogo(binding.ivSplashLogo, 28f * dp)
@@ -1000,9 +1026,7 @@ class MainActivity : AppCompatActivity() {
         startTitleShimmer(binding.tvSplashTitle)
         startTitleShimmer(binding.tvHomeTitle)
         val activeTheme = AmbitionTheme.getCurrent(this)
-        AmbitionTheme.apply(this, binding.homeDashboard)
-        AmbitionTheme.applyWindowChrome(this, activeTheme)
-        try { binding.topBar.setBackgroundColor(Color.parseColor(activeTheme.baseTop)) } catch (_: Exception) {}
+        applyFullThemeChrome(activeTheme)
         // Add sleek floating ⚡ Theme button on top-right of Home Screen
         if (binding.homeDashboard.findViewWithTag<View>("ambition_theme_btn") == null) {
             val themeBtn = TextView(this).apply {
@@ -1015,13 +1039,12 @@ class MainActivity : AppCompatActivity() {
                 setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
                 setOnClickListener {
                     AmbitionTheme.showThemePicker(this@MainActivity) { preset ->
-                        AmbitionTheme.apply(this@MainActivity, binding.homeDashboard)
-                        AmbitionTheme.applyWindowChrome(this@MainActivity, preset)
-                        try { binding.topBar.setBackgroundColor(Color.parseColor(preset.baseTop)) } catch (_: Exception) {}
+                        applyFullThemeChrome(preset)
                         text = if (preset.style == AmbitionTheme.STYLE_FUTURISTIC) "⚡ Themes" else "🎨 Themes"
                         setTextColor(Color.parseColor(preset.accent))
                         background = AmbitionTheme.makePill(preset.accent, "#80050B18", 40f * dp)
                         binding.homeDashboard.findViewWithTag<View>("shersha_ai_btn")?.background = AmbitionTheme.makeGlassCard(preset.accent, preset.accent, 40f * dp, 1)
+                        binding.homeDashboard.findViewWithTag<View>("shersha_voice_btn")?.background = AmbitionTheme.makePill(preset.accent, "#80151C32", 40f * dp)
                     }
                 }
             }
@@ -1065,9 +1088,23 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
+            val voiceBtn = TextView(this).apply {
+                tag = "shersha_voice_btn"
+                text = "🎤 Voice"
+                textSize = 11.5f
+                setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+                setTextColor(Color.parseColor("#FBBF24"))
+                background = AmbitionTheme.makePill("#FBBF24", "#80151C32", 40f * dp)
+                setPadding((11 * dp).toInt(), (6 * dp).toInt(), (11 * dp).toInt(), (6 * dp).toInt())
+                setOnClickListener { launchAiVoiceInput() }
+            }
             val topBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
+                addView(voiceBtn, LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = (7 * dp).toInt() })
                 addView(aiBtn, LinearLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                     android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2108,6 +2145,11 @@ class MainActivity : AppCompatActivity() {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet())
         }
+        try {
+            val cm = CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            cm.setAcceptThirdPartyCookies(wv, !prefs.blockThirdPartyCookies)
+        } catch (_: Exception) {}
         wv.setInitialScale(0)
     }
 
@@ -6726,11 +6768,14 @@ class MainActivity : AppCompatActivity() {
         prefs.lastLaunchClean = true
         persistSession()
         super.onPause()
-        val tab = currentTab()
-        if (prefs.backgroundPlayEnabled && tab != null && !tab.isHome && tab.isMediaPlaying) {
-            tab.webView.resumeTimers()
-            tab.webView.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
-            BackgroundPlayService.start(this, tab.title.ifBlank { "Playing in background" })
+        val mediaTab = tabs.firstOrNull { !it.isHome && it.isMediaPlaying } ?: currentTab()
+        if (prefs.backgroundPlayEnabled && mediaTab != null && !mediaTab.isHome && mediaTab.isMediaPlaying) {
+            try {
+                mediaTab.webView.onResume()
+                mediaTab.webView.resumeTimers()
+                mediaTab.webView.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
+            } catch (_: Exception) {}
+            BackgroundPlayService.start(this, mediaTab.title.ifBlank { "Playing in background" })
         } else {
             BackgroundPlayService.stop(this)
         }
@@ -6739,10 +6784,13 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         persistSession()
         super.onStop()
-        val tab = currentTab()
-        if (prefs.backgroundPlayEnabled && tab != null && !tab.isHome) {
-            tab.webView.onResume()
-            tab.webView.resumeTimers()
+        tabs.filter { !it.isHome && (it.isMediaPlaying || it == currentTab()) }.forEach { t ->
+            if (prefs.backgroundPlayEnabled) {
+                try {
+                    t.webView.onResume()
+                    t.webView.resumeTimers()
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -6829,7 +6877,7 @@ class MainActivity : AppCompatActivity() {
         try { bannerAdView?.destroy() } catch (_: Exception) {}
         try { activeNativeAd?.destroy() } catch (_: Exception) {}
         persistSession()
-        val tab = currentTab()
+        val tab = tabs.firstOrNull { !it.isHome && it.isMediaPlaying } ?: currentTab()
         val keepPlaying = prefs.backgroundPlayEnabled && tab != null && !tab.isHome && tab.isMediaPlaying
         if (keepPlaying) {
             tabs.forEach { (it.webView.context as? MutableContextWrapper)?.baseContext = applicationContext }
