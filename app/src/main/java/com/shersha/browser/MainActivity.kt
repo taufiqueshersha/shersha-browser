@@ -3101,6 +3101,139 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) { "Preview" }
     }
 
+    private fun showGeckoPopupMiniTab(parentTab: BrowserTab, childSession: GeckoSession, initialUri: String) {
+        val dp = resources.displayMetrics.density
+        val activeTheme = AmbitionTheme.getCurrent(this)
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 20 * dp
+                setColor(Color.parseColor("#0B1020"))
+                setStroke((1.5f * dp).toInt(), Color.parseColor(activeTheme.accent))
+            }
+            setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding((6 * dp).toInt(), (2 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt())
+        }
+        val tvTitle = TextView(this).apply {
+            text = if (initialUri.startsWith("blob:", true)) "📄 PDF Document Preview" else "🖼 Document / Image Preview"
+            textSize = 13.5f
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+            setTextColor(Color.WHITE)
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        fun mkBtn(lbl: String, strokeHex: String): TextView = TextView(this).apply {
+            text = lbl
+            textSize = 11f
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+            setTextColor(Color.WHITE)
+            background = AmbitionTheme.makePill(strokeHex, "#1A2238", 16f * dp)
+            setPadding((10 * dp).toInt(), (5 * dp).toInt(), (10 * dp).toInt(), (5 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = (6 * dp).toInt()
+            }
+        }
+        val btnPromote = mkBtn("↗ Tab", "#38BDF8")
+        val btnClose = mkBtn("✕", "#EF4444")
+
+        val popupGv = GeckoView(this).apply {
+            setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+            setBackgroundColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        var promotedToTab = false
+        var liveTitle = tvTitle.text.toString()
+
+        childSession.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(s: GeckoSession, title: String?) {
+                if (!title.isNullOrBlank() && title.length <= 60) {
+                    liveTitle = title
+                    runOnUiThread {
+                        tvTitle.text = if (title.contains("PDF", true) || initialUri.startsWith("blob:", true)) "📄 $title" else "🖼 $title"
+                    }
+                }
+            }
+            override fun onExternalResponse(s: GeckoSession, response: WebResponse) {
+                val dlUrl = response.uri
+                val cDisp = response.headers["Content-Disposition"] ?: response.headers["content-disposition"]
+                val mime = response.headers["Content-Type"] ?: response.headers["content-type"] ?: "application/octet-stream"
+                val cLen = (response.headers["Content-Length"] ?: response.headers["content-length"])?.toLongOrNull() ?: -1L
+                val fname = URLUtil.guessFileName(dlUrl, cDisp, mime)
+                val bodyStream = response.body
+                if (bodyStream != null) {
+                    runOnUiThread { Toast.makeText(this@MainActivity, "Downloading $fname…", Toast.LENGTH_SHORT).show() }
+                    FileDownloader.saveStreamDownload(applicationContext, prefs, bodyStream, fname, mime, cLen, parentTab.url)
+                } else {
+                    runOnUiThread { startRealDownload(dlUrl, fname, mime, desktopUa, parentTab.url) }
+                }
+            }
+        }
+
+        popupGv.setSession(childSession)
+        try {
+            childSession.open(GeckoBrowserActivity.getRuntime(this))
+            childSession.setActive(true)
+        } catch (_: Exception) {}
+
+        val hintTv = TextView(this).apply {
+            text = "Pinch to zoom • Close (✕) to return straight to your logged-in tab"
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, (6 * dp).toInt(), 0, (2 * dp).toInt())
+        }
+
+        btnPromote.setOnClickListener {
+            promotedToTab = true
+            try { popupGv.releaseSession() } catch (_: Exception) {}
+            dialog.dismiss()
+            createNewTab(isPrivate = parentTab.isPrivate, initialUrl = null, isVault = parentTab.isVault)
+            val newTab = currentTab() ?: return@setOnClickListener
+            newTab.isHome = false
+            newTab.isGeckoMode = true
+            newTab.containerId = parentTab.containerId
+            newTab.title = liveTitle
+            newTab.url = if (initialUri.startsWith("http")) initialUri else parentTab.url
+            newTab.geckoSession = childSession
+            val gv = getOrCreateGeckoViewForTab(newTab)
+            newTab.webView.visibility = View.GONE
+            gv.visibility = View.VISIBLE
+            gv.bringToFront()
+            childSession.setActive(true)
+            persistSession()
+        }
+        btnClose.setOnClickListener { dialog.dismiss() }
+
+        dialog.setOnDismissListener {
+            if (!promotedToTab) {
+                try { popupGv.releaseSession() } catch (_: Exception) {}
+                try { childSession.close() } catch (_: Exception) {}
+            }
+        }
+
+        header.addView(tvTitle)
+        header.addView(btnPromote)
+        header.addView(btnClose)
+        root.addView(header)
+        root.addView(popupGv)
+        root.addView(hintTv)
+
+        dialog.setContentView(root)
+        val dm = resources.displayMetrics
+        dialog.window?.setLayout((dm.widthPixels * 0.94).toInt(), (dm.heightPixels * 0.84).toInt())
+        dialog.show()
+    }
+
     private fun showMediaPopupMiniTab(url: String, titleHint: String) {
         val isPdf = url.substringBefore("?").substringBefore("#").lowercase(java.util.Locale.ROOT).endsWith(".pdf")
         val dp = resources.displayMetrics.density
@@ -4509,15 +4642,8 @@ class MainActivity : AppCompatActivity() {
                     val result = GeckoResult<GeckoSession>()
                     runOnUiThread {
                         try {
-                            createNewTab(
-                                isPrivate = tab.isPrivate,
-                                initialUrl = null,
-                                isVault = tab.isVault
-                            )
-                            val childTab = currentTab() ?: throw IllegalStateException("No child tab")
-                            childTab.isHome = false
-                            childTab.isGeckoMode = true
-                            childTab.url = if (uri.startsWith("http")) uri else tab.url
+                            val isSmartPdsChild = tab.url.contains("smartpds.nic.in", true) || uri.contains("smartpds.nic.in", true)
+                            val openAsPopup = uri.startsWith("blob:", true) || isPreviewableMediaUrl(uri) || isSmartPdsChild
                             val childSettings = GeckoSessionSettings.Builder()
                                 .userAgentMode(
                                     if (useDesktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
@@ -4529,11 +4655,32 @@ class MainActivity : AppCompatActivity() {
                                 )
                                 .allowJavascript(true)
                                 .useTrackingProtection(false)
+                                .usePrivateMode(tab.isVault)
+                                .apply {
+                                    if (prefs.perTabCookieContainers && !tab.isVault && tab.containerId.isNotBlank()) {
+                                        contextId(tab.containerId)
+                                    }
+                                }
                                 .build()
                             val childSession = GeckoSession(childSettings)
+                            childSession.promptDelegate = createGeckoPromptDelegate()
+                            if (openAsPopup) {
+                                showGeckoPopupMiniTab(tab, childSession, uri)
+                                result.complete(childSession)
+                                return@runOnUiThread
+                            }
                             childSession.contentDelegate = s.contentDelegate
                             childSession.navigationDelegate = s.navigationDelegate
-                            childSession.promptDelegate = createGeckoPromptDelegate()
+                            createNewTab(
+                                isPrivate = tab.isPrivate,
+                                initialUrl = null,
+                                isVault = tab.isVault
+                            )
+                            val childTab = currentTab() ?: throw IllegalStateException("No child tab")
+                            childTab.isHome = false
+                            childTab.isGeckoMode = true
+                            childTab.containerId = tab.containerId
+                            childTab.url = if (uri.startsWith("http")) uri else tab.url
                             childTab.geckoSession = childSession
                             val gv = getOrCreateGeckoViewForTab(childTab)
                             gv.setBackgroundColor(Color.WHITE)
