@@ -7005,7 +7005,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         } finally {
             try { parcel?.recycle() } catch (_: Exception) {}
         }
@@ -7054,7 +7054,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun persistSession() {
+    private var lastFullStateSaveMs: Long = 0L
+
+    private fun persistSession(saveFullWebViewState: Boolean = false) {
         if (!::prefs.isInitialized) return
         if (prefs.clearOnExit) {
             prefs.clearSessionTabs()
@@ -7065,9 +7067,14 @@ class MainActivity : AppCompatActivity() {
         if (activeNonVault.isEmpty()) return
         val activeIds = mutableSetOf<Long>()
         val records = mutableListOf<PrivacyPrefs.SavedTabRecord>()
+        val nowMs = System.currentTimeMillis()
+        val doFullSave = saveFullWebViewState && (nowMs - lastFullStateSaveMs >= 3000L || saveFullWebViewState)
+        if (doFullSave) lastFullStateSaveMs = nowMs
         activeNonVault.forEach { tab ->
             activeIds.add(tab.id)
-            saveWebViewStateToDisk(tab)
+            if (doFullSave) {
+                try { saveWebViewStateToDisk(tab) } catch (_: Throwable) {}
+            }
             records.add(
                 PrivacyPrefs.SavedTabRecord(
                     id = tab.id,
@@ -7099,7 +7106,7 @@ class MainActivity : AppCompatActivity() {
             VaultBrowserManager.lock()
         }
         prefs.lastLaunchClean = true
-        persistSession()
+        persistSession(saveFullWebViewState = true)
         super.onPause()
         val mediaTab = tabs.firstOrNull { !it.isHome && it.isMediaPlaying }
         val activeOpenCount = tabs.count { !it.isHome && it.url.startsWith("http") }
@@ -7110,22 +7117,18 @@ class MainActivity : AppCompatActivity() {
                 mediaTab.webView.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
             } catch (_: Exception) {}
             BackgroundPlayService.start(this, mediaTab.title.ifBlank { "Playing in background" })
-        } else if (prefs.keepAppAliveInBackground && activeOpenCount > 0) {
-            try {
-                currentTab()?.webView?.resumeTimers()
-                CookieManager.getInstance().flush()
-            } catch (_: Exception) {}
-            BackgroundPlayService.start(this, "Shersha Active • $activeOpenCount tab(s) protected in background")
         } else {
+            try { CookieManager.getInstance().flush() } catch (_: Exception) {}
             BackgroundPlayService.stop(this)
         }
+        // Non-media keep-alive uses persisted cookies + tab/session state (avoids Android 14-16 mediaPlayback FGS kills)
     }
 
     override fun onStop() {
-        persistSession()
+        persistSession(saveFullWebViewState = true)
         super.onStop()
         try { CookieManager.getInstance().flush() } catch (_: Exception) {}
-        tabs.filter { !it.isHome && (it.isMediaPlaying || it == currentTab()) }.forEach { t ->
+        tabs.filter { !it.isHome && it.isMediaPlaying }.forEach { t ->
             if (prefs.backgroundPlayEnabled) {
                 try {
                     t.webView.onResume()
@@ -7222,7 +7225,7 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
         try { bannerAdView?.destroy() } catch (_: Exception) {}
         try { activeNativeAd?.destroy() } catch (_: Exception) {}
-        persistSession()
+        persistSession(saveFullWebViewState = true)
         val tab = tabs.firstOrNull { !it.isHome && it.isMediaPlaying } ?: currentTab()
         val keepPlaying = prefs.backgroundPlayEnabled && tab != null && !tab.isHome && tab.isMediaPlaying
         if (keepPlaying) {

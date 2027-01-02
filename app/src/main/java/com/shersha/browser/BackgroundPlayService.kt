@@ -38,14 +38,16 @@ class BackgroundPlayService : Service() {
         const val ACTION_STOP = "com.shersha.browser.STOP_BG_PLAY"
 
         fun start(context: Context, title: String = "Media playing in background") {
-            val intent = Intent(context, BackgroundPlayService::class.java).apply {
-                putExtra("title", title)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            try {
+                val intent = Intent(context, BackgroundPlayService::class.java).apply {
+                    putExtra("title", title)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (_: Throwable) {}
         }
 
         fun stop(context: Context) {
@@ -89,7 +91,21 @@ class BackgroundPlayService : Service() {
         createChannel()
         isPlaying = true
         currentTitle = intent?.getStringExtra("title") ?: "Shersha Background Audio"
-        startForeground(NOTIF_ID, buildNotification(currentTitle))
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIF_ID,
+                    buildNotification(currentTitle),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(NOTIF_ID, buildNotification(currentTitle))
+            }
+        } catch (_: Throwable) {
+            releaseLocks()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         return START_STICKY
     }
 
@@ -143,8 +159,8 @@ class BackgroundPlayService : Service() {
     }
 
     private fun releaseLocks() {
-        if (wakeLock?.isHeld == true) wakeLock?.release()
-        if (wifiLock?.isHeld == true) wifiLock?.release()
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) {}
+        try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Throwable) {}
     }
 
     override fun onDestroy() {
