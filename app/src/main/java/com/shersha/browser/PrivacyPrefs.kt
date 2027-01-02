@@ -73,6 +73,14 @@ class PrivacyPrefs(context: Context) {
         get() = prefs.getBoolean("clear_on_exit", false)
         set(value) = prefs.edit().putBoolean("clear_on_exit", value).apply()
 
+    var perTabCookieContainers: Boolean
+        get() = prefs.getBoolean("per_tab_cookie_containers", true)
+        set(value) = prefs.edit().putBoolean("per_tab_cookie_containers", value).apply()
+
+    var keepAppAliveInBackground: Boolean
+        get() = prefs.getBoolean("keep_app_alive_bg", true)
+        set(value) = prefs.edit().putBoolean("keep_app_alive_bg", value).apply()
+
     var forceDarkPages: Boolean
         get() = prefs.getBoolean("force_dark", true)
         set(value) = prefs.edit().putBoolean("force_dark", value).apply()
@@ -202,7 +210,8 @@ class PrivacyPrefs(context: Context) {
         val scrollX: Int,
         val scrollY: Int,
         val isPrivate: Boolean,
-        val videoTimeSec: Double = 0.0
+        val videoTimeSec: Double = 0.0,
+        val containerId: String = ""
     )
 
     fun saveSessionTabRecords(items: List<SavedTabRecord>, activeIndex: Int) {
@@ -217,6 +226,7 @@ class PrivacyPrefs(context: Context) {
                 put("scrollY", r.scrollY)
                 put("private", r.isPrivate)
                 put("videoTimeSec", r.videoTimeSec)
+                put("containerId", r.containerId)
             })
         }
         prefs.edit()
@@ -245,7 +255,8 @@ class PrivacyPrefs(context: Context) {
                 val sy = obj.optInt("scrollY", 0).coerceAtLeast(0)
                 val priv = obj.optBoolean("private", true)
                 val vt = obj.optDouble("videoTimeSec", 0.0).let { if (it.isNaN() || it < 0.0) 0.0 else it }
-                out.add(SavedTabRecord(tid, u, t, h, sx, sy, priv, vt))
+                val cid = obj.optString("containerId", "")
+                out.add(SavedTabRecord(tid, u, t, h, sx, sy, priv, vt, cid))
             }
         } catch (_: Exception) {}
         return out

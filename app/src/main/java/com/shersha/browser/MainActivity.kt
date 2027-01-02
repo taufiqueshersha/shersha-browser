@@ -1229,6 +1229,7 @@ class MainActivity : AppCompatActivity() {
                     t.savedScrollX = rec.scrollX
                     t.savedScrollY = rec.scrollY
                     t.lastVideoTimeSec = rec.videoTimeSec
+                    t.containerId = rec.containerId
                     t.isGeckoMode = !t.isHome && !isEciPortal(rec.url) && (rec.url.contains("smartpds.nic.in", true) || prefs.geckoEngineDefault)
                     t.needsStateRestore = !t.isHome && !t.isGeckoMode && rec.url.startsWith("http")
                     tabs.add(t)
@@ -1696,6 +1697,12 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://") && !targetUrl.startsWith("file://")) {
+                    return true
+                }
+                if (isGet && isPreviewableMediaUrl(targetUrl) && request?.isForMainFrame == true) {
+                    runOnUiThread {
+                        showMediaPopupMiniTab(targetUrl, guessMediaTitle(targetUrl))
+                    }
                     return true
                 }
                 return false
@@ -3077,6 +3084,135 @@ class MainActivity : AppCompatActivity() {
         refreshStatsUi()
     }
 
+    private fun isPreviewableMediaUrl(url: String?): Boolean {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return false
+        val clean = url.substringBefore("?").substringBefore("#").lowercase(java.util.Locale.ROOT)
+        return clean.endsWith(".pdf") ||
+            clean.endsWith(".jpg") || clean.endsWith(".jpeg") ||
+            clean.endsWith(".png") || clean.endsWith(".webp") ||
+            clean.endsWith(".gif") || clean.endsWith(".bmp")
+    }
+
+    private fun guessMediaTitle(url: String): String {
+        return try {
+            val clean = url.substringBefore("?").substringBefore("#")
+            val last = clean.substringAfterLast("/").ifBlank { "Document" }
+            java.net.URLDecoder.decode(last, "UTF-8")
+        } catch (_: Exception) { "Preview" }
+    }
+
+    private fun showMediaPopupMiniTab(url: String, titleHint: String) {
+        val isPdf = url.substringBefore("?").substringBefore("#").lowercase(java.util.Locale.ROOT).endsWith(".pdf")
+        val dp = resources.displayMetrics.density
+        val activeTheme = AmbitionTheme.getCurrent(this)
+        val dialog = android.app.Dialog(this)
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 20 * dp
+                setColor(Color.parseColor("#0B1020"))
+                setStroke((1.5f * dp).toInt(), Color.parseColor(activeTheme.accent))
+            }
+            setPadding((10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding((6 * dp).toInt(), (2 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt())
+        }
+        val tvTitle = TextView(this).apply {
+            text = "${if (isPdf) "📄" else "🖼"} ${titleHint.take(28)}"
+            textSize = 13.5f
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+            setTextColor(Color.WHITE)
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        fun mkBtn(lbl: String, strokeHex: String): TextView = TextView(this).apply {
+            text = lbl
+            textSize = 11f
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+            setTextColor(Color.WHITE)
+            background = AmbitionTheme.makePill(strokeHex, "#1A2238", 16f * dp)
+            setPadding((9 * dp).toInt(), (5 * dp).toInt(), (9 * dp).toInt(), (5 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = (5 * dp).toInt()
+            }
+        }
+        val btnSave = mkBtn("⬇ Save", "#22C55E")
+        val btnOpenTab = mkBtn("↗ Tab", "#38BDF8")
+        val btnClose = mkBtn("✕", "#EF4444")
+
+        val popupWeb = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                setSupportZoom(true)
+                builtInZoomControls = true
+                displayZoomControls = false
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            }
+            webViewClient = object : WebViewClient() {}
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        try {
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(popupWeb, true)
+        } catch (_: Exception) {}
+
+        val loadTarget = if (isPdf && !url.contains("smartpds.nic.in", true)) {
+            "https://docs.google.com/gview?embedded=true&url=${java.net.URLEncoder.encode(url, "UTF-8")}"
+        } else {
+            url
+        }
+        popupWeb.loadUrl(loadTarget)
+
+        val hintTv = TextView(this).apply {
+            text = "Pinch to zoom • Current tab login safe underneath"
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, (6 * dp).toInt(), 0, (2 * dp).toInt())
+        }
+
+        btnSave.setOnClickListener {
+            startRealDownload(url, titleHint, if (isPdf) "application/pdf" else "image/*", desktopUa, currentTab()?.url ?: "")
+        }
+        btnOpenTab.setOnClickListener {
+            dialog.dismiss()
+            createNewTab(isPrivate = false, initialUrl = url)
+        }
+        btnClose.setOnClickListener { dialog.dismiss() }
+
+        dialog.setOnDismissListener {
+            try {
+                popupWeb.stopLoading()
+                popupWeb.destroy()
+            } catch (_: Exception) {}
+        }
+
+        header.addView(tvTitle)
+        header.addView(btnSave)
+        header.addView(btnOpenTab)
+        header.addView(btnClose)
+        root.addView(header)
+        root.addView(popupWeb)
+        root.addView(hintTv)
+
+        dialog.setContentView(root)
+        val dm = resources.displayMetrics
+        dialog.window?.setLayout((dm.widthPixels * 0.94).toInt(), (dm.heightPixels * 0.82).toInt())
+        dialog.show()
+    }
+
     private fun openRemoteMediaInBrowser(
         url: String,
         filename: String,
@@ -4230,6 +4366,16 @@ class MainActivity : AppCompatActivity() {
                 .useTrackingProtection(false)
                 .usePrivateMode(tab.isVault)
                 .suspendMediaWhenInactive(false)
+                .apply {
+                    if (prefs.perTabCookieContainers && !tab.isVault) {
+                        val cid = tab.containerId.ifBlank {
+                            if (url.contains("smartpds.nic.in", true)) "shersha_smartpds_vault"
+                            else "shersha_tab_${tab.id}"
+                        }
+                        tab.containerId = cid
+                        contextId(cid)
+                    }
+                }
                 .build()
             val session = GeckoSession(settings)
             session.progressDelegate = object : GeckoSession.ProgressDelegate {
@@ -4335,6 +4481,20 @@ class MainActivity : AppCompatActivity() {
                             persistSession()
                         }
                     }
+                }
+
+                override fun onLoadRequest(
+                    s: GeckoSession,
+                    request: GeckoSession.NavigationDelegate.LoadRequest
+                ): GeckoResult<org.mozilla.geckoview.AllowOrDeny> {
+                    val reqUri = request.uri
+                    if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT && isPreviewableMediaUrl(reqUri)) {
+                        runOnUiThread {
+                            showMediaPopupMiniTab(reqUri, guessMediaTitle(reqUri))
+                        }
+                        return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.DENY)
+                    }
+                    return GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.ALLOW)
                 }
 
                 override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) {
@@ -6771,7 +6931,8 @@ class MainActivity : AppCompatActivity() {
                     scrollX = tab.savedScrollX,
                     scrollY = tab.savedScrollY,
                     isPrivate = tab.isPrivate,
-                    videoTimeSec = tab.lastVideoTimeSec
+                    videoTimeSec = tab.lastVideoTimeSec,
+                    containerId = tab.containerId
                 )
             )
         }
@@ -6794,14 +6955,21 @@ class MainActivity : AppCompatActivity() {
         prefs.lastLaunchClean = true
         persistSession()
         super.onPause()
-        val mediaTab = tabs.firstOrNull { !it.isHome && it.isMediaPlaying } ?: currentTab()
-        if (prefs.backgroundPlayEnabled && mediaTab != null && !mediaTab.isHome && mediaTab.isMediaPlaying) {
+        val mediaTab = tabs.firstOrNull { !it.isHome && it.isMediaPlaying }
+        val activeOpenCount = tabs.count { !it.isHome && it.url.startsWith("http") }
+        if (prefs.backgroundPlayEnabled && mediaTab != null) {
             try {
                 mediaTab.webView.onResume()
                 mediaTab.webView.resumeTimers()
                 mediaTab.webView.evaluateJavascript(VideoDetector.BACKGROUND_PLAY_JS, null)
             } catch (_: Exception) {}
             BackgroundPlayService.start(this, mediaTab.title.ifBlank { "Playing in background" })
+        } else if (prefs.keepAppAliveInBackground && activeOpenCount > 0) {
+            try {
+                currentTab()?.webView?.resumeTimers()
+                CookieManager.getInstance().flush()
+            } catch (_: Exception) {}
+            BackgroundPlayService.start(this, "Shersha Active • $activeOpenCount tab(s) protected in background")
         } else {
             BackgroundPlayService.stop(this)
         }

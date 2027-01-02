@@ -27,5 +27,6 @@ data class BrowserTab(
     var savedScrollY: Int = 0,
     var needsStateRestore: Boolean = false,
     var lastVideoTimeSec: Double = 0.0,
-    var geckoSavedState: GeckoSession.SessionState? = null
+    var geckoSavedState: GeckoSession.SessionState? = null,
+    var containerId: String = ""
 )
