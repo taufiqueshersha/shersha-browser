@@ -3179,9 +3179,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        popupGv.setSession(childSession)
         try {
-            childSession.open(GeckoBrowserActivity.getRuntime(this))
+            popupGv.setSession(childSession)
             childSession.setActive(true)
         } catch (_: Exception) {}
 
@@ -3217,7 +3216,7 @@ class MainActivity : AppCompatActivity() {
         dialog.setOnDismissListener {
             if (!promotedToTab) {
                 try { popupGv.releaseSession() } catch (_: Exception) {}
-                try { childSession.close() } catch (_: Exception) {}
+                try { if (childSession.isOpen) childSession.close() } catch (_: Exception) {}
             }
         }
 
